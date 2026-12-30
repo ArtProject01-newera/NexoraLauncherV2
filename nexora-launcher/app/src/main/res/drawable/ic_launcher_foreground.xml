@@ -1,12 +1,45 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#0B0F17"
+        android:fillColor="#060608"
         android:pathData="M0,0h108v108h-108z" />
+    <!-- Hexagonal Nexora Crest matching web preview NexoraLogo.tsx -->
     <path
-        android:fillColor="#10B981"
-        android:pathData="M28,28h16l20,34v-34h16v52h-16l-20,-34v34h-16z" />
+        android:pathData="M54,20L83,37V71L54,88L25,71V37L54,20Z"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30"
+                android:startY="24"
+                android:endX="78"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#1C1015" android:offset="0" />
+                <item android:color="#09090D" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="24"
+                android:startY="20"
+                android:endX="84"
+                android:endY="88"
+                android:type="linear">
+                <item android:color="#FB7185" android:offset="0" />
+                <item android:color="#E11D48" android:offset="0.52" />
+                <item android:color="#881337" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M41,68V40L67,68V40"
+        android:strokeColor="#F43F5E"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

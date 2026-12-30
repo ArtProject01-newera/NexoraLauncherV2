@@ -1,16 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="nexora_bg">#0B0F17</color>
-    <color name="nexora_surface">#111827</color>
-    <color name="nexora_surface_alt">#0F1623</color>
-    <color name="nexora_border">#1E293B</color>
-    <color name="nexora_accent">#10B981</color>
+    <!-- Obsidian Crimson Foundation (matches web preview) -->
+    <color name="nexora_bg">#060608</color>
+    <color name="nexora_surface">#111117</color>
+    <color name="nexora_surface_alt">#0B0B0F</color>
+    <color name="nexora_border">#22222D</color>
+    <color name="nexora_accent">#2F9E44</color>
+    <color name="nexora_emerald">#2F9E44</color>
+    <color name="nexora_emerald_hover">#37B24D</color>
+    <color name="nexora_emerald_light">#8CE99A</color>
+    <color name="nexora_emerald_bg">#10251D</color>
+    <color name="nexora_emerald_stage">#173429</color>
+    <color name="nexora_emerald_glass_deep">#9C0E221A</color>
+    <color name="nexora_emerald_text_soft">#DCFCE7</color>
+    <color name="nexora_emerald_text_muted">#B8E6C8</color>
     <color name="nexora_microsoft">#38BDF8</color>
     <color name="nexora_warning">#F59E0B</color>
-    <color name="nexora_text_primary">#E2E8F0</color>
-    <color name="nexora_text_secondary">#94A3B8</color>
-    <color name="nexora_text_muted">#64748B</color>
+    <color name="nexora_text_primary">#F4F4F5</color>
+    <color name="nexora_text_secondary">#B4B4BC</color>
+    <color name="nexora_text_muted">#71717A</color>
     <color name="nexora_crimson">#E11D48</color>
+    <color name="nexora_crimson_dark">#9F1239</color>
+    <color name="nexora_crimson_soft">#FB7185</color>
     <color name="nexora_danger">#FB7185</color>
     <color name="nexora_game_bg">#050507</color>
+    <color name="nexora_white">#FFFFFF</color>
+    <color name="nexora_glass_border">#52FFFFFF</color>
+    <color name="nexora_glass_border_subtle">#26FFFFFF</color>
+    <color name="nexora_glass_fill">#24FFFFFF</color>
 </resources>

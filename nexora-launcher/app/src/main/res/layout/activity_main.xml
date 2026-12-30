@@ -1,260 +1,378 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/nexora_bg"
-    android:orientation="horizontal"
-    android:padding="16dp">
+    android:background="@drawable/bg_mc_viewport">
 
-    <!-- Left Navigation Rail (Landscape-first) -->
-    <LinearLayout
-        android:layout_width="220dp"
+    <!-- Main Emerald Glass Morphing Stage (matches HomeDashboard.tsx) -->
+    <FrameLayout
+        android:id="@+id/mcStage"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/nexora_surface"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:layout_margin="12dp"
+        android:background="@drawable/bg_mc_stage"
+        android:clipChildren="true"
+        android:clipToPadding="true">
 
-        <TextView
+        <!-- 1. Sky & Voxel Hills Banner (morphs across home / set / ver / dash) -->
+        <com.nexora.launcher.ui.MinecraftBannerView
+            android:id="@+id/mcBanner"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:layout_height="match_parent" />
 
-        <TextView
-            android:id="@+id/tvAbiInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="20dp"
-            android:textColor="@color/nexora_text_muted"
-            android:textSize="11sp"
-            android:typeface="monospace" />
-
-        <Button
-            android:id="@+id/navVersions"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_versions" />
-
-        <Button
-            android:id="@+id/navRuntimes"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_runtimes" />
-
-        <Button
-            android:id="@+id/navDownloads"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_downloads" />
-
-        <Button
-            android:id="@+id/navContent"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_content" />
-
-        <Button
-            android:id="@+id/navGraphics"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_graphics" />
-
-        <Button
-            android:id="@+id/navAccounts"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_accounts" />
-
-        <Button
-            android:id="@+id/navLogs"
-            style="@style/Widget.Nexora.NavButton"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/nav_logs" />
-    </LinearLayout>
-
-    <!-- Main Workspace -->
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginStart="16dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
+        <!-- 2. Floating Frosted Glass Capsule (Play + Version Selector) -->
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:id="@+id/mcCapsule"
+            android:layout_width="232dp"
+            android:layout_height="60dp"
+            android:background="@drawable/bg_mc_glass_capsule"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
             android:orientation="horizontal"
-            android:paddingBottom="12dp">
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
 
-            <TextView
-                android:id="@+id/tvStatus"
+            <LinearLayout
+                android:id="@+id/mcCapsuleInfo"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="@color/nexora_text_secondary"
-                android:textSize="13sp" />
-
-            <ProgressBar
-                android:id="@+id/progressBar"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_marginEnd="12dp"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/btnTestJvm"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:text="@string/action_test_jvm" />
-
-            <Button
-                android:id="@+id/btnEnqueueManifest"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:text="@string/action_test_download" />
-
-            <Button
-                android:id="@+id/btnImport"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:text="@string/action_import_file" />
-
-            <Button
-                android:id="@+id/btnRefresh"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:text="@string/action_refresh" />
-
-            <Button
-                android:id="@+id/btnStartGame"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:backgroundTint="@color/nexora_crimson"
-                android:text="@string/action_start_game"
-                android:textColor="@color/nexora_text_primary"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/accountPanel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <!-- Microsoft Account Card (Official) -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="@color/nexora_surface"
                 android:orientation="vertical"
-                android:padding="14dp">
+                android:paddingStart="16dp"
+                android:paddingEnd="10dp"
+                android:visibility="gone">
 
                 <TextView
+                    android:id="@+id/tvCapsuleVersionTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/account_microsoft_title"
-                    android:textColor="@color/nexora_text_primary"
-                    android:textSize="14sp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Java 1.21.4"
+                    android:textColor="@color/nexora_white"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvCapsuleVersionSub"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="10dp"
-                    android:text="OAuth2 Device Code + Entitlement Check"
-                    android:textColor="@color/nexora_text_secondary"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Ukuran ± 610 MB · Ketuk untuk ganti versi"
+                    android:textColor="@color/nexora_emerald_text_soft"
                     android:textSize="11sp" />
-
-                <Button
-                    android:id="@+id/btnLoginMicrosoft"
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:text="@string/account_login_microsoft" />
             </LinearLayout>
 
-            <!-- Offline Account Card (Local Profile) -->
             <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="12dp"
-                android:layout_weight="1"
-                android:background="@color/nexora_surface"
-                android:orientation="vertical"
-                android:padding="14dp">
+                android:id="@+id/btnPlayCapsule"
+                android:layout_width="216dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_mc_play_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_play" />
 
                 <TextView
-                    android:layout_width="match_parent"
+                    android:id="@+id/tvPlayBtnLabel"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/account_offline_title"
-                    android:textColor="@color/nexora_text_primary"
-                    android:textSize="14sp"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/mc_play"
+                    android:textColor="@color/nexora_white"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
-
-                <EditText
-                    android:id="@+id/etOfflineUsername"
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="6dp"
-                    android:autofillHints="username"
-                    android:hint="@string/account_username_hint"
-                    android:inputType="text"
-                    android:maxLength="16"
-                    android:textColor="@color/nexora_text_primary"
-                    android:textColorHint="@color/nexora_text_muted"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnAddOffline"
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/account_continue_offline" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/account_offline_warning"
-                    android:textColor="@color/nexora_warning"
-                    android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <ScrollView
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@color/nexora_surface"
-            android:padding="16dp">
+        <!-- 3. Expanding Glass Menu / Version Picker Panel -->
+        <FrameLayout
+            android:id="@+id/mcPanel"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:alpha="0"
+            android:background="@drawable/bg_mc_glass_panel"
+            android:visibility="invisible">
 
-            <TextView
-                android:id="@+id/tvOutput"
+            <!-- Menu Tabs list (state = set / dash) -->
+            <ScrollView
+                android:id="@+id/panelMenuScroll"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/nexora_text_primary"
-                android:textIsSelectable="true"
-                android:textSize="12sp"
-                android:typeface="monospace" />
-        </ScrollView>
-    </LinearLayout>
+                android:layout_height="match_parent"
+                android:fillViewport="true">
 
-</LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="14dp"
+                    android:paddingTop="68dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="14dp">
+
+                    <Button
+                        android:id="@+id/tabBtnDashboard"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="8dp"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/tab_dashboard"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/tabBtnGameOptions"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="8dp"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/tab_game_options"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/tabBtnAccounts"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="8dp"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/tab_account"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/tabBtnContent"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="8dp"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/tab_content"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/tabBtnDisplay"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/tab_display"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="10dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="#26FFFFFF" />
+
+                    <LinearLayout
+                        android:id="@+id/btnPanelPlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_mc_play_btn"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="15dp"
+                            android:layout_height="15dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_play" />
+
+                        <TextView
+                            android:id="@+id/tvPanelPlayLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="Main 1.21.4"
+                            android:textColor="@color/nexora_white"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnPanelAllVersions"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/mc_all_versions"
+                        android:textColor="@color/nexora_emerald_text_soft"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- Version Picker list (state = ver) -->
+            <ScrollView
+                android:id="@+id/panelVersionsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="14dp"
+                    android:paddingTop="68dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="14dp">
+
+                    <LinearLayout
+                        android:id="@+id/btnVerBack"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_mc_menu_btn"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp">
+
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_arrow_left" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/mc_back"
+                            android:textColor="@color/nexora_white"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvVerInstancesHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="Instance Terpasang"
+                        android:textColor="@color/nexora_emerald_text_muted"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/verInstancesList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="Versi Resmi Mojang (Release)"
+                        android:textColor="@color/nexora_emerald_text_muted"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/verReleasesList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </ScrollView>
+        </FrameLayout>
+
+        <!-- 4. Right-side Dashboard / Options Workspace (state = dash) -->
+        <FrameLayout
+            android:id="@+id/mcDashWorkspace"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:visibility="invisible">
+
+            <include
+                android:id="@+id/dashContent"
+                layout="@layout/layout_dash_workspace" />
+        </FrameLayout>
+
+        <!-- 5. Top-right Rotating Circular Settings Gear Button -->
+        <FrameLayout
+            android:id="@+id/btnGear"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
+            android:background="@drawable/bg_mc_gear"
+            android:clickable="true"
+            android:contentDescription="Buka menu pengaturan"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_gear" />
+        </FrameLayout>
+
+        <!-- Floating Emerald Glass Toast -->
+        <TextView
+            android:id="@+id/tvToast"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_mc_glass_panel"
+            android:paddingStart="18dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="8dp"
+            android:textColor="@color/nexora_white"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Full-viewport Welcome Screen Overlay (matches WelcomeScreen.tsx) -->
+    <include
+        android:id="@+id/welcomeOverlay"
+        layout="@layout/layout_welcome_screen"
+        android:visibility="gone" />
+
+    <!-- Full-viewport Loading Screen Overlay (matches LoadingScreen.tsx) -->
+    <include
+        android:id="@+id/loadingOverlay"
+        layout="@layout/layout_loading_screen"
+        android:visibility="visible" />
+
+</FrameLayout>

@@ -1,6 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nexora Launcher</string>
+    <string name="loading_subtitle">Minecraft Java Edition · Landscape Android Engine</string>
+    <string name="loading_initial_status">Menghubungkan ke Nexora Launcher core...</string>
+    <string name="welcome_eyebrow">Minecraft Java Edition untuk Landscape Android</string>
+    <string name="welcome_headline">Semua Mod, Renderer, dan Kontrol dalam Satu Ruang</string>
+    <string name="welcome_body">Masuk dengan akun Microsoft resmi atau lanjutkan menggunakan profil Offline yang terpisah secara aman. Kelola versi Minecraft Java, Fabric, Forge, NeoForge, Quilt, shader, modpack, dan tata letak tombol PojavLauncher.</string>
+    <string name="welcome_enter_home">Masuk ke Home Dashboard</string>
+    <string name="welcome_skip_label">Lewati layar sambutan saat dibuka lagi</string>
+    <string name="welcome_footer_left">Dukungan resmi Mojang, Modrinth, dan CurseForge API</string>
+    <string name="welcome_footer_right">ARM64 &amp; ARMv7 · JNI Launch Host</string>
+
+    <string name="mc_wordmark">MINECRAFT</string>
+    <string name="mc_play">Play</string>
+    <string name="mc_install">Install</string>
+    <string name="mc_back">Kembali</string>
+    <string name="mc_all_versions">Semua Versi Mojang</string>
+
+    <string name="tab_dashboard">Dashboard</string>
+    <string name="tab_game_options">Game options</string>
+    <string name="tab_account">Akun</string>
+    <string name="tab_content">Mod &amp; resource pack</string>
+    <string name="tab_display">Tampilan</string>
+
     <string name="nav_versions">Versions</string>
     <string name="nav_runtimes">Runtimes</string>
     <string name="nav_downloads">Downloads</string>
