@@ -1,0 +1,103 @@
+name: Android Build (ARMv7 & ARM64)
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+
+jobs:
+  rust-unit-check:
+    name: Rust Core Host Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+
+      - name: Check Rust core compilation on host
+        working-directory: rust-core
+        run: cargo check --all-targets
+
+  build-android-abi:
+    name: Build Debug APK (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            rust_target: armv7-linux-androideabi
+          - abi: arm64-v8a
+            rust_target: aarch64-linux-android
+
+    env:
+      ANDROID_NDK_VERSION: "27.2.12479018"
+      CMAKE_VERSION: "3.22.1"
+      ANDROID_API_LEVEL: "24"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK components
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${ANDROID_NDK_VERSION}" "cmake;${CMAKE_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain for ${{ matrix.rust_target }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+          key: ${{ matrix.abi }}
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Make build scripts executable
+        run: chmod +x scripts/build-rust-android.sh scripts/verify-abi.sh scripts/build-openjdk-android.sh
+
+      - name: Cross-compile Rust core for ${{ matrix.abi }}
+        run: bash scripts/build-rust-android.sh "${{ matrix.abi }}"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build Debug APK for ${{ matrix.abi }}
+        run: gradle assembleDebug -PnexoraTargetAbis=${{ matrix.abi }} -PnexoraBuildRust=false --no-daemon --stacktrace
+
+      - name: Verify strict ABI isolation
+        run: bash scripts/verify-abi.sh app/build/outputs/apk/debug
+
+      - name: Upload ${{ matrix.abi }} Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-launcher-debug-${{ matrix.abi }}
+          path: app/build/outputs/apk/debug/nexora-launcher-debug-${{ matrix.abi }}.apk
+          if-no-files-found: error
