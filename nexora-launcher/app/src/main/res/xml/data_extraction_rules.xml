@@ -1,8 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <include domain="file" path="config/" />
-        <exclude domain="file" path="runtime/" />
-        <exclude domain="file" path="minecraft/" />
+        <!-- Preserve user configuration, control layouts, and launcher settings -->
+        <include domain="file" path="." />
+        <exclude domain="file" path="runtime" />
+        <!-- Excludes minecraft and all subdirectories including minecraft/assets and minecraft/libraries -->
+        <exclude domain="file" path="minecraft" />
+        <exclude domain="file" path="logs" />
+
+        <!-- StorageManager prefers getExternalFilesDir(null) with fallback to filesDir -->
+        <include domain="external" path="." />
+        <exclude domain="external" path="runtime" />
+        <exclude domain="external" path="minecraft" />
+        <exclude domain="external" path="logs" />
+
+        <include domain="sharedpref" path="." />
     </cloud-backup>
+    <device-transfer>
+        <!-- Preserve user configuration, control layouts, and launcher settings across device transfer -->
+        <include domain="file" path="." />
+        <exclude domain="file" path="runtime" />
+        <exclude domain="file" path="minecraft" />
+        <exclude domain="file" path="logs" />
+
+        <include domain="external" path="." />
+        <exclude domain="external" path="runtime" />
+        <exclude domain="external" path="minecraft" />
+        <exclude domain="external" path="logs" />
+
+        <include domain="sharedpref" path="." />
+    </device-transfer>
 </data-extraction-rules>
