@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import org.gradle.api.GradleException
 
 plugins {
@@ -48,10 +49,8 @@ android {
             }
         }
 
-        // Strict ABI scoping for native CMake builds when filtering via -PnexoraTargetAbis
-        ndk {
-            abiFilters += requestedAbis
-        }
+        // ABI scoping for both APK outputs and native CMake builds is handled by splits.abi below
+        // (combining defaultConfig.ndk.abiFilters with splits.abi causes an AGP 8.x conflict error).
     }
 
     // Separate per-ABI APK outputs; universal APK intentionally disabled so
@@ -71,9 +70,6 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter(com.android.build.OutputFile.ABI)
             if (abiFilter != null) {
-                val abiOffset = abiVersionCodes[abiFilter]
-                    ?: throw GradleException("No versionCode offset defined for ABI: $abiFilter")
-                output.versionCodeOverride = abiOffset + (variant.versionCode)
                 output.outputFileName = "nexora-launcher-${variant.buildType.name}-${abiFilter}.apk"
             }
         }
@@ -158,6 +154,23 @@ android {
                 "META-INF/AL2.0",
                 "META-INF/LGPL2.1"
             )
+        }
+    }
+}
+
+// AGP 8.7+ official Variant API for per-ABI version codes (replaces removed versionCodeOverride).
+androidComponents {
+    onVariants { variant ->
+        val baseVersionCode = android.defaultConfig.versionCode ?: 100
+        variant.outputs.forEach { output ->
+            val abiFilter = output.filters
+                .find { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            if (abiFilter != null) {
+                val abiOffset = abiVersionCodes[abiFilter]
+                    ?: throw GradleException("No versionCode offset defined for ABI: $abiFilter")
+                output.versionCode.set(abiOffset + baseVersionCode)
+            }
         }
     }
 }
