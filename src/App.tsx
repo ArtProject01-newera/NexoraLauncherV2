@@ -525,24 +525,21 @@ export default function App() {
           {page === 'login' && <AccountsView onOpenFile={handleOpenFile} />}
 
           {page === 'versions' && (
-            <div className="space-y-4 nx-page-enter">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
-                <p className="text-xs text-zinc-400">
-                  Pilih versi dari manifest resmi Mojang lalu buka Version Installer untuk memasang.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInstallerVersionId('1.21.4');
-                    handleNavigate('installer');
-                  }}
-                  className="nx-crimson-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
-                >
-                  Buka Version Installer
-                </button>
-              </div>
-              <VersionsView />
-            </div>
+            <VersionsView
+              deviceAbi={settings.deviceAbi}
+              activeInstanceVersionId={activeInstance?.versionId || null}
+              onSelectActiveInstance={(inst) => {
+                setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);
+                setSelectedInstanceId(inst.id);
+              }}
+              onOpenInstaller={(verId) => {
+                setInstallerVersionId(verId);
+                handleNavigate('installer');
+              }}
+              onPlayInstance={handlePlayInstance}
+              onRefreshInstances={refreshInstances}
+              onRefreshDownloads={refreshDownloads}
+            />
           )}
 
           {page === 'installer' && (

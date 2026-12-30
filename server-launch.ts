@@ -165,13 +165,16 @@ export function resolveRuntimeForVersion(
     };
   }
   const [maj, min, patch] = sem;
+  if (maj >= 25) {
+    return { runtimeId: 'internal-25', javaMajor: 25, reason: `Minecraft ${versionId} menggunakan slot Java 25.` };
+  }
   if (maj === 1 && min <= 16) {
     return { runtimeId: 'internal-8', javaMajor: 8, reason: 'Minecraft <= 1.16.5 membutuhkan Java 8.' };
   }
   if (maj === 1 && (min <= 19 || (min === 20 && patch <= 4))) {
     return { runtimeId: 'internal-17', javaMajor: 17, reason: 'Minecraft 1.17 – 1.20.4 membutuhkan Java 17.' };
   }
-  return { runtimeId: 'internal-21', javaMajor: 21, reason: 'Minecraft 1.20.5 – 1.21.4 membutuhkan Java 21.' };
+  return { runtimeId: 'internal-21', javaMajor: 21, reason: 'Minecraft 1.20.5+ membutuhkan Java 21.' };
 }
 
 export function resolveLwjglProfile(versionId: string): LwjglProfileView {

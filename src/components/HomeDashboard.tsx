@@ -42,19 +42,7 @@ const SESSIONS_STORAGE_KEY = 'nexora_play_sessions_v1';
 
 const HILL_HEIGHTS_PX = [90, 130, 110, 70, 50, 60, 90, 70, 120, 160, 140, 100];
 
-const CLASSIC_JAVA_VERSIONS: Array<{ version: string; sizeMb: number }> = [
-  { version: '1.21.4', sizeMb: 620 },
-  { version: '1.21.1', sizeMb: 600 },
-  { version: '1.20.6', sizeMb: 580 },
-  { version: '1.20.1', sizeMb: 560 },
-  { version: '1.19.4', sizeMb: 520 },
-  { version: '1.18.2', sizeMb: 480 },
-  { version: '1.17.1', sizeMb: 430 },
-  { version: '1.16.5', sizeMb: 380 },
-  { version: '1.12.2', sizeMb: 290 },
-  { version: '1.8.9', sizeMb: 240 },
-  { version: '1.7.10', sizeMb: 210 },
-];
+// Live official Mojang versions are fetched from /api/mojang-manifest (no hardcoded list)
 
 const RUNTIME_OPTIONS = [
   { id: 'internal-8', label: 'Java 8 (internal-8) · MC ≤1.16.5' },
@@ -82,13 +70,14 @@ const MENU_TABS: DashTab[] = [
 ];
 
 function estimateSizeMb(versionId: string): number {
-  const exact = CLASSIC_JAVA_VERSIONS.find((v) => v.version === versionId);
-  if (exact) return exact.sizeMb;
+  if (versionId.startsWith('26.') || versionId.startsWith('25.')) return 640;
   if (versionId.startsWith('1.21')) return 610;
   if (versionId.startsWith('1.20')) return 570;
   if (versionId.startsWith('1.19')) return 520;
   if (versionId.startsWith('1.18')) return 480;
   if (versionId.startsWith('1.16')) return 380;
+  if (versionId.startsWith('1.12')) return 290;
+  if (versionId.startsWith('1.8')) return 240;
   return 450;
 }
 
@@ -165,10 +154,26 @@ export function HomeDashboard({
   const [toast, setToast] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntryItem[]>([]);
   const [sessions, setSessions] = useState<PlaySessionRecord[]>(() => readSessions());
+  const [officialReleases, setOfficialReleases] = useState<Array<{ id: string; releaseTime: string }>>([]);
+  const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setRamDraft(settings.defaultRamMb);
   }, [settings.defaultRamMb]);
+
+  useEffect(() => {
+    fetch('/api/mojang-manifest?type=release')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.versions)) {
+          setOfficialReleases(data.versions);
+        }
+        if (data && Array.isArray(data.installedVersionIds)) {
+          setInstalledIds(new Set(data.installedVersionIds));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (viewState === 'dash') {
@@ -507,25 +512,32 @@ export function HomeDashboard({
 
                 <div className="pt-2 space-y-2">
                   <div className="px-2 text-[11px] font-medium text-emerald-200/75">
-                    Daftar Versi Java
+                    Versi Resmi Mojang (Release)
                   </div>
-                  {CLASSIC_JAVA_VERSIONS.map((item) => {
-                    const isSelected = previewVersion === item.version;
-                    const installed = instances.some((i) => i.versionId === item.version);
-                    return (
-                      <button
-                        key={item.version}
-                        type="button"
-                        onClick={() => handleSelectClassicVersion(item.version)}
-                        className={`mc-menu-btn cursor-pointer ${isSelected ? 'is-active' : ''}`}
-                      >
-                        <span className="truncate">Java {item.version}</span>
-                        <span className="text-xs opacity-80 tabular-nums shrink-0">
-                          {installed ? 'Siap' : `±${item.sizeMb} MB`}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {officialReleases.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-emerald-100/70">
+                      Memuat manifest resmi Mojang...
+                    </div>
+                  ) : (
+                    officialReleases.slice(0, 20).map((item) => {
+                      const isSelected = previewVersion === item.id;
+                      const installed =
+                        installedIds.has(item.id) || instances.some((i) => i.versionId === item.id);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectClassicVersion(item.id)}
+                          className={`mc-menu-btn cursor-pointer ${isSelected ? 'is-active' : ''}`}
+                        >
+                          <span className="truncate">Java {item.id}</span>
+                          <span className="text-xs opacity-80 tabular-nums shrink-0">
+                            {installed ? 'Installed' : item.releaseTime.slice(0, 4)}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </>
             ) : (

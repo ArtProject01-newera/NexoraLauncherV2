@@ -64,7 +64,8 @@ import {
   updateModpackInstance,
 } from './server-modpacks';
 import { WebControlsStore } from './server-controls';
-import { WebLauncherUiStore } from './server-launcher-ui';
+import { WebLauncherUiStore, type DownloadTaskStatus } from './server-launcher-ui';
+import { WebVersionManager, type TargetAbi, type AssetScope } from './server-versions';
 
 const execFileAsync = promisify(execFile);
 const PORT = 3000;
@@ -75,11 +76,96 @@ const RENDERERS_DIR = path.resolve(ROOT_DIR, '.nexora-renderers');
 const INSTANCES_DIR = path.resolve(ROOT_DIR, '.nexora-instances');
 const CONTROLS_DIR = path.resolve(ROOT_DIR, '.nexora-controls');
 const SETTINGS_DIR = path.resolve(ROOT_DIR, '.nexora-settings');
+const MINECRAFT_DIR = path.resolve(ROOT_DIR, '.nexora-minecraft');
 const accountStore = new SeparatedAccountStore(ACCOUNTS_DIR);
 const rendererStore = new WebRendererStore(RENDERERS_DIR);
 const instanceStore = new WebInstanceStore(INSTANCES_DIR);
 const controlsStore = new WebControlsStore(CONTROLS_DIR);
 const uiStore = new WebLauncherUiStore(SETTINGS_DIR);
+
+const versionSseClients = new Set<Response>();
+function broadcastVersionJobs(jobs: ReturnType<WebVersionManager['listJobs']>): void {
+  if (versionSseClients.size === 0) return;
+  const payload = `data: ${JSON.stringify({ jobs, updatedAt: new Date().toISOString() })}\n\n`;
+  for (const client of versionSseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      versionSseClients.delete(client);
+    }
+  }
+}
+
+let lastJobUiSync = 0;
+const versionManager = new WebVersionManager(MINECRAFT_DIR, {
+  onJobUpdated: (job) => {
+    const mappedStatus: DownloadTaskStatus =
+      job.state === 'completed'
+        ? 'completed'
+        : job.state === 'failed'
+        ? 'failed'
+        : job.state === 'cancelled'
+        ? 'cancelled'
+        : job.state === 'paused'
+        ? 'paused'
+        : job.state === 'queued'
+        ? 'queued'
+        : 'downloading';
+
+    const now = Date.now();
+    const isTerminal =
+      job.state === 'completed' ||
+      job.state === 'failed' ||
+      job.state === 'cancelled' ||
+      job.state === 'paused' ||
+      job.state === 'queued';
+
+    if (isTerminal || now - lastJobUiSync >= 800) {
+      lastJobUiSync = now;
+      uiStore.recordDownload({
+        id: job.id,
+        title: `Minecraft ${job.versionId} (${job.assetScope === 'core' ? 'Core' : 'Full'})`,
+        source: 'piston-meta.mojang.com',
+        kind: 'version',
+        progress: job.progress,
+        bytesDone: job.bytesDone,
+        bytesTotal: job.bytesTotal,
+        status: mappedStatus,
+        detail: `${job.filesDone}/${job.filesTotal} file · ${job.phase}`,
+      });
+    }
+    broadcastVersionJobs(versionManager.listJobs());
+  },
+  onVersionInstalled: (record) => {
+    // Automatically register/update an isolated instance for this installed Minecraft version
+    const existing = instanceStore
+      .list()
+      .find((inst) => inst.versionId === record.versionId && inst.modLoader === 'vanilla');
+    if (!existing) {
+      const settings = uiStore.getSettings();
+      instanceStore.create({
+        name: `Minecraft ${record.versionId}`,
+        versionId: record.versionId,
+        runtimeId: record.recommendedRuntimeId,
+        rendererId: settings.defaultRendererId || 'auto',
+        maxMemoryMb: settings.defaultRamMb || 2048,
+        width: settings.resolutionWidth || 1280,
+        height: settings.resolutionHeight || 720,
+        extraJvmArgs: settings.extraJvmArgs || '',
+      });
+    }
+    if (!versionManager.getActiveVersionId()) {
+      try {
+        versionManager.setActiveVersionId(record.versionId);
+      } catch {
+        // ignore
+      }
+    }
+  },
+  onLog: (level, source, message) => {
+    uiStore.appendLog(level, source, message);
+  },
+});
 
 interface ProjectFileEntry {
   path: string;
@@ -89,12 +175,7 @@ interface ProjectFileEntry {
   lines: number;
 }
 
-interface ManifestCache {
-  fetchedAt: number;
-  payload: unknown;
-}
-
-let mojangCache: ManifestCache | null = null;
+// Official Mojang manifest caching is managed inside WebVersionManager (server-versions.ts)
 
 function classifyLayer(relPath: string): ProjectFileEntry['layer'] {
   if (relPath.startsWith('rust-core/')) return 'rust';
@@ -1664,7 +1745,11 @@ async function startServer() {
       const parsed = parseSemver(version);
       if (parsed) {
         const [maj, min, patch] = parsed;
-        if (maj === 1 && min <= 16) {
+        if (maj >= 25) {
+          slotId = 'internal-25';
+          majorJava = 25;
+          reason = `Minecraft ${version} requires Java 25 (latest runtime slot).`;
+        } else if (maj === 1 && min <= 16) {
           slotId = 'internal-8';
           majorJava = 8;
           reason = 'Minecraft <= 1.16.5 runs on Java 8.';
@@ -1675,7 +1760,7 @@ async function startServer() {
         } else {
           slotId = 'internal-21';
           majorJava = 21;
-          reason = 'Minecraft 1.20.5 – 1.21.4 requires Java 21. Java 25 remains experimental.';
+          reason = 'Minecraft 1.20.5+ requires Java 21. Java 25 remains experimental for older versions.';
         }
       }
     }
@@ -1728,41 +1813,38 @@ async function startServer() {
 
   app.get('/api/mojang-manifest', async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
-    const filter = typeof req.query.type === 'string' ? req.query.type : 'release';
-    const now = Date.now();
+    const filter = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : 'all';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
 
     try {
-      if (force || !mojangCache || now - mojangCache.fetchedAt > 10 * 60 * 1000) {
-        const upstream = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', {
-          headers: { 'User-Agent': 'NexoraLauncher-Workbench/0.1.0' },
-        });
-        if (!upstream.ok) {
-          throw new Error(`Mojang API returned HTTP ${upstream.status}`);
-        }
-        const payload = await upstream.json();
-        mojangCache = { fetchedAt: now, payload };
+      const manifest = await versionManager.getManifest(force);
+      const installedList = versionManager.listInstalled();
+      const installedMap = new Map(installedList.map((r) => [r.versionId, r]));
+      const activeVersionId = versionManager.getActiveVersionId();
+      const jobs = versionManager.listJobs();
+
+      let filtered = manifest.versions;
+      if (filter === 'installed') {
+        filtered = filtered.filter((v) => installedMap.has(v.id));
+      } else if (filter !== 'all') {
+        filtered = filtered.filter((v) => v.type === filter);
+      }
+      if (q) {
+        filtered = filtered.filter(
+          (v) => v.id.toLowerCase().includes(q) || v.type.toLowerCase().includes(q) || v.releaseTime.toLowerCase().includes(q)
+        );
       }
 
-      const data = mojangCache.payload as {
-        latest: { release: string; snapshot: string };
-        versions: Array<{
-          id: string;
-          type: string;
-          url: string;
-          releaseTime: string;
-          sha1: string;
-        }>;
-      };
-
-      const filtered =
-        filter === 'all' ? data.versions : data.versions.filter((v) => v.type === filter);
-
       res.json({
-        source: 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
-        fetchedAt: new Date(mojangCache.fetchedAt).toISOString(),
-        latest: data.latest,
+        source: manifest.source,
+        fetchedAt: manifest.fetchedAt,
+        latest: manifest.latest,
+        counts: manifest.counts,
         totalCount: filtered.length,
-        versions: filtered.slice(0, 80),
+        versions: filtered,
+        installedVersionIds: installedList.map((r) => r.versionId),
+        activeVersionId,
+        activeJobsCount: jobs.filter((j) => ['queued', 'downloading', 'verifying', 'installing'].includes(j.state)).length,
       });
     } catch (err) {
       res.status(502).json({
@@ -1773,132 +1855,184 @@ async function startServer() {
 
   app.get('/api/mojang-version-detail', async (req: Request, res: Response) => {
     const versionId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
-    const abi = req.query.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
-    const rustArch = abi === 'armeabi-v7a' ? 'arm' : 'aarch64';
+    const abi: TargetAbi = req.query.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
 
     if (!versionId) {
       res.status(400).json({ error: 'Missing required version id parameter' });
       return;
     }
 
-    const allowedHosts = new Set([
-      'piston-meta.mojang.com',
-      'piston-data.mojang.com',
-      'launchermeta.mojang.com',
-      'launcher.mojang.com',
-      'libraries.minecraft.net',
-      'resources.download.minecraft.net',
-    ]);
-
     try {
-      if (!mojangCache || Date.now() - mojangCache.fetchedAt > 10 * 60 * 1000) {
-        const upstream = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', {
-          headers: { 'User-Agent': 'NexoraLauncher-Workbench/0.3.0' },
-        });
-        if (!upstream.ok) throw new Error(`Mojang manifest returned HTTP ${upstream.status}`);
-        mojangCache = { fetchedAt: Date.now(), payload: await upstream.json() };
-      }
-
-      const manifestData = mojangCache.payload as {
-        versions: Array<{ id: string; url: string; sha1: string; type: string; releaseTime: string }>;
-      };
-      const entry = manifestData.versions.find((v) => v.id === versionId);
-      if (!entry) {
-        res.status(404).json({ error: `Version '${versionId}' not found in Mojang manifest` });
-        return;
-      }
-
-      const parsedUrl = new URL(entry.url);
-      if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname)) {
-        res.status(400).json({ error: `Rejected non-official host: ${parsedUrl.hostname}` });
-        return;
-      }
-
-      const metaRes = await fetch(entry.url, {
-        headers: { 'User-Agent': 'NexoraLauncher-Workbench/0.3.0' },
-      });
-      if (!metaRes.ok) throw new Error(`Mojang version JSON returned HTTP ${metaRes.status}`);
-
-      const meta = (await metaRes.json()) as {
-        id: string;
-        type: string;
-        mainClass: string;
-        javaVersion?: { component: string; majorVersion: number };
-        assetIndex?: { id: string; sha1: string; size: number; totalSize: number; url: string };
-        downloads?: { client?: { url: string; sha1: string; size: number } };
-        libraries?: Array<{
-          name: string;
-          rules?: Array<{ action: string; os?: { name?: string; arch?: string } }>;
-          natives?: Record<string, string>;
-          downloads?: {
-            artifact?: { path?: string; url: string; sha1: string; size: number };
-            classifiers?: Record<string, { path?: string; url: string; sha1: string; size: number }>;
-          };
-        }>;
-      };
-
-      const libs = meta.libraries || [];
-      let compatibleCount = 0;
-      let skippedCount = 0;
-      let compatibleLibBytes = 0;
-      let nativeClassifiersCount = 0;
-      const sampleCompatible: Array<{ name: string; size: number; sha1: string; url: string }> = [];
-
-      const isAllowed = (rules?: Array<{ action: string; os?: { name?: string; arch?: string } }>): boolean => {
-        if (!rules || rules.length === 0) return true;
-        let allowed = false;
-        for (const rule of rules) {
-          const nameOk = !rule.os?.name || rule.os.name === 'linux';
-          const archOk = !rule.os?.arch || rule.os.arch === rustArch || (rule.os.arch === 'arm64' && rustArch === 'aarch64');
-          if (nameOk && archOk) allowed = rule.action === 'allow';
-        }
-        return allowed;
-      };
-
-      for (const lib of libs) {
-        if (!isAllowed(lib.rules)) {
-          skippedCount += 1;
-          continue;
-        }
-        compatibleCount += 1;
-        const art = lib.downloads?.artifact;
-        if (art) {
-          compatibleLibBytes += art.size;
-          if (sampleCompatible.length < 10) {
-            sampleCompatible.push({ name: lib.name, size: art.size, sha1: art.sha1, url: art.url });
-          }
-        }
-        if (lib.natives?.linux) {
-          nativeClassifiersCount += 1;
-        }
-      }
-
-      res.json({
-        id: meta.id,
-        type: meta.type,
-        releaseTime: entry.releaseTime,
-        manifestSha1: entry.sha1,
-        metadataUrl: entry.url,
-        mainClass: meta.mainClass,
-        javaVersion: meta.javaVersion || null,
-        client: meta.downloads?.client || null,
-        assetIndex: meta.assetIndex || null,
-        deviceAbi: abi,
-        librariesSummary: {
-          total: libs.length,
-          compatible: compatibleCount,
-          skipped: skippedCount,
-          nativeClassifiers: nativeClassifiersCount,
-          compatibleBytes: compatibleLibBytes,
-          sample: sampleCompatible,
-        },
-        officialMojangOnly: true,
-      });
+      const detail = await versionManager.getVersionDetail(versionId, abi);
+      res.json(detail);
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to fetch Mojang version metadata',
       });
     }
+  });
+
+  // =========================================================================
+  // Real Official Minecraft Version Manager API (Download / Verify / Install)
+  // =========================================================================
+
+  app.get('/api/versions/installed', (_req: Request, res: Response) => {
+    res.json({
+      installed: versionManager.listInstalled(),
+      activeVersionId: versionManager.getActiveVersionId(),
+      jobs: versionManager.listJobs(),
+      diskUsage: versionManager.getDiskUsageSummary(),
+    });
+  });
+
+  app.post('/api/versions/active', (req: Request, res: Response) => {
+    try {
+      const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId.trim() : '';
+      const record = versionManager.setActiveVersionId(versionId);
+      let inst = instanceStore
+        .list()
+        .find((i) => i.versionId === record.versionId && i.modLoader === 'vanilla');
+      if (!inst) {
+        const settings = uiStore.getSettings();
+        const created = instanceStore.create({
+          name: `Minecraft ${record.versionId}`,
+          versionId: record.versionId,
+          runtimeId: record.recommendedRuntimeId,
+          rendererId: settings.defaultRendererId || 'auto',
+          maxMemoryMb: settings.defaultRamMb || 2048,
+          width: settings.resolutionWidth || 1280,
+          height: settings.resolutionHeight || 720,
+          extraJvmArgs: settings.extraJvmArgs || '',
+        });
+        if (created.ok) inst = created.instance;
+      }
+      res.json({
+        activeVersionId: record.versionId,
+        version: record,
+        instance: inst || null,
+        instances: instanceStore.list(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memilih versi utama.' });
+    }
+  });
+
+  app.post('/api/versions/download', async (req: Request, res: Response) => {
+    try {
+      const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId.trim() : '';
+      const abi: TargetAbi = req.body?.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+      const assetScope: AssetScope = req.body?.assetScope === 'core' ? 'core' : 'full';
+      const isRepair = Boolean(req.body?.isRepair);
+      const settings = uiStore.getSettings();
+      const job = await versionManager.startDownload({
+        versionId,
+        abi,
+        assetScope,
+        concurrency: Math.max(2, Math.min(8, settings.downloadConcurrency || 6)),
+        isRepair,
+      });
+      res.status(202).json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memulai unduhan versi Minecraft.' });
+    }
+  });
+
+  app.get('/api/versions/jobs', (_req: Request, res: Response) => {
+    res.json({ jobs: versionManager.listJobs() });
+  });
+
+  app.get('/api/versions/jobs/:jobId', (req: Request, res: Response) => {
+    const job = versionManager.getJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Job unduhan tidak ditemukan.' });
+      return;
+    }
+    res.json({ job });
+  });
+
+  app.post('/api/versions/jobs/:jobId/pause', (req: Request, res: Response) => {
+    try {
+      const job = versionManager.pauseJob(req.params.jobId);
+      res.json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Gagal menjeda unduhan.' });
+    }
+  });
+
+  app.post('/api/versions/jobs/:jobId/resume', async (req: Request, res: Response) => {
+    try {
+      const settings = uiStore.getSettings();
+      const job = await versionManager.resumeJob(req.params.jobId, Math.max(2, Math.min(8, settings.downloadConcurrency || 6)));
+      res.json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal melanjutkan unduhan.' });
+    }
+  });
+
+  app.post('/api/versions/jobs/:jobId/cancel', (req: Request, res: Response) => {
+    try {
+      const job = versionManager.cancelJob(req.params.jobId);
+      res.json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Gagal membatalkan unduhan.' });
+    }
+  });
+
+  app.post('/api/versions/:versionId/verify', async (req: Request, res: Response) => {
+    try {
+      const result = await versionManager.verifyIntegrity(req.params.versionId);
+      res.json({
+        result,
+        installed: versionManager.listInstalled(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Verifikasi integritas gagal.' });
+    }
+  });
+
+  app.post('/api/versions/:versionId/repair', async (req: Request, res: Response) => {
+    try {
+      const rec = versionManager.getInstalledRecord(req.params.versionId);
+      const abi: TargetAbi = req.body?.abi === 'armeabi-v7a' ? 'armeabi-v7a' : rec?.deviceAbi || 'arm64-v8a';
+      const assetScope: AssetScope = req.body?.assetScope === 'core' ? 'core' : rec?.assetScope || 'full';
+      const settings = uiStore.getSettings();
+      const job = await versionManager.startDownload({
+        versionId: req.params.versionId,
+        abi,
+        assetScope,
+        concurrency: Math.max(2, Math.min(8, settings.downloadConcurrency || 6)),
+        isRepair: true,
+      });
+      res.status(202).json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memperbaiki file versi.' });
+    }
+  });
+
+  app.delete('/api/versions/:versionId', (req: Request, res: Response) => {
+    try {
+      const outcome = versionManager.uninstallVersion(req.params.versionId);
+      res.json({
+        ...outcome,
+        installed: versionManager.listInstalled(),
+        activeVersionId: versionManager.getActiveVersionId(),
+        diskUsage: versionManager.getDiskUsageSummary(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus versi Minecraft.' });
+    }
+  });
+
+  app.get('/api/versions/stream', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    res.write(`data: ${JSON.stringify({ jobs: versionManager.listJobs(), updatedAt: new Date().toISOString() })}\n\n`);
+    versionSseClients.add(res);
+    req.on('close', () => {
+      versionSseClients.delete(res);
+    });
   });
 
   if (process.env.NODE_ENV === 'production') {

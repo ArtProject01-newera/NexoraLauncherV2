@@ -24,7 +24,7 @@ export interface LauncherSettings {
   updatedAt: string;
 }
 
-export type DownloadTaskStatus = 'queued' | 'downloading' | 'completed' | 'failed';
+export type DownloadTaskStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'cancelled' | 'failed';
 export type DownloadTaskKind = 'version' | 'loader' | 'mod' | 'resourcepack' | 'shader' | 'modpack' | 'runtime' | 'renderer';
 
 export interface DownloadTaskItem {
@@ -99,7 +99,7 @@ const ALLOWED_DOWNLOAD_KINDS = new Set<DownloadTaskKind>([
   'runtime',
   'renderer',
 ]);
-const ALLOWED_DOWNLOAD_STATUS = new Set<DownloadTaskStatus>(['queued', 'downloading', 'completed', 'failed']);
+const ALLOWED_DOWNLOAD_STATUS = new Set<DownloadTaskStatus>(['queued', 'downloading', 'paused', 'completed', 'cancelled', 'failed']);
 const ALLOWED_LOG_LEVELS = new Set<LogLevel>(['info', 'warn', 'error', 'crash']);
 
 function clampNum(val: unknown, min: number, max: number, fallback: number): number {
@@ -296,7 +296,7 @@ export class WebLauncherUiStore {
 
   clearCompletedDownloads(): number {
     const list = this.listDownloads();
-    const next = list.filter((i) => i.status === 'downloading' || i.status === 'queued');
+    const next = list.filter((i) => i.status === 'downloading' || i.status === 'queued' || i.status === 'paused');
     const removed = list.length - next.length;
     this.writeJson(this.downloadsPath, next);
     return removed;

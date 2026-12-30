@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Download, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { Ban, CheckCircle2, Download, PauseCircle, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import type { DownloadTaskItem } from '../types';
 
 interface DownloadsViewProps {
@@ -20,7 +20,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
 
   const filtered = downloads.filter((item) => {
     if (filter === 'all') return true;
-    if (filter === 'active') return item.status === 'downloading' || item.status === 'queued';
+    if (filter === 'active') return item.status === 'downloading' || item.status === 'queued' || item.status === 'paused';
     return item.status === filter;
   });
 
@@ -115,6 +115,10 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
                     ) : item.status === 'failed' ? (
                       <XCircle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+                    ) : item.status === 'paused' ? (
+                      <PauseCircle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                    ) : item.status === 'cancelled' ? (
+                      <Ban className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
                     ) : (
                       <RefreshCw className="w-4 h-4 text-rose-400 animate-spin shrink-0" aria-hidden="true" />
                     )}

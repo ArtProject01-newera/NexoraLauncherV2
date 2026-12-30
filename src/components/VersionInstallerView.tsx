@@ -54,7 +54,7 @@ export function VersionInstallerView({
   }, [initialVersionId]);
 
   useEffect(() => {
-    fetch('/api/mojang-manifest?type=release')
+    fetch('/api/mojang-manifest?type=all')
       .then((r) => r.json())
       .then((data: MojangManifestResponse) => {
         if (Array.isArray(data.versions)) {
@@ -128,20 +128,20 @@ export function VersionInstallerView({
       if (!createRes.ok) throw new Error(createData.error || 'Gagal membuat instance.');
       let finalInst = createData.instance as GameInstanceRecord;
 
-      await fetch('/api/downloads', {
+      setStatusMessage(`Memulai unduhan resmi Mojang untuk Minecraft ${mcVersion}...`);
+      const dlRes = await fetch('/api/versions/download', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: `Minecraft ${mcVersion} Manifest`,
-          source: 'piston-meta.mojang.com',
-          kind: 'version',
-          progress: 100,
-          bytesDone: detail?.client?.size || 0,
-          bytesTotal: detail?.client?.size || 0,
-          status: 'completed',
-          detail: `SHA-1 ${detail?.manifestSha1?.slice(0, 12) || 'verified'} · ${detail?.librariesSummary.compatible || 0} libs compatible`,
+          versionId: mcVersion,
+          abi: deviceAbi,
+          assetScope: 'full',
         }),
       });
+      if (!dlRes.ok) {
+        const dlErr = await dlRes.json().catch(() => ({}));
+        throw new Error(dlErr.error || 'Gagal memulai unduhan file resmi Mojang.');
+      }
 
       if (loader !== 'vanilla') {
         setStatusMessage(`Mengunduh profil resmi ${loader} ${selectedLoaderVersion || ''}...`);
@@ -160,7 +160,9 @@ export function VersionInstallerView({
 
       onRefreshDownloads();
       onInstanceInstalled(finalInst);
-      setStatusMessage(`Instance "${finalInst.name}" siap dijalankan (${finalInst.versionId} · ${finalInst.modLoader}).`);
+      setStatusMessage(
+        `Instance "${finalInst.name}" dibuat & unduhan resmi Minecraft ${mcVersion} berjalan di latar belakang (pantau progres real-time di Version Library / Downloads).`
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Instalasi gagal.');
       setStatusMessage(null);

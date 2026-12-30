@@ -66,8 +66,18 @@ export interface MojangManifestResponse {
     release: string;
     snapshot: string;
   };
+  counts?: {
+    all: number;
+    release: number;
+    snapshot: number;
+    old_beta: number;
+    old_alpha: number;
+  };
   totalCount: number;
   versions: MojangVersionItem[];
+  installedVersionIds?: string[];
+  activeVersionId?: string | null;
+  activeJobsCount?: number;
 }
 
 export interface RuntimeResolveResponse {
@@ -87,6 +97,91 @@ export interface RuntimeResolveResponse {
   jvmArgs: string[];
 }
 
+export interface InstalledVersionRecord {
+  versionId: string;
+  type: string;
+  releaseTime: string;
+  manifestSha1: string;
+  mainClass: string;
+  requiredJavaMajor: number;
+  recommendedRuntimeId: 'internal-8' | 'internal-17' | 'internal-21' | 'internal-25';
+  deviceAbi: 'arm64-v8a' | 'armeabi-v7a';
+  assetScope: 'full' | 'core';
+  assetIndexId: string;
+  clientJarSize: number;
+  clientJarSha1: string;
+  librariesCount: number;
+  librariesBytes: number;
+  nativesCount: number;
+  nativesExtracted: string[];
+  assetsTotalInIndex: number;
+  assetsDownloaded: number;
+  assetsBytes: number;
+  totalBytesOnDisk: number;
+  integrityStatus: 'installed' | 'partial' | 'corrupted' | 'missing';
+  corruptedFiles: Array<{ kind: string; path: string; expectedSha1: string; actualSha1: string | null; reason: string }>;
+  lastVerifiedAt: string | null;
+  installedAt: string;
+  updatedAt: string;
+  minecraftArgumentsPreview: string;
+  lwjglGeneration: 2 | 3;
+}
+
+export type VersionDownloadJobState =
+  | 'queued'
+  | 'downloading'
+  | 'paused'
+  | 'verifying'
+  | 'installing'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export interface VersionDownloadJob {
+  id: string;
+  versionId: string;
+  type: string;
+  abi: 'arm64-v8a' | 'armeabi-v7a';
+  assetScope: 'full' | 'core';
+  state: VersionDownloadJobState;
+  phase: string;
+  currentFile: string;
+  progress: number;
+  bytesDone: number;
+  bytesTotal: number;
+  filesDone: number;
+  filesTotal: number;
+  verifiedCount: number;
+  skippedVerifiedCount: number;
+  repairedCount: number;
+  failedCount: number;
+  speedBytesPerSec: number;
+  etaSeconds: number | null;
+  error: string | null;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  isRepair: boolean;
+  recentEvents: string[];
+}
+
+export interface IntegrityCheckResult {
+  versionId: string;
+  status: 'installed' | 'partial' | 'corrupted' | 'missing';
+  checkedFiles: number;
+  validFiles: number;
+  missingFiles: number;
+  corruptedFiles: Array<{
+    kind: string;
+    path: string;
+    expectedSha1: string;
+    actualSha1: string | null;
+    reason: string;
+    sizeBytes?: number;
+  }>;
+  checkedAt: string;
+}
+
 export interface MojangVersionDetailResponse {
   id: string;
   type: string;
@@ -95,6 +190,10 @@ export interface MojangVersionDetailResponse {
   metadataUrl: string;
   mainClass: string;
   javaVersion: { component: string; majorVersion: number } | null;
+  recommendedRuntimeId?: 'internal-8' | 'internal-17' | 'internal-21' | 'internal-25';
+  recommendedJavaMajor?: number;
+  runtimeReason?: string;
+  lwjglGeneration?: 2 | 3;
   client: { url: string; sha1: string; size: number } | null;
   assetIndex: { id: string; sha1: string; size: number; totalSize: number; url: string } | null;
   deviceAbi: string;
@@ -106,7 +205,10 @@ export interface MojangVersionDetailResponse {
     compatibleBytes: number;
     sample: Array<{ name: string; size: number; sha1: string; url: string }>;
   };
+  totalDownloadBytes?: number;
   officialMojangOnly: boolean;
+  installed?: InstalledVersionRecord | null;
+  activeJob?: VersionDownloadJob | null;
 }
 
 export type AccountType = 'OFFLINE' | 'MICROSOFT';
@@ -763,7 +865,7 @@ export interface LauncherSettings {
   updatedAt: string;
 }
 
-export type DownloadTaskStatus = 'queued' | 'downloading' | 'completed' | 'failed';
+export type DownloadTaskStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'cancelled' | 'failed';
 export type DownloadTaskKind = 'version' | 'loader' | 'mod' | 'resourcepack' | 'shader' | 'modpack' | 'runtime' | 'renderer';
 
 export interface DownloadTaskItem {
