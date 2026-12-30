@@ -442,7 +442,9 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     }
 
     JavaVMInitArgs vm_args{};
-    vm_args.version = JNI_VERSION_1_8;
+    // Android NDK <jni.h> defines up to JNI_VERSION_1_6 (JNI_VERSION_1_8 is absent).
+    // OpenJDK 8/17/21/25 libjvm.so JNI_CreateJavaVM fully supports JNI_VERSION_1_6.
+    vm_args.version = JNI_VERSION_1_6;
     vm_args.nOptions = static_cast<jint>(options.size());
     vm_args.options = options.empty() ? nullptr : options.data();
     vm_args.ignoreUnrecognized = JNI_TRUE;
@@ -617,7 +619,9 @@ extern "C" bool nexora_jvm_host_probe(
     }
 
     JavaVMInitArgs vm_args{};
-    vm_args.version = JNI_VERSION_1_8;
+    // Android NDK <jni.h> defines up to JNI_VERSION_1_6 (JNI_VERSION_1_8 is absent).
+    // OpenJDK 8/17/21/25 libjvm.so JNI_CreateJavaVM fully supports JNI_VERSION_1_6.
+    vm_args.version = JNI_VERSION_1_6;
     vm_args.nOptions = static_cast<jint>(options.size());
     vm_args.options = options.empty() ? nullptr : options.data();
     vm_args.ignoreUnrecognized = JNI_TRUE;
