@@ -43,6 +43,15 @@ export interface SetupComponentView {
   installedPath: string | null;
   checksumVerified: boolean;
   elfValid: boolean | null;
+  bionicValid?: boolean | null;
+  abi?: SetupAbi;
+  releaseVersion?: string | null;
+  nativeLibsOk?: number | null;
+  nativeLibsTotal?: number | null;
+  missingNativeLibs?: string[];
+  testMode?: 'android-jvm' | 'elf-bionic' | null;
+  testPassed?: boolean | null;
+  runtimeConfigPath?: string | null;
   runtimeTestNote: string | null;
   error: string | null;
   updatedAt: string | null;
@@ -202,6 +211,41 @@ export function XoraSetupOverlay({
     }
   };
 
+  const handleRetryOne = async (componentId: string) => {
+    setRequestError(null);
+    try {
+      const res = await fetch(`/api/setup/retry/${encodeURIComponent(componentId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mcVersion, abi }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      setSnapshot(data as SetupSnapshot);
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : 'Gagal memperbaiki komponen.');
+    }
+  };
+
+  const handleTestRuntime = async (componentId: string) => {
+    setRequestError(null);
+    try {
+      const res = await fetch(`/api/setup/test/${encodeURIComponent(componentId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mcVersion, abi }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (data?.snapshot) setSnapshot(data.snapshot as SetupSnapshot);
+      if (data?.test && !data.test.ok && data.test.error) {
+        setRequestError(data.test.error);
+      }
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : 'Gagal menguji runtime Java.');
+    }
+  };
+
   const handleCancelOne = async (componentId: string) => {
     try {
       const res = await fetch(`/api/setup/cancel/${encodeURIComponent(componentId)}`, {
@@ -330,7 +374,7 @@ export function XoraSetupOverlay({
                   </div>
 
                   {/* Per-card action */}
-                  <div className="shrink-0">
+                  <div className="shrink-0 flex items-center gap-1">
                     {active ? (
                       <button
                         type="button"
@@ -343,14 +387,27 @@ export function XoraSetupOverlay({
                     ) : failed ? (
                       <button
                         type="button"
-                        onClick={() => handleInstallOne(comp.id)}
+                        onClick={() => handleRetryOne(comp.id)}
                         className="h-7 px-2 rounded-lg bg-red-500/35 hover:bg-red-500/55 text-[10px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3 h-3" aria-hidden="true" />
                         <span>Coba lagi</span>
                       </button>
                     ) : ok ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#ffd27a]" aria-hidden="true" />
+                      <>
+                        {['java8', 'java17', 'java21', 'java25'].includes(comp.id) && (
+                          <button
+                            type="button"
+                            onClick={() => handleTestRuntime(comp.id)}
+                            className="h-6 px-2 rounded-lg bg-white/12 hover:bg-white/25 border border-white/15 text-[9.5px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Uji ulang native library, ABI Bionic, dan versi runtime"
+                          >
+                            <ShieldCheck className="w-3 h-3 text-[#ffd27a]" aria-hidden="true" />
+                            <span>Tes</span>
+                          </button>
+                        )}
+                        <CheckCircle2 className="w-4 h-4 text-[#ffd27a]" aria-hidden="true" />
+                      </>
                     ) : (
                       <button
                         type="button"
@@ -402,11 +459,13 @@ export function XoraSetupOverlay({
                         ]
                           .filter(Boolean)
                           .join(' · ')
-                      : ok && comp.checksumVerified
-                        ? 'Terverifikasi'
-                        : comp.fileCount > 0
-                          ? `${comp.fileCount} file`
-                          : ''}
+                      : ok && comp.nativeLibsTotal
+                        ? `${comp.nativeLibsOk ?? 0}/${comp.nativeLibsTotal} lib · ${comp.abi || abi}`
+                        : ok && comp.checksumVerified
+                          ? 'Terverifikasi'
+                          : comp.fileCount > 0
+                            ? `${comp.fileCount} file`
+                            : ''}
                   </span>
                 </div>
 

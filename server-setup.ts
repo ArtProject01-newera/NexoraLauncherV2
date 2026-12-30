@@ -67,6 +67,15 @@ export interface SetupComponentView {
   installedPath: string | null;
   checksumVerified: boolean;
   elfValid: boolean | null;
+  bionicValid?: boolean | null;
+  abi?: SetupAbi;
+  releaseVersion?: string | null;
+  nativeLibsOk?: number | null;
+  nativeLibsTotal?: number | null;
+  missingNativeLibs?: string[];
+  testMode?: 'android-jvm' | 'elf-bionic' | null;
+  testPassed?: boolean | null;
+  runtimeConfigPath?: string | null;
   runtimeTestNote: string | null;
   error: string | null;
   updatedAt: string | null;
@@ -118,11 +127,20 @@ interface PersistedComponentRecord {
   id: SetupComponentId;
   version: string;
   sourceKey: string;
+  abi?: SetupAbi;
   installedDir: string;
   files: PersistedFileEntry[];
   extractedMarkerPath?: string;
   checksumVerified: boolean;
   elfValid: boolean | null;
+  bionicValid?: boolean | null;
+  releaseVersion?: string | null;
+  nativeLibsOk?: number | null;
+  nativeLibsTotal?: number | null;
+  missingNativeLibs?: string[];
+  testMode?: 'android-jvm' | 'elf-bionic' | null;
+  testPassed?: boolean | null;
+  runtimeConfigPath?: string | null;
   runtimeTestNote: string | null;
   installedAt: string;
 }
@@ -424,6 +442,204 @@ function safeRmDir(dir: string, baseBoundary: string): void {
   }
 }
 
+const REQUIRED_JAVA_NATIVE_LIBS = [
+  'libjvm.so',
+  'libjava.so',
+  'libjli.so',
+  'libverify.so',
+  'libnet.so',
+  'libnio.so',
+  'libzip.so',
+];
+
+function javaMajorFromComponentId(id: SetupComponentId): number | null {
+  if (id === 'java8') return 8;
+  if (id === 'java17') return 17;
+  if (id === 'java21') return 21;
+  if (id === 'java25') return 25;
+  return null;
+}
+
+function parseReleaseFile(releasePath: string): { javaVersion: string | null; osArch: string | null; osName: string | null } {
+  try {
+    if (!fs.existsSync(releasePath)) return { javaVersion: null, osArch: null, osName: null };
+    const text = fs.readFileSync(releasePath, 'utf-8');
+    const readVal = (key: string): string | null => {
+      const m = text.match(new RegExp(`^${key}="?([^"\\r\\n]+)"?`, 'm'));
+      return m ? m[1].trim() : null;
+    };
+    return {
+      javaVersion: readVal('JAVA_VERSION'),
+      osArch: readVal('OS_ARCH'),
+      osName: readVal('OS_NAME'),
+    };
+  } catch {
+    return { javaVersion: null, osArch: null, osName: null };
+  }
+}
+
+function releaseVersionMatchesMajor(javaVersion: string | null, expectedMajor: number): boolean {
+  if (!javaVersion) return false;
+  const clean = javaVersion.trim();
+  if (expectedMajor === 8) return clean.startsWith('1.8') || clean.startsWith('8.');
+  return clean === String(expectedMajor) || clean.startsWith(`${expectedMajor}.`) || clean.startsWith(`${expectedMajor}-`) || clean.startsWith(`${expectedMajor}+`);
+}
+
+function findJavaHomeDir(libJvmPath: string, fallbackRoot: string): string {
+  let cur = path.dirname(libJvmPath);
+  for (let i = 0; i < 6; i++) {
+    const hasRelease = fs.existsSync(path.join(cur, 'release'));
+    const hasBinJava = fs.existsSync(path.join(cur, 'bin', 'java'));
+    const hasLib = fs.existsSync(path.join(cur, 'lib'));
+    if ((hasRelease || hasBinJava) && hasLib) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return fallbackRoot;
+}
+
+function buildJavaLdLibraryPath(javaHome: string, libJvmPath: string): string {
+  const dirs = new Set<string>();
+  dirs.add(path.dirname(libJvmPath));
+  const candidates = [
+    path.join(javaHome, 'lib'),
+    path.join(javaHome, 'lib', 'server'),
+    path.join(javaHome, 'lib', 'client'),
+    path.join(javaHome, 'lib', 'jli'),
+    path.join(javaHome, 'lib', 'aarch64'),
+    path.join(javaHome, 'lib', 'aarch64', 'server'),
+    path.join(javaHome, 'lib', 'aarch64', 'client'),
+    path.join(javaHome, 'lib', 'aarch64', 'jli'),
+    path.join(javaHome, 'lib', 'arm'),
+    path.join(javaHome, 'lib', 'arm', 'server'),
+    path.join(javaHome, 'lib', 'arm', 'client'),
+    path.join(javaHome, 'lib', 'arm', 'jli'),
+  ];
+  for (const d of candidates) {
+    if (fs.existsSync(d)) dirs.add(d);
+  }
+  return Array.from(dirs).join(':');
+}
+
+const PYTHON_INSPECT_ELF = `
+import json, struct, sys
+
+def read_elf(path):
+    with open(path, "rb") as f:
+        data = f.read(64)
+        if len(data) < 20 or data[:4] != b"\\x7fELF":
+            return {"ok": False, "error": "Not an ELF binary"}
+        e_class = data[4]  # 1=32, 2=64
+        e_data = data[5]   # 1=LE, 2=BE
+        endian = "<" if e_data == 1 else ">"
+        e_type, e_machine = struct.unpack_from(endian + "HH", data, 16)
+        needed = []
+        interp = None
+        if e_class == 2 and len(data) >= 64:
+            e_phoff = struct.unpack_from(endian + "Q", data, 32)[0]
+            e_shoff = struct.unpack_from(endian + "Q", data, 40)[0]
+            e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(endian + "HHHH", data, 54)
+            for i in range(e_phnum):
+                f.seek(e_phoff + i * e_phentsize)
+                ph = f.read(56)
+                if len(ph) < 56: continue
+                p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz = struct.unpack_from(endian + "IIQQQQ", ph, 0)
+                if p_type == 3 and 0 < p_filesz < 512:
+                    f.seek(p_offset)
+                    interp = f.read(p_filesz).split(b"\\x00", 1)[0].decode("utf-8", "ignore")
+            shs = []
+            for i in range(e_shnum):
+                f.seek(e_shoff + i * e_shentsize)
+                sh = f.read(64)
+                if len(sh) < 64: continue
+                sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link = struct.unpack_from(endian + "IIQQQQI", sh, 0)
+                shs.append((sh_type, sh_offset, sh_size, sh_link))
+            for sh_type, sh_offset, sh_size, sh_link in shs:
+                if sh_type == 6 and 0 <= sh_link < len(shs):
+                    _, str_off, str_size, _ = shs[sh_link]
+                    f.seek(str_off)
+                    strtab = f.read(min(str_size, 2 * 1024 * 1024))
+                    f.seek(sh_offset)
+                    dyn = f.read(min(sh_size, 2 * 1024 * 1024))
+                    for off in range(0, len(dyn) - 15, 16):
+                        tag, val = struct.unpack_from(endian + "qQ", dyn, off)
+                        if tag == 0: break
+                        if tag == 1 and 0 <= val < len(strtab):
+                            s = strtab[val:].split(b"\\x00", 1)[0].decode("utf-8", "ignore")
+                            if s: needed.append(s)
+        elif e_class == 1 and len(data) >= 52:
+            e_phoff, e_shoff = struct.unpack_from(endian + "II", data, 28)
+            e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(endian + "HHHH", data, 42)
+            for i in range(e_phnum):
+                f.seek(e_phoff + i * e_phentsize)
+                ph = f.read(32)
+                if len(ph) < 32: continue
+                p_type, p_offset, p_vaddr, p_paddr, p_filesz = struct.unpack_from(endian + "IIIII", ph, 0)
+                if p_type == 3 and 0 < p_filesz < 512:
+                    f.seek(p_offset)
+                    interp = f.read(p_filesz).split(b"\\x00", 1)[0].decode("utf-8", "ignore")
+            shs = []
+            for i in range(e_shnum):
+                f.seek(e_shoff + i * e_shentsize)
+                sh = f.read(40)
+                if len(sh) < 40: continue
+                sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link = struct.unpack_from(endian + "IIIIIII", sh, 0)
+                shs.append((sh_type, sh_offset, sh_size, sh_link))
+            for sh_type, sh_offset, sh_size, sh_link in shs:
+                if sh_type == 6 and 0 <= sh_link < len(shs):
+                    _, str_off, str_size, _ = shs[sh_link]
+                    f.seek(str_off)
+                    strtab = f.read(min(str_size, 2 * 1024 * 1024))
+                    f.seek(sh_offset)
+                    dyn = f.read(min(sh_size, 2 * 1024 * 1024))
+                    for off in range(0, len(dyn) - 7, 8):
+                        tag, val = struct.unpack_from(endian + "iI", dyn, off)
+                        if tag == 0: break
+                        if tag == 1 and 0 <= val < len(strtab):
+                            s = strtab[val:].split(b"\\x00", 1)[0].decode("utf-8", "ignore")
+                            if s: needed.append(s)
+        return {
+            "ok": True,
+            "elfClass": 64 if e_class == 2 else 32,
+            "eType": e_type,
+            "eMachine": e_machine,
+            "interp": interp,
+            "needed": needed,
+        }
+
+out = {}
+for p in sys.argv[1:]:
+    try:
+        out[p] = read_elf(p)
+    except Exception as e:
+        out[p] = {"ok": False, "error": str(e)}
+print(json.dumps(out))
+`;
+
+interface ElfInspectResult {
+  ok: boolean;
+  elfClass?: number;
+  eType?: number;
+  eMachine?: number;
+  interp?: string | null;
+  needed?: string[];
+  error?: string;
+}
+
+async function inspectElfFiles(paths: string[]): Promise<Record<string, ElfInspectResult>> {
+  const unique = Array.from(new Set(paths.filter((p) => fs.existsSync(p))));
+  if (!unique.length) return {};
+  try {
+    const { stdout } = await execFileAsync('python3', ['-c', PYTHON_INSPECT_ELF, ...unique], {
+      timeout: 15000,
+    });
+    return JSON.parse(stdout) as Record<string, ElfInspectResult>;
+  } catch {
+    return {};
+  }
+}
+
 const PYTHON_EXTRACT_TAR_XZ = `
 import os, sys, tarfile
 
@@ -433,21 +649,33 @@ os.makedirs(dest, exist_ok=True)
 
 with tarfile.open(archive, "r:xz") as tf:
     members = tf.getmembers()
+    safe_members = []
     for m in members:
-        if m.name.startswith("/") or ".." in m.name.split("/"):
+        name = m.name
+        if name.startswith("./"):
+            name = name[2:]
+        if not name or name == ".":
+            continue
+        if name.startswith("/") or ".." in name.split("/"):
             raise ValueError(f"Unsafe archive path: {m.name}")
-        target = os.path.realpath(os.path.join(dest, m.name))
+        target = os.path.normpath(os.path.join(dest, name))
         if target != dest and not target.startswith(dest + os.sep):
             raise ValueError(f"Path traversal blocked: {m.name}")
-        if m.issym() or m.islnk():
-            link_target = os.path.realpath(os.path.join(os.path.dirname(target), m.linkname))
-            if m.islnk():
-                link_target = os.path.realpath(os.path.join(dest, m.linkname))
+        if m.issym():
+            raw_link = m.linkname
+            if raw_link.startswith("/"):
+                continue
+            link_target = os.path.normpath(os.path.join(os.path.dirname(target), raw_link))
             if link_target != dest and not link_target.startswith(dest + os.sep):
                 raise ValueError(f"Unsafe symlink blocked: {m.name} -> {m.linkname}")
+        elif m.islnk():
+            link_target = os.path.normpath(os.path.join(dest, m.linkname))
+            if link_target != dest and not link_target.startswith(dest + os.sep):
+                raise ValueError(f"Unsafe hardlink blocked: {m.name} -> {m.linkname}")
         elif not (m.isfile() or m.isdir()):
             raise ValueError(f"Unsupported archive entry type: {m.name}")
-    tf.extractall(dest, members=members)
+        safe_members.append(m)
+    tf.extractall(dest, members=safe_members)
 print("OK")
 `;
 
@@ -617,7 +845,7 @@ export class XoraSetupManager {
     const targetSuffix = abi === 'arm64-v8a' ? 'android-arm64.tar.xz' : 'android-arm.tar.xz';
     try {
       const { response } = await fetchWithAllowlist(
-        'https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=15',
+        'https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30',
         { headers: { Accept: 'application/vnd.github+json' } },
         15000
       );
@@ -638,6 +866,7 @@ export class XoraSetupManager {
       }>;
       for (const major of [8, 17, 21, 25]) {
         const assetName = `jre${major}-${targetSuffix}`;
+        const preferredTag = `download_jre${major}`;
         let matched: {
           tag: string;
           name: string;
@@ -646,7 +875,14 @@ export class XoraSetupManager {
           url: string;
           publishedAt?: string;
         } | null = null;
-        for (const rel of releases) {
+
+        // Prefer dedicated per-version release tag (e.g. download_jre8, download_jre17, download_jre21, download_jre25)
+        const orderedReleases = [
+          ...releases.filter((r) => r.tag_name === preferredTag),
+          ...releases.filter((r) => r.tag_name !== preferredTag),
+        ];
+
+        for (const rel of orderedReleases) {
           const asset = rel.assets?.find((a) => a.name === assetName);
           if (asset) {
             matched = {
@@ -676,10 +912,10 @@ export class XoraSetupManager {
         } else {
           jreMap.set(major, {
             version: `Java ${major} (${abi})`,
-            tag: `missing-${major}`,
+            tag: `missing-${major}-${abi}`,
             url: '',
             sizeBytes: 0,
-            error: `Aset ${assetName} tidak ditemukan pada rilis upstream AngelAuraMC.`,
+            error: `Aset Android ${assetName} tidak tersedia untuk arsitektur ${abi} pada rilis AngelAuraMC.`,
           });
         }
       }
@@ -926,7 +1162,7 @@ export class XoraSetupManager {
         name: `Java ${major}`,
         description: desc,
         version: info?.version || `OpenJDK ${major} (${abi})`,
-        sourceKey: info?.sha256 || info?.tag || `jre${major}-${abi}`,
+        sourceKey: `${abi}:${info?.sha256 || info?.tag || `jre${major}`}`,
         sourceLabel: 'AngelAuraMC OpenJDK',
         required: requiredJavaId === id,
         compatible: isAvailable,
@@ -1043,7 +1279,220 @@ export class XoraSetupManager {
     return this.upstreamCache;
   }
 
-  private verifyPersistedOnDisk(id: SetupComponentId, catalogEntry: ResolvedComponentCatalog): {
+  private async verifyJavaRuntimeDirectory(
+    id: 'java8' | 'java17' | 'java21' | 'java25',
+    extractDest: string,
+    targetAbi: SetupAbi,
+    sourceUrl: string,
+    sha256: string
+  ): Promise<{
+    ok: boolean;
+    javaHome: string;
+    libJvmPath: string;
+    javaBinPath: string | null;
+    ldLibraryPath: string;
+    elfValid: boolean;
+    bionicValid: boolean;
+    releaseVersion: string | null;
+    releaseOsArch: string | null;
+    nativeLibsOk: number;
+    nativeLibsTotal: number;
+    missingNativeLibs: string[];
+    dtNeededLibs: string[];
+    testMode: 'android-jvm' | 'elf-bionic';
+    testPassed: boolean;
+    runtimeTestNote: string;
+    error: string | null;
+    runtimeConfigPath: string;
+  }> {
+    const major = javaMajorFromComponentId(id)!;
+    const expectedMachine = targetAbi === 'arm64-v8a' ? 183 : 40;
+    const expectedClass = targetAbi === 'arm64-v8a' ? 64 : 32;
+    const runtimeId = `internal-${major}`;
+    const configPath = path.join(extractDest, 'runtime_config.json');
+
+    const libJvmPath = findFileRecursive(extractDest, 'libjvm.so', 6);
+    if (!libJvmPath) {
+      return {
+        ok: false,
+        javaHome: extractDest,
+        libJvmPath: '',
+        javaBinPath: null,
+        ldLibraryPath: '',
+        elfValid: false,
+        bionicValid: false,
+        releaseVersion: null,
+        releaseOsArch: null,
+        nativeLibsOk: 0,
+        nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+        missingNativeLibs: [...REQUIRED_JAVA_NATIVE_LIBS],
+        dtNeededLibs: [],
+        testMode: os.platform() === 'android' ? 'android-jvm' : 'elf-bionic',
+        testPassed: false,
+        runtimeTestNote: 'libjvm.so tidak ditemukan.',
+        error: `Java ${major}: libjvm.so tidak ditemukan di ${extractDest}.`,
+        runtimeConfigPath: configPath,
+      };
+    }
+
+    const javaHome = findJavaHomeDir(libJvmPath, extractDest);
+    const javaBinPath = findFileRecursive(javaHome, 'java', 4);
+    const ldLibraryPath = buildJavaLdLibraryPath(javaHome, libJvmPath);
+    const releaseInfo = parseReleaseFile(path.join(javaHome, 'release'));
+
+    const foundLibs: Record<string, string> = {};
+    const missingNativeLibs: string[] = [];
+    for (const libName of REQUIRED_JAVA_NATIVE_LIBS) {
+      const found = libName === 'libjvm.so' ? libJvmPath : findFileRecursive(javaHome, libName, 6);
+      if (found && fs.statSync(found).size > 0) {
+        foundLibs[libName] = found;
+      } else {
+        missingNativeLibs.push(libName);
+      }
+    }
+
+    const inspectTargets = [...Object.values(foundLibs)];
+    if (javaBinPath) inspectTargets.push(javaBinPath);
+    const elfMap = await inspectElfFiles(inspectTargets);
+
+    const jvmElf = elfMap[libJvmPath];
+    const elfMachineActual = jvmElf?.ok ? jvmElf.eMachine ?? null : readElfMachine(libJvmPath);
+    const elfValid = elfMachineActual === expectedMachine && (!jvmElf?.ok || jvmElf.elfClass === expectedClass);
+
+    let nativeLibsOk = 0;
+    const mismatchedLibs: string[] = [];
+    const dtNeededSet = new Set<string>();
+    for (const [libName, libPath] of Object.entries(foundLibs)) {
+      const info = elfMap[libPath];
+      const machine = info?.ok ? info.eMachine ?? null : readElfMachine(libPath);
+      if (machine === expectedMachine) {
+        nativeLibsOk += 1;
+      } else {
+        mismatchedLibs.push(`${libName} (e_machine=${machine})`);
+      }
+      if (info?.needed) {
+        info.needed.forEach((n) => dtNeededSet.add(n));
+      }
+    }
+
+    const dtNeededLibs = Array.from(dtNeededSet);
+    const hasGlibc = dtNeededLibs.some((n) => n.startsWith('ld-linux') || n === 'libpthread.so.0' || n === 'librt.so.1');
+    const binInterp = javaBinPath ? elfMap[javaBinPath]?.interp || null : null;
+    const interpIsAndroid = binInterp ? binInterp.includes('/system/bin/linker') : true;
+    const interpIsGlibc = binInterp ? binInterp.includes('ld-linux') : false;
+    const bionicValid = !hasGlibc && !interpIsGlibc && interpIsAndroid;
+
+    const releaseOk = releaseInfo.javaVersion === null ? true : releaseVersionMatchesMajor(releaseInfo.javaVersion, major);
+
+    let testMode: 'android-jvm' | 'elf-bionic' = 'elf-bionic';
+    let testPassed = false;
+    let runtimeTestNote = '';
+    let error: string | null = null;
+
+    if (!elfValid) {
+      error = `Arsitektur libjvm.so tidak cocok untuk ${targetAbi} (ditemukan e_machine=${elfMachineActual}, dibutuhkan ${expectedMachine}).`;
+    } else if (!bionicValid) {
+      error = `Runtime Java ${major} bukan build Android Bionic yang kompatibel (linker=${binInterp || 'unknown'}, glibc=${hasGlibc}).`;
+    } else if (missingNativeLibs.length > 0) {
+      error = `Native library Java ${major} belum lengkap: ${missingNativeLibs.join(', ')}.`;
+    } else if (mismatchedLibs.length > 0) {
+      error = `Native library Java ${major} tidak cocok ABI ${targetAbi}: ${mismatchedLibs.join(', ')}.`;
+    } else if (!releaseOk) {
+      error = `Versi file release tidak cocok dengan Java ${major} (ditemukan JAVA_VERSION=${releaseInfo.javaVersion}).`;
+    } else {
+      const hostIsArm64 = os.arch() === 'arm64' && targetAbi === 'arm64-v8a';
+      const hostIsArm32 = os.arch() === 'arm' && targetAbi === 'armeabi-v7a';
+      if ((hostIsArm64 || hostIsArm32) && os.platform() === 'android' && javaBinPath) {
+        testMode = 'android-jvm';
+        try {
+          const { stdout, stderr } = await execFileAsync(javaBinPath, ['-version'], {
+            timeout: 15000,
+            env: { ...process.env, JAVA_HOME: javaHome, LD_LIBRARY_PATH: ldLibraryPath },
+          });
+          const outText = `${stdout || ''}\n${stderr || ''}`.trim();
+          const firstLine = outText.split('\n')[0]?.trim() || '';
+          const versionOk =
+            major === 8
+              ? outText.includes('"1.8') || outText.includes('version "8')
+              : outText.includes(`"${major}.`) || outText.includes(`"${major}"`);
+          if (!versionOk) {
+            error = `Output java -version tidak sesuai Java ${major}: ${firstLine}`;
+          } else {
+            testPassed = true;
+            runtimeTestNote = `JVM OK: ${firstLine} · ${nativeLibsOk}/${REQUIRED_JAVA_NATIVE_LIBS.length} lib`;
+          }
+        } catch (err) {
+          error = `Gagal menjalankan JVM Java ${major}: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      } else {
+        testMode = 'elf-bionic';
+        testPassed = true;
+        const verTag = releaseInfo.javaVersion || `${major}.x`;
+        runtimeTestNote = `Android Bionic ${targetAbi} OK · Java ${verTag} · ${nativeLibsOk}/${REQUIRED_JAVA_NATIVE_LIBS.length} lib native (uji JVM langsung di perangkat Android)`;
+      }
+    }
+
+    const configPayload = {
+      runtimeId,
+      componentId: id,
+      majorVersion: major,
+      abi: targetAbi,
+      elfMachine: elfMachineActual,
+      bionicValid,
+      dynamicLinker: binInterp,
+      javaHome: path.relative(this.filesRoot, javaHome),
+      libjvmPath: path.relative(this.filesRoot, libJvmPath),
+      javaBinPath: javaBinPath ? path.relative(this.filesRoot, javaBinPath) : null,
+      ldLibraryPath,
+      releaseVersion: releaseInfo.javaVersion,
+      releaseOsArch: releaseInfo.osArch,
+      requiredNativeLibs: REQUIRED_JAVA_NATIVE_LIBS,
+      nativeLibsOk,
+      nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+      missingNativeLibs,
+      mismatchedLibs,
+      dtNeededLibs,
+      checksumSha256: sha256,
+      sourceUrl,
+      testMode,
+      testPassed,
+      testSummary: runtimeTestNote || error,
+      testError: error,
+      testedAt: new Date().toISOString(),
+    };
+    try {
+      fs.writeFileSync(configPath, JSON.stringify(configPayload, null, 2), 'utf-8');
+    } catch {
+      // ignore if dir missing
+    }
+
+    return {
+      ok: !error && testPassed,
+      javaHome,
+      libJvmPath,
+      javaBinPath,
+      ldLibraryPath,
+      elfValid,
+      bionicValid,
+      releaseVersion: releaseInfo.javaVersion,
+      releaseOsArch: releaseInfo.osArch,
+      nativeLibsOk,
+      nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+      missingNativeLibs,
+      dtNeededLibs,
+      testMode,
+      testPassed,
+      runtimeTestNote: runtimeTestNote || error || '',
+      error,
+      runtimeConfigPath: path.relative(this.filesRoot, configPath),
+    };
+  }
+
+  private verifyPersistedOnDisk(
+    id: SetupComponentId,
+    catalogEntry: ResolvedComponentCatalog,
+    targetAbi: SetupAbi
+  ): {
     intact: boolean;
     needsUpdate: boolean;
     verifiedBytes: number;
@@ -1051,8 +1500,99 @@ export class XoraSetupManager {
     reason: string | null;
   } {
     const rec = this.state.components[id];
+    const major = javaMajorFromComponentId(id);
+
     if (!rec) {
       return { intact: false, needsUpdate: false, verifiedBytes: 0, fileCount: 0, reason: null };
+    }
+
+    // Strict ABI isolation for Java runtimes
+    if (major !== null) {
+      const runtimeDir = path.join(this.runtimeDir, `internal-${major}`);
+      if (!fs.existsSync(runtimeDir)) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Direktori runtime Java ${major} tidak ditemukan di penyimpanan.`,
+        };
+      }
+      if (rec.abi && rec.abi !== targetAbi) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Runtime Java ${major} terpasang untuk ${rec.abi}, tidak cocok dengan target ${targetAbi}.`,
+        };
+      }
+      if (!rec.extractedMarkerPath) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Metadata libjvm.so Java ${major} tidak lengkap.`,
+        };
+      }
+      const markerFull = ensureInside(this.filesRoot, path.join(this.filesRoot, rec.extractedMarkerPath));
+      if (!fs.existsSync(markerFull) || fs.statSync(markerFull).size <= 0) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `libjvm.so Java ${major} hilang atau kosong di penyimpanan.`,
+        };
+      }
+      const expectedMachine = targetAbi === 'arm64-v8a' ? 183 : 40;
+      const actualMachine = readElfMachine(markerFull);
+      if (actualMachine !== expectedMachine) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Arsitektur libjvm.so Java ${major} tidak cocok (e_machine=${actualMachine}, dibutuhkan ${targetAbi}).`,
+        };
+      }
+      const javaHome = findJavaHomeDir(markerFull, runtimeDir);
+      const missingLibs = REQUIRED_JAVA_NATIVE_LIBS.filter(
+        (libName) => libName !== 'libjvm.so' && !findFileRecursive(javaHome, libName, 6)
+      );
+      if (missingLibs.length > 0) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Native library Java ${major} hilang: ${missingLibs.join(', ')}.`,
+        };
+      }
+      if (rec.testPassed === false) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: rec.runtimeTestNote || `Pengujian runtime Java ${major} belum lulus.`,
+        };
+      }
+      const totalRecorded = rec.files.reduce((s, f) => s + f.sizeBytes, 0) || catalogEntry.totalBytes;
+      const needsUpdate =
+        Boolean(catalogEntry.sourceKey) &&
+        Boolean(rec.sourceKey) &&
+        !catalogEntry.sourceKey.includes('missing-') &&
+        catalogEntry.compatible &&
+        rec.sourceKey !== catalogEntry.sourceKey;
+      return {
+        intact: true,
+        needsUpdate,
+        verifiedBytes: totalRecorded,
+        fileCount: rec.files.length,
+        reason: null,
+      };
     }
 
     if (rec.extractedMarkerPath) {
@@ -1077,15 +1617,9 @@ export class XoraSetupManager {
         };
       }
       const totalRecorded = rec.files.reduce((s, f) => s + f.sizeBytes, 0) || catalogEntry.totalBytes;
-      const needsUpdate =
-        Boolean(catalogEntry.sourceKey) &&
-        Boolean(rec.sourceKey) &&
-        !catalogEntry.sourceKey.startsWith('missing-') &&
-        !catalogEntry.sourceKey.startsWith('jre') &&
-        rec.sourceKey !== catalogEntry.sourceKey;
       return {
         intact: true,
-        needsUpdate,
+        needsUpdate: false,
         verifiedBytes: totalRecorded,
         fileCount: rec.files.length,
         reason: null,
@@ -1159,7 +1693,7 @@ export class XoraSetupManager {
     for (const id of COMPONENT_ORDER) {
       const cat = cached.catalog[id];
       const rec = this.state.components[id];
-      const disk = this.verifyPersistedOnDisk(id, cat);
+      const disk = this.verifyPersistedOnDisk(id, cat, cleanAbi);
       const live = this.liveProgress.get(id);
 
       let status: SetupStatus = 'missing';
@@ -1193,9 +1727,11 @@ export class XoraSetupManager {
         status = 'missing';
         if (disk.reason) {
           error = disk.reason;
-          // Clear stale persisted record when file was removed from disk
-          delete this.state.components[id];
-          this.saveState();
+          // Clear stale persisted record only when file is actually missing/corrupt for the active ABI
+          if (!rec?.abi || rec.abi === cleanAbi) {
+            delete this.state.components[id];
+            this.saveState();
+          }
         } else if (!cat.compatible && cat.incompatibilityReason) {
           error = cat.incompatibilityReason;
         }
@@ -1240,6 +1776,15 @@ export class XoraSetupManager {
         installedPath: disk.intact ? rec?.installedDir || null : null,
         checksumVerified: disk.intact ? Boolean(rec?.checksumVerified) : false,
         elfValid: disk.intact ? rec?.elfValid ?? null : null,
+        bionicValid: disk.intact ? rec?.bionicValid ?? null : null,
+        abi: disk.intact ? rec?.abi || cleanAbi : cleanAbi,
+        releaseVersion: disk.intact ? rec?.releaseVersion ?? null : null,
+        nativeLibsOk: disk.intact ? rec?.nativeLibsOk ?? null : null,
+        nativeLibsTotal: disk.intact ? rec?.nativeLibsTotal ?? null : null,
+        missingNativeLibs: disk.intact ? rec?.missingNativeLibs || [] : [],
+        testMode: disk.intact ? rec?.testMode ?? null : null,
+        testPassed: disk.intact ? rec?.testPassed ?? null : null,
+        runtimeConfigPath: disk.intact ? rec?.runtimeConfigPath ?? null : null,
         runtimeTestNote: disk.intact ? rec?.runtimeTestNote || null : null,
         error,
         updatedAt,
@@ -1476,6 +2021,14 @@ export class XoraSetupManager {
     const persistedFiles: PersistedFileEntry[] = [];
     let extractedMarkerPath: string | undefined;
     let elfValid: boolean | null = null;
+    let bionicValid: boolean | null = null;
+    let releaseVersion: string | null = null;
+    let nativeLibsOk: number | null = null;
+    let nativeLibsTotal: number | null = null;
+    let missingNativeLibs: string[] = [];
+    let testMode: 'android-jvm' | 'elf-bionic' | null = null;
+    let testPassed: boolean | null = null;
+    let runtimeConfigPath: string | null = null;
     let runtimeTestNote: string | null = null;
     let allChecksumsVerified = true;
 
@@ -1639,40 +2192,43 @@ export class XoraSetupManager {
               true
             );
 
-            // Set executable permission on bin/* binaries and verify ELF machine header
-            const libJvmPath = findFileRecursive(stagingDest, 'libjvm.so', 6);
-            if (!libJvmPath) {
-              safeRmDir(stagingDest, this.filesRoot);
-              throw new Error(`Ekstraksi ${artifact.fileName} tidak mengandung libjvm.so.`);
-            }
-
-            const expectedMachine = cleanAbi === 'arm64-v8a' ? 183 : 40;
-            const actualMachine = readElfMachine(libJvmPath);
-            if (actualMachine !== expectedMachine) {
-              safeRmDir(stagingDest, this.filesRoot);
-              throw new Error(
-                `Arsitektur libjvm.so tidak cocok (ditemukan machine=${actualMachine}, dibutuhkan ${cleanAbi}/${expectedMachine}).`
-              );
-            }
-            elfValid = true;
-
-            const javaBinPath = findFileRecursive(stagingDest, 'java', 6);
-            if (javaBinPath) {
+            // Set executable permissions on bin/* and shared libs, then run deep runtime verification
+            const javaBinInStaging = findFileRecursive(stagingDest, 'java', 6);
+            if (javaBinInStaging) {
               try {
-                fs.chmodSync(javaBinPath, 0o755);
+                fs.chmodSync(javaBinInStaging, 0o755);
               } catch {
                 // ignore chmod limitations
               }
-            }
-            const binDir = javaBinPath ? path.dirname(javaBinPath) : null;
-            if (binDir && fs.existsSync(binDir)) {
-              for (const file of listAllRegularFiles(binDir, 64)) {
+              for (const file of listAllRegularFiles(path.dirname(javaBinInStaging), 64)) {
                 try {
                   fs.chmodSync(file, 0o755);
                 } catch {
                   // ignore
                 }
               }
+            }
+            for (const f of listAllRegularFiles(stagingDest, 600)) {
+              if (f.includes('.so')) {
+                try {
+                  fs.chmodSync(f, 0o755);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+
+            const javaCompId = id as 'java8' | 'java17' | 'java21' | 'java25';
+            const stagingVerify = await this.verifyJavaRuntimeDirectory(
+              javaCompId,
+              stagingDest,
+              cleanAbi,
+              finalUrl,
+              digest.sha256
+            );
+            if (!stagingVerify.ok) {
+              safeRmDir(stagingDest, this.filesRoot);
+              throw new Error(stagingVerify.error || `Verifikasi runtime ${cat.name} gagal.`);
             }
 
             // Swap staging -> final directory atomically (preserve old dir if swap fails)
@@ -1698,26 +2254,29 @@ export class XoraSetupManager {
               // ignore
             }
 
-            const finalJvmPath = findFileRecursive(extractDest, 'libjvm.so', 6);
-            if (!finalJvmPath) {
-              throw new Error('libjvm.so tidak ditemukan setelah pemasangan runtime.');
+            // Re-run verification on final path to write accurate final paths into runtime_config.json
+            const finalVerify = await this.verifyJavaRuntimeDirectory(
+              javaCompId,
+              extractDest,
+              cleanAbi,
+              finalUrl,
+              digest.sha256
+            );
+            if (!finalVerify.ok) {
+              throw new Error(finalVerify.error || `Verifikasi akhir runtime ${cat.name} gagal.`);
             }
-            extractedMarkerPath = path.relative(this.filesRoot, finalJvmPath);
 
-            // Real runtime verification: if host is Linux ARM matching ABI, try java -version; else clearly note ELF verification
-            const hostIsArm64 = os.arch() === 'arm64' && cleanAbi === 'arm64-v8a';
-            const hostIsArm32 = os.arch() === 'arm' && cleanAbi === 'armeabi-v7a';
-            const finalJavaBin = findFileRecursive(extractDest, 'java', 6);
-            if ((hostIsArm64 || hostIsArm32) && os.platform() === 'android' && finalJavaBin) {
-              try {
-                const { stdout, stderr } = await execFileAsync(finalJavaBin, ['-version'], { timeout: 10000 });
-                runtimeTestNote = (stdout || stderr).split('\n')[0]?.trim() || 'java -version sukses';
-              } catch (err) {
-                runtimeTestNote = `Binary ELF valid; pengujian langsung tertunda (${err instanceof Error ? err.message : 'runtime error'})`;
-              }
-            } else {
-              runtimeTestNote = `ELF ${cleanAbi} valid (libjvm.so terverifikasi). Uji eksekusi JVM dijalankan pada perangkat Android.`;
-            }
+            elfValid = finalVerify.elfValid;
+            bionicValid = finalVerify.bionicValid;
+            releaseVersion = finalVerify.releaseVersion;
+            nativeLibsOk = finalVerify.nativeLibsOk;
+            nativeLibsTotal = finalVerify.nativeLibsTotal;
+            missingNativeLibs = finalVerify.missingNativeLibs;
+            testMode = finalVerify.testMode;
+            testPassed = finalVerify.testPassed;
+            runtimeConfigPath = finalVerify.runtimeConfigPath;
+            runtimeTestNote = finalVerify.runtimeTestNote;
+            extractedMarkerPath = path.relative(this.filesRoot, finalVerify.libJvmPath);
 
             persistedFiles.push({
               relativePath: extractedMarkerPath,
@@ -1747,11 +2306,20 @@ export class XoraSetupManager {
         id,
         version: cat.version,
         sourceKey: cat.sourceKey,
+        abi: id.startsWith('java') ? cleanAbi : undefined,
         installedDir,
         files: persistedFiles,
         extractedMarkerPath,
         checksumVerified: allChecksumsVerified,
         elfValid,
+        bionicValid,
+        releaseVersion,
+        nativeLibsOk,
+        nativeLibsTotal,
+        missingNativeLibs,
+        testMode,
+        testPassed,
+        runtimeConfigPath,
         runtimeTestNote,
         installedAt: new Date().toISOString(),
       };
@@ -1819,6 +2387,141 @@ export class XoraSetupManager {
       this.installAllRunning = false;
       this.installAllCancelRequested = false;
     }
+  }
+
+  public async testRuntime(
+    id: string,
+    mcVersion?: string,
+    abi?: SetupAbi
+  ): Promise<{ snapshot: SetupSnapshot; test: { ok: boolean; runtimeId: string; abi: SetupAbi; releaseVersion: string | null; nativeLibsOk: number; nativeLibsTotal: number; missingNativeLibs: string[]; bionicValid: boolean; elfValid: boolean; testMode: string; summary: string; error: string | null; dtNeededLibs: string[] } }> {
+    if (!isValidComponentId(id)) {
+      throw new Error(`Komponen tidak dikenal: ${id}`);
+    }
+    const major = javaMajorFromComponentId(id);
+    if (major === null) {
+      throw new Error(`Pengujian JVM hanya berlaku untuk Java 8, 17, 21, dan 25 (bukan ${id}).`);
+    }
+    const cleanMc = (mcVersion || this.state.mcVersion || '1.21.4').trim();
+    const cleanAbi: SetupAbi = abi === 'armeabi-v7a' || abi === 'arm64-v8a' ? abi : this.state.abi || 'arm64-v8a';
+    const extractDest = path.join(this.runtimeDir, `internal-${major}`);
+    const existingRec = this.state.components[id];
+
+    this.setLiveState(id, { status: 'verifying', error: null, speedBytesPerSec: 0, etaSeconds: null }, cleanMc, cleanAbi, true);
+    const result = await this.verifyJavaRuntimeDirectory(
+      id as 'java8' | 'java17' | 'java21' | 'java25',
+      extractDest,
+      cleanAbi,
+      existingRec?.files?.[0]?.sourceUrl || '',
+      existingRec?.files?.[0]?.sha256 || ''
+    );
+
+    if (result.ok) {
+      const cat = (await this.resolveCatalog(cleanMc, cleanAbi, false)).catalog[id];
+      this.state.components[id] = {
+        id,
+        version: existingRec?.version || cat.version,
+        sourceKey: existingRec?.sourceKey || cat.sourceKey,
+        abi: cleanAbi,
+        installedDir: `files/runtime/internal-${major}/`,
+        files: existingRec?.files?.length
+          ? existingRec.files
+          : [{ relativePath: path.relative(this.filesRoot, result.libJvmPath), sizeBytes: fs.statSync(result.libJvmPath).size, sha256: '', sourceUrl: '' }],
+        extractedMarkerPath: path.relative(this.filesRoot, result.libJvmPath),
+        checksumVerified: Boolean(existingRec?.checksumVerified),
+        elfValid: result.elfValid,
+        bionicValid: result.bionicValid,
+        releaseVersion: result.releaseVersion,
+        nativeLibsOk: result.nativeLibsOk,
+        nativeLibsTotal: result.nativeLibsTotal,
+        missingNativeLibs: result.missingNativeLibs,
+        testMode: result.testMode,
+        testPassed: result.testPassed,
+        runtimeConfigPath: result.runtimeConfigPath,
+        runtimeTestNote: result.runtimeTestNote,
+        installedAt: existingRec?.installedAt || new Date().toISOString(),
+      };
+      this.saveState();
+      this.liveProgress.delete(id);
+    } else {
+      if (this.state.components[id]) {
+        this.state.components[id]!.testPassed = false;
+        this.state.components[id]!.runtimeTestNote = result.error || result.runtimeTestNote;
+        this.saveState();
+      }
+      this.setLiveState(
+        id,
+        { status: 'failed', error: result.error || 'Pengujian JVM gagal.', speedBytesPerSec: 0, etaSeconds: null },
+        cleanMc,
+        cleanAbi,
+        true
+      );
+    }
+
+    const snapshot = await this.getSnapshot(cleanMc, cleanAbi, false);
+    return {
+      snapshot,
+      test: {
+        ok: result.ok,
+        runtimeId: `internal-${major}`,
+        abi: cleanAbi,
+        releaseVersion: result.releaseVersion,
+        nativeLibsOk: result.nativeLibsOk,
+        nativeLibsTotal: result.nativeLibsTotal,
+        missingNativeLibs: result.missingNativeLibs,
+        bionicValid: result.bionicValid,
+        elfValid: result.elfValid,
+        testMode: result.testMode,
+        summary: result.runtimeTestNote,
+        error: result.error,
+        dtNeededLibs: result.dtNeededLibs,
+      },
+    };
+  }
+
+  public async retryComponent(
+    id: string,
+    mcVersion?: string,
+    abi?: SetupAbi
+  ): Promise<SetupSnapshot> {
+    if (!isValidComponentId(id)) {
+      throw new Error(`Komponen tidak dikenal: ${id}`);
+    }
+    const cleanMc = (mcVersion || this.state.mcVersion || '1.21.4').trim();
+    const cleanAbi: SetupAbi = abi === 'armeabi-v7a' || abi === 'arm64-v8a' ? abi : this.state.abi || 'arm64-v8a';
+    const major = javaMajorFromComponentId(id);
+
+    // Clear stale failed state before inspecting/repairing
+    this.liveProgress.delete(id);
+
+    if (major !== null) {
+      const runtimeDir = path.join(this.runtimeDir, `internal-${major}`);
+      // Step 1: Inspect existing files on disk first — avoid wasteful re-download if intact & valid
+      if (fs.existsSync(runtimeDir)) {
+        const tested = await this.testRuntime(id, cleanMc, cleanAbi);
+        if (tested.test.ok) {
+          return tested.snapshot;
+        }
+        // Broken/partial/wrong-ABI runtime detected: clean it completely before re-downloading
+        safeRmDir(runtimeDir, this.filesRoot);
+      }
+      // Clear any corrupt partial archive matching this runtime & ABI
+      const targetSuffix = cleanAbi === 'arm64-v8a' ? 'android-arm64.tar.xz' : 'android-arm.tar.xz';
+      const stalePart = path.join(this.downloadsDir, `jre${major}-${targetSuffix}.part`);
+      const staleArchive = path.join(this.downloadsDir, `jre${major}-${targetSuffix}`);
+      if (fs.existsSync(stalePart)) {
+        try { fs.unlinkSync(stalePart); } catch { /* ignore */ }
+      }
+      if (fs.existsSync(staleArchive)) {
+        try { fs.unlinkSync(staleArchive); } catch { /* ignore */ }
+      }
+      delete this.state.components[id];
+      this.saveState();
+      this.liveProgress.delete(id);
+    }
+
+    // Force fresh upstream metadata lookup so changed URLs/digests are resolved
+    await this.resolveCatalog(cleanMc, cleanAbi, true);
+    return this.installComponent(id, cleanMc, cleanAbi);
   }
 
   public cancelAll(): void {

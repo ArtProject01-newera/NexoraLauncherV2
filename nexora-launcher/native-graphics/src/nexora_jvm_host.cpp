@@ -234,6 +234,61 @@ void apply_launch_env(const OwnedLaunchSpec& spec) {
     }
 }
 
+#ifdef __ANDROID__
+void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_path) {
+    // Android 10-15 Bionic ignores runtime setenv("LD_LIBRARY_PATH", ...) after process startup.
+    // Pre-loading sibling OpenJDK libraries by absolute path guarantees DT_NEEDED resolution
+    // across Java 8, 17, 21, and 25 on both ARMv7 and ARM64.
+    std::vector<std::string> dirs;
+    if (libjvm_path && libjvm_path[0] != '\0') {
+        std::string jpath(libjvm_path);
+        auto slash = jpath.find_last_of('/');
+        if (slash != std::string::npos) {
+            dirs.push_back(jpath.substr(0, slash));
+        }
+    }
+    if (ld_library_path && ld_library_path[0] != '\0') {
+        std::string raw(ld_library_path);
+        size_t start = 0;
+        while (start <= raw.size()) {
+            size_t colon = raw.find(':', start);
+            std::string dir = (colon == std::string::npos) ? raw.substr(start) : raw.substr(start, colon - start);
+            if (!dir.empty() && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) {
+                dirs.push_back(dir);
+            }
+            if (colon == std::string::npos) break;
+            start = colon + 1;
+        }
+    }
+
+    const char* order[] = {
+        "libjli.so",
+        "libverify.so",
+        "libjava.so",
+        "libzip.so",
+        "libnet.so",
+        "libnio.so",
+        "libmanagement.so",
+        "libawt.so"
+    };
+    for (const char* libname : order) {
+        for (const auto& dir : dirs) {
+            std::string candidate = dir + "/" + libname;
+            if (::access(candidate.c_str(), R_OK) == 0) {
+                void* h = dlopen(candidate.c_str(), RTLD_NOW | RTLD_GLOBAL);
+                if (!h) {
+                    const char* e = dlerror();
+                    JVM_LOGE("Optional preload warning for %s: %s", candidate.c_str(), e ? e : "unknown");
+                } else {
+                    JVM_LOGI("Preloaded %s", candidate.c_str());
+                }
+                break;
+            }
+        }
+    }
+}
+#endif
+
 void finish_process(NexoraProcessState final_state, int32_t exit_code, const char* err_msg) {
     auto& st = host();
     std::lock_guard<std::mutex> lock(st.mu);
@@ -399,6 +454,8 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, -4, "Minecraft mainClass is empty");
         return;
     }
+
+    preload_jvm_sibling_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
 
     void* handle = dlopen(spec.libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
@@ -573,6 +630,8 @@ extern "C" bool nexora_jvm_host_probe(
     );
     return false;
 #else
+    preload_jvm_sibling_libs(ld_library_path, libjvm_path);
+
     void* handle = dlopen(libjvm_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();

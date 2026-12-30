@@ -361,6 +361,7 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(sub)
         headerRow.addView(titleCol)
 
+        val isJavaCard = comp.id in setOf("java8", "java17", "java21", "java25")
         if (!isOk) {
             val actionBtn = Button(this).apply {
                 text = when {
@@ -382,14 +383,31 @@ class MainActivity : AppCompatActivity() {
                     (28f * dp).toInt()
                 )
                 setOnClickListener {
-                    if (isActive) {
-                        realSetupManager.cancelComponent(comp.id)
-                    } else {
-                        startInstallSingleComponent(comp.id)
+                    when {
+                        isActive -> realSetupManager.cancelComponent(comp.id)
+                        isFailed -> startRetrySingleComponent(comp.id)
+                        else -> startInstallSingleComponent(comp.id)
                     }
                 }
             }
             headerRow.addView(actionBtn)
+        } else if (isJavaCard) {
+            val testBtn = Button(this).apply {
+                text = "Tes"
+                textSize = 9f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.bg_xora_part)
+                setPadding((8f * dp).toInt(), 0, (8f * dp).toInt(), 0)
+                minWidth = 0
+                minimumWidth = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (26f * dp).toInt()
+                )
+                setOnClickListener { startTestJavaRuntime(comp.id) }
+            }
+            headerRow.addView(testBtn)
         }
 
         body.addView(headerRow)
@@ -464,6 +482,43 @@ class MainActivity : AppCompatActivity() {
             }.onFailure { err ->
                 runOnUiThread {
                     showToast(err.message ?: "Gagal memasang komponen.")
+                }
+            }
+        }
+    }
+
+    private fun startRetrySingleComponent(componentId: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                realSetupManager.retryComponent(componentId, selectedVersionId) { snap ->
+                    runOnUiThread { renderSetupSnapshot(snap) }
+                }
+            }.onFailure { err ->
+                runOnUiThread {
+                    showToast(err.message ?: "Gagal memperbaiki komponen.")
+                }
+            }
+        }
+    }
+
+    private fun startTestJavaRuntime(componentId: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                realSetupManager.testRuntime(componentId, selectedVersionId) { snap ->
+                    runOnUiThread { renderSetupSnapshot(snap) }
+                }
+            }.onSuccess { result ->
+                runOnUiThread {
+                    val msg = if (result.optBoolean("ok", false)) {
+                        result.optString("summary").ifBlank { "Runtime OK" }
+                    } else {
+                        result.optString("error").ifBlank { "Pengujian JVM gagal" }
+                    }
+                    showToast(msg)
+                }
+            }.onFailure { err ->
+                runOnUiThread {
+                    showToast(err.message ?: "Gagal menguji runtime Java.")
                 }
             }
         }

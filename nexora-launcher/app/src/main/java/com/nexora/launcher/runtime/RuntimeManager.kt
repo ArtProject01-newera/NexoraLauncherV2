@@ -103,20 +103,23 @@ class RuntimeManager {
     }
 
     fun discoverUpstreamAndroidAsset(runtimeId: String, targetAbi: String): RuntimeAssetMatch? {
-        val majorToken = when (runtimeId) {
-            "internal-8" -> "jre8"
-            "internal-17" -> "jre17"
-            "internal-21" -> "jre21"
+        val major = when (runtimeId) {
+            "internal-8" -> 8
+            "internal-17" -> 17
+            "internal-21" -> 21
+            "internal-25" -> 25
             else -> return null
         }
 
-        val abiToken = when (targetAbi) {
-            "arm64-v8a" -> "arm64"
-            "armeabi-v7a" -> "arm"
+        val targetSuffix = when (targetAbi) {
+            "arm64-v8a" -> "android-arm64.tar.xz"
+            "armeabi-v7a" -> "android-arm.tar.xz"
             else -> return null
         }
+        val expectedAssetName = "jre$major-$targetSuffix"
+        val preferredTag = "download_jre$major"
 
-        val endpoint = URL("https://api.github.com/repos/PojavLauncherTeam/android-openjdk-build-multiarch/releases")
+        val endpoint = URL("https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30")
         val conn = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
@@ -129,22 +132,19 @@ class RuntimeManager {
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val releases = JSONArray(body)
-            for (i in 0 until releases.length()) {
+            val orderedIndices = (0 until releases.length()).sortedByDescending { idx ->
+                if (releases.getJSONObject(idx).optString("tag_name") == preferredTag) 1 else 0
+            }
+            for (i in orderedIndices) {
                 val rel = releases.getJSONObject(i)
                 val tag = rel.optString("tag_name")
                 val assets = rel.optJSONArray("assets") ?: continue
                 for (j in 0 until assets.length()) {
                     val asset = assets.getJSONObject(j)
-                    val name = asset.optString("name").lowercase()
-                    val isMatchingAbi = if (abiToken == "arm") {
-                        name.contains("-arm-") && !name.contains("arm64")
-                    } else {
-                        name.contains("arm64") || name.contains("aarch64")
-                    }
-                    if (name.contains(majorToken) && isMatchingAbi && name.endsWith(".tar.xz")) {
+                    if (asset.optString("name") == expectedAssetName) {
                         return RuntimeAssetMatch(
                             releaseTag = tag,
-                            assetName = asset.optString("name"),
+                            assetName = expectedAssetName,
                             downloadUrl = asset.optString("browser_download_url"),
                             sizeBytes = asset.optLong("size")
                         )

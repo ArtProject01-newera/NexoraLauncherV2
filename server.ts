@@ -2126,6 +2126,36 @@ async function startServer() {
     res.status(202).json(snapshot);
   });
 
+  app.post('/api/setup/retry/:componentId', async (req: Request, res: Response) => {
+    const componentId = req.params.componentId;
+    if (!isValidSetupComponentId(componentId)) {
+      res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
+      return;
+    }
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.body?.abi);
+    void setupManager.retryComponent(componentId, mcVersion, abi).catch(() => {});
+    const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+    res.status(202).json(snapshot);
+  });
+
+  app.post('/api/setup/test/:componentId', async (req: Request, res: Response) => {
+    const componentId = req.params.componentId;
+    if (!isValidSetupComponentId(componentId)) {
+      res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
+      return;
+    }
+    try {
+      const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+      const abi = parseSetupAbi(req.body?.abi);
+      const result = await setupManager.testRuntime(componentId, mcVersion, abi);
+      broadcastSetupSnapshot(result.snapshot);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Pengujian runtime gagal.' });
+    }
+  });
+
   app.post('/api/setup/cancel/:componentId', async (req: Request, res: Response) => {
     const componentId = req.params.componentId;
     if (!isValidSetupComponentId(componentId)) {

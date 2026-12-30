@@ -94,7 +94,253 @@
       "elfValid": null,
       "runtimeTestNote": null,
       "installedAt": "2026-12-30T22:08:32.948Z"
+    },
+    "lwjgl": {
+      "id": "lwjgl",
+      "version": "3.3.3 (MC 1.21.4)",
+      "sourceKey": "1.21.4:3.3.3:9",
+      "installedDir": "files/libraries/lwjgl/1.21.4/",
+      "files": [
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3.jar",
+          "sizeBytes": 450896,
+          "sha256": "e1a7ab07106349d9a8a68f6860b7b73b353c502b81e662aca77f931c6fdd3de8",
+          "sha1": "a0db6c84a8becc8ca05f9dbfa985edc348a824c7",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "sizeBytes": 135546,
+          "sha256": "bedc757fd2b1b255146db26b74b9cbd1fcf5644b89b47b104fa721c741604259",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-jemalloc/3.3.3/lwjgl-jemalloc-3.3.3.jar",
+          "sizeBytes": 43896,
+          "sha256": "e99e31269e6678a4bfc62ef24c50a481c01cbdd004861ece9a59ba12768c6516",
+          "sha1": "b543467b7ff3c6920539a88ee602d34098628be5",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-jemalloc/3.3.3/lwjgl-jemalloc-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-openal/3.3.3/lwjgl-openal-3.3.3.jar",
+          "sizeBytes": 110586,
+          "sha256": "ae0e82767cacf08921f578fba9d84753ddeb00ceada0510a2b4a882be28fbf95",
+          "sha1": "daada81ceb5fc0c291fbfdd4433cb8d9423577f2",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-openal/3.3.3/lwjgl-openal-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-opengl/3.3.3/lwjgl-opengl-3.3.3.jar",
+          "sizeBytes": 929192,
+          "sha256": "5062da750e5f7ec89e27e8b67b7d40fa8c4b16890159e35f828116ce6c8eca1e",
+          "sha1": "02f6b0147078396a58979125a4c947664e98293a",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.3.3/lwjgl-opengl-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-stb/3.3.3/lwjgl-stb-3.3.3.jar",
+          "sizeBytes": 120283,
+          "sha256": "0cff7aa46ea9d70fcc20857015293ea80fbf21adcac34600c84da9b81a44ca93",
+          "sha1": "25dd6161988d7e65f71d5065c99902402ee32746",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-stb/3.3.3/lwjgl-stb-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl-tinyfd/3.3.3/lwjgl-tinyfd-3.3.3.jar",
+          "sizeBytes": 13400,
+          "sha256": "ee0515054ee19a3f4088426fee9d879eb2ee657b07e5064e4e2c851f6adcf14b",
+          "sha1": "82d755ca94b102e9ca77283b9e2dc46d1b15fbe5",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl-tinyfd/3.3.3/lwjgl-tinyfd-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar",
+          "sizeBytes": 785029,
+          "sha256": "dc9c7b2d48e8396d68895f8902ffa01e46253de44dfe927533ff09457ebfeec4",
+          "sha1": "29589b5f87ed335a6c7e7ee6a5775f81f97ecb84",
+          "sourceUrl": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"
+        },
+        {
+          "relativePath": "libraries/lwjgl/1.21.4/lwjgl-glfw-classes.jar",
+          "sizeBytes": 2940058,
+          "sha256": "1bf89a90cbcc0bb4bd07511afc92e8345ff221d2a7ab1a04f2fcbc1bd09a3ffd",
+          "sha1": "81cdcd2aaf8ed77fbadc3eebbd7b0da391514c76",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/lwjgl3/lwjgl-glfw-classes.jar"
+        }
+      ],
+      "checksumVerified": true,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:37:14.452Z"
+    },
+    "jna": {
+      "id": "jna",
+      "version": "5.15.0 (MC 1.21.4)",
+      "sourceKey": "1.21.4:5.15.0:2",
+      "installedDir": "files/libraries/jna/1.21.4/",
+      "files": [
+        {
+          "relativePath": "libraries/jna/1.21.4/net/java/dev/jna/jna-platform/5.15.0/jna-platform-5.15.0.jar",
+          "sizeBytes": 1376668,
+          "sha256": "18b7f6e7d34ce89309a6d9052ae1a987e8e64057e2f683e01e50f2f2b59cd153",
+          "sha1": "86b502cad57d45da172b5e3231c537b042e296ef",
+          "sourceUrl": "https://libraries.minecraft.net/net/java/dev/jna/jna-platform/5.15.0/jna-platform-5.15.0.jar"
+        },
+        {
+          "relativePath": "libraries/jna/1.21.4/net/java/dev/jna/jna/5.15.0/jna-5.15.0.jar",
+          "sizeBytes": 2001532,
+          "sha256": "a564158d28ab5127fc6a958028ed54279fe0999662c46425b6a3b09a2a52094d",
+          "sha1": "01ee1d80ff44f08280188f7c0e740d57207841ac",
+          "sourceUrl": "https://libraries.minecraft.net/net/java/dev/jna/jna/5.15.0/jna-5.15.0.jar"
+        }
+      ],
+      "checksumVerified": true,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:37:14.474Z"
+    },
+    "caciocavallo": {
+      "id": "caciocavallo",
+      "version": "1.10-SNAPSHOT (v3_openjdk)",
+      "sourceKey": "cacio8:ResConfHack.jar,cacio-androidnw-1.10-SNAPSHOT.jar,cacio-shared-1.10-SNAPSHOT.jar",
+      "installedDir": "files/libraries/caciocavallo/",
+      "files": [
+        {
+          "relativePath": "libraries/caciocavallo/ResConfHack.jar",
+          "sizeBytes": 12329,
+          "sha256": "9b9e0df90d3555dfbe12b01f5fe0ec4f68ae116a35bc1d0c5a1ba327dd6e2d26",
+          "sha1": "8e59e2d545c8780f5a2a9c71986a1aaf651ae006",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/caciocavallo/ResConfHack.jar"
+        },
+        {
+          "relativePath": "libraries/caciocavallo/cacio-androidnw-1.10-SNAPSHOT.jar",
+          "sizeBytes": 45072,
+          "sha256": "6d7ff7a7c80f4a4412e8a5dea5ae6bf218985dab56b4ac61f32e39579de28633",
+          "sha1": "f37faf5350c6297e0fbfc4c4ca9d0d735cdfc86a",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-androidnw-1.10-SNAPSHOT.jar"
+        },
+        {
+          "relativePath": "libraries/caciocavallo/cacio-shared-1.10-SNAPSHOT.jar",
+          "sizeBytes": 102755,
+          "sha256": "13c8021c04d471ba4a37c9d6e02594abccbb8aae0db2d0fa656a9204c90ecdbf",
+          "sha1": "28a05bfcf4f3dd2e950592845a0d9e0fcb706006",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/caciocavallo/cacio-shared-1.10-SNAPSHOT.jar"
+        }
+      ],
+      "checksumVerified": true,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:37:41.136Z"
+    },
+    "java8": {
+      "id": "java8",
+      "version": "OpenJDK 8 (arm64-v8a, 2026-04-04)",
+      "sourceKey": "arm64-v8a:9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d",
+      "abi": "arm64-v8a",
+      "installedDir": "files/runtime/internal-8/",
+      "files": [
+        {
+          "relativePath": "runtime/internal-8/lib/aarch64/server/libjvm.so",
+          "sizeBytes": 12149424,
+          "sha256": "",
+          "sourceUrl": ""
+        }
+      ],
+      "extractedMarkerPath": "runtime/internal-8/lib/aarch64/server/libjvm.so",
+      "checksumVerified": false,
+      "elfValid": true,
+      "bionicValid": true,
+      "releaseVersion": "1.8.0_482",
+      "nativeLibsOk": 7,
+      "nativeLibsTotal": 7,
+      "missingNativeLibs": [],
+      "testMode": "elf-bionic",
+      "testPassed": true,
+      "runtimeConfigPath": "runtime/internal-8/runtime_config.json",
+      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 1.8.0_482 · 7/7 lib native (uji JVM langsung di perangkat Android)",
+      "installedAt": "2026-12-30T22:42:44.470Z"
+    },
+    "java17": {
+      "id": "java17",
+      "version": "OpenJDK 17 (arm64-v8a, 2026-04-04)",
+      "sourceKey": "arm64-v8a:e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091",
+      "abi": "arm64-v8a",
+      "installedDir": "files/runtime/internal-17/",
+      "files": [
+        {
+          "relativePath": "runtime/internal-17/lib/server/libjvm.so",
+          "sizeBytes": 17409080,
+          "sha256": "",
+          "sourceUrl": ""
+        }
+      ],
+      "extractedMarkerPath": "runtime/internal-17/lib/server/libjvm.so",
+      "checksumVerified": false,
+      "elfValid": true,
+      "bionicValid": true,
+      "releaseVersion": "17.0.19",
+      "nativeLibsOk": 7,
+      "nativeLibsTotal": 7,
+      "missingNativeLibs": [],
+      "testMode": "elf-bionic",
+      "testPassed": true,
+      "runtimeConfigPath": "runtime/internal-17/runtime_config.json",
+      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 17.0.19 · 7/7 lib native (uji JVM langsung di perangkat Android)",
+      "installedAt": "2026-12-30T22:42:44.562Z"
+    },
+    "java21": {
+      "id": "java21",
+      "version": "OpenJDK 21 (arm64-v8a, 2026-04-04)",
+      "sourceKey": "arm64-v8a:8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe",
+      "abi": "arm64-v8a",
+      "installedDir": "files/runtime/internal-21/",
+      "files": [
+        {
+          "relativePath": "runtime/internal-21/lib/server/libjvm.so",
+          "sizeBytes": 18497776,
+          "sha256": "",
+          "sourceUrl": ""
+        }
+      ],
+      "extractedMarkerPath": "runtime/internal-21/lib/server/libjvm.so",
+      "checksumVerified": false,
+      "elfValid": true,
+      "bionicValid": true,
+      "releaseVersion": "21.0.1",
+      "nativeLibsOk": 7,
+      "nativeLibsTotal": 7,
+      "missingNativeLibs": [],
+      "testMode": "elf-bionic",
+      "testPassed": true,
+      "runtimeConfigPath": "runtime/internal-21/runtime_config.json",
+      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 21.0.1 · 7/7 lib native (uji JVM langsung di perangkat Android)",
+      "installedAt": "2026-12-30T22:42:44.672Z"
+    },
+    "java25": {
+      "id": "java25",
+      "version": "OpenJDK 25 (arm64-v8a, 2026-04-04)",
+      "sourceKey": "arm64-v8a:d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37",
+      "abi": "arm64-v8a",
+      "installedDir": "files/runtime/internal-25/",
+      "files": [
+        {
+          "relativePath": "runtime/internal-25/lib/server/libjvm.so",
+          "sizeBytes": 19387112,
+          "sha256": "",
+          "sourceUrl": ""
+        }
+      ],
+      "extractedMarkerPath": "runtime/internal-25/lib/server/libjvm.so",
+      "checksumVerified": false,
+      "elfValid": true,
+      "bionicValid": true,
+      "releaseVersion": "25.0.5",
+      "nativeLibsOk": 7,
+      "nativeLibsTotal": 7,
+      "missingNativeLibs": [],
+      "testMode": "elf-bionic",
+      "testPassed": true,
+      "runtimeConfigPath": "runtime/internal-25/runtime_config.json",
+      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 25.0.5 · 7/7 lib native (uji JVM langsung di perangkat Android)",
+      "installedAt": "2026-12-30T22:42:44.827Z"
     }
   },
-  "updatedAt": "2026-12-30T22:08:32.948Z"
+  "updatedAt": "2026-12-30T22:42:44.827Z"
 }

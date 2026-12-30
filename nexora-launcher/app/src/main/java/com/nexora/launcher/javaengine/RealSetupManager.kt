@@ -315,14 +315,18 @@ class RealSetupManager(
         val jreMap = mutableMapOf<Int, JreMeta>()
         runCatching {
             val body = fetchText(
-                "https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=15",
+                "https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30",
                 "application/vnd.github+json"
             )
             val releases = JSONArray(body)
             for (major in listOf(8, 17, 21, 25)) {
                 val assetName = "jre$major-$targetSuffix"
+                val preferredTag = "download_jre$major"
+                val orderedIndices = (0 until releases.length()).sortedByDescending { idx ->
+                    if (releases.getJSONObject(idx).optString("tag_name") == preferredTag) 1 else 0
+                }
                 var found: JreMeta? = null
-                for (i in 0 until releases.length()) {
+                for (i in orderedIndices) {
                     val rel = releases.getJSONObject(i)
                     val tag = rel.optString("tag_name")
                     val published = rel.optString("published_at").take(10)
@@ -345,7 +349,14 @@ class RealSetupManager(
                     }
                     if (found != null) break
                 }
-                jreMap[major] = found ?: JreMeta("Java $major ($abi)", "missing-$major", "", 0L, null, "Aset $assetName tidak ditemukan pada rilis resmi.")
+                jreMap[major] = found ?: JreMeta(
+                    "Java $major ($abi)",
+                    "missing-$major-$abi",
+                    "",
+                    0L,
+                    null,
+                    "Aset Android $assetName tidak tersedia untuk arsitektur $abi pada rilis resmi."
+                )
             }
         }.onFailure { err ->
             errors.add("OpenJDK: ${err.message}")
@@ -525,7 +536,7 @@ class RealSetupManager(
                 name = "Java $major",
                 description = desc,
                 version = info?.version ?: "OpenJDK $major ($abi)",
-                sourceKey = info?.sha256 ?: info?.tag ?: "jre$major-$abi",
+                sourceKey = "$abi:${info?.sha256 ?: info?.tag ?: "jre$major"}",
                 sourceLabel = "AngelAuraMC OpenJDK",
                 required = reqJavaId == id,
                 compatible = avail,
@@ -642,16 +653,36 @@ class RealSetupManager(
 
     private fun checkDiskIntegrity(id: String, entry: CatalogEntry): Triple<Boolean, Boolean, Long> {
         val rec = componentsRecord().optJSONObject(id) ?: return Triple(false, false, 0L)
+        val major = javaMajorFromId(id)
         val marker = rec.optString("extractedMarkerPath").takeIf { it.isNotBlank() }
+        if (major != null) {
+            val savedAbi = rec.optString("abi")
+            val currentAbi = JavaCoreEngine.targetAbi()
+            if (savedAbi.isNotBlank() && savedAbi != currentAbi) return Triple(false, false, 0L)
+            if (marker == null) return Triple(false, false, 0L)
+            val file = safeChild(marker)
+            if (!file.exists() || file.length() <= 0L) return Triple(false, false, 0L)
+            val expectedMachine = if (currentAbi == "arm64-v8a") 183 else 40
+            if (readElfMachine(file) != expectedMachine) return Triple(false, false, 0L)
+            val runtimeBase = File(runtimeDir, "internal-$major")
+            val javaHome = JavaRuntimeManager.findJavaHome(file, runtimeBase)
+            val missing = JavaRuntimeManager.REQUIRED_NATIVE_LIBS.filter { libName ->
+                if (libName == "libjvm.so") false
+                else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6) == null
+            }
+            if (missing.isNotEmpty()) return Triple(false, false, 0L)
+            if (rec.has("testPassed") && !rec.optBoolean("testPassed", false)) return Triple(false, false, 0L)
+            val savedKey = rec.optString("sourceKey")
+            val outdated = entry.sourceKey.isNotBlank() &&
+                !entry.sourceKey.contains("missing-") &&
+                entry.compatible &&
+                savedKey.isNotBlank() && savedKey != entry.sourceKey
+            return Triple(true, outdated, rec.optLong("totalBytes", entry.totalBytes))
+        }
         if (marker != null) {
             val file = safeChild(marker)
             if (!file.exists() || file.length() <= 0L) return Triple(false, false, 0L)
-            val savedKey = rec.optString("sourceKey")
-            val outdated = entry.sourceKey.isNotBlank() &&
-                !entry.sourceKey.startsWith("missing-") &&
-                !entry.sourceKey.startsWith("jre") &&
-                savedKey.isNotBlank() && savedKey != entry.sourceKey
-            return Triple(true, outdated, rec.optLong("totalBytes", entry.totalBytes))
+            return Triple(true, false, rec.optLong("totalBytes", entry.totalBytes))
         }
 
         val filesArr = rec.optJSONArray("files") ?: return Triple(false, false, 0L)
@@ -916,10 +947,22 @@ class RealSetupManager(
                         if (f.isFile) f.setExecutable(true, false)
                     }
 
-                    // Test Java runtime strictly before marking installed
-                    val javaHome = findJavaHome(libJvm)
-                    val ldPath = buildLdPath(libJvm, javaHome)
-                    runtimeNote = verifyJavaRuntime(libJvm, javaHome, ldPath, javaBin)
+                    // Strict per-runtime native library, ELF ABI, release version & isolated JVM test
+                    val javaMajor = javaMajorFromId(componentId)
+                        ?: throw IllegalStateException("Runtime Java tidak dikenal: $componentId")
+                    val check = verifyExtractedRuntime(
+                        componentId = componentId,
+                        expectedMajor = javaMajor,
+                        runtimeRoot = stagingDir,
+                        targetAbi = catalog.abi,
+                        sourceUrl = artifact.url,
+                        sha256 = sha256
+                    )
+                    if (!check.ok) {
+                        stagingDir.deleteRecursively()
+                        throw IllegalStateException(check.error ?: "Pengujian runtime Java $javaMajor gagal.")
+                    }
+                    runtimeNote = check.summary
 
                     // Swap staging into final runtime directory cleanly
                     val backupDir = File(destDir.parentFile, "${destDir.name}.prev")
@@ -932,8 +975,28 @@ class RealSetupManager(
                     if (backupDir.exists()) backupDir.deleteRecursively()
                     targetFile.delete()
 
-                    val finalJvm = findFileRecursive(destDir, "libjvm.so", 6)
+                    // Re-write runtime_config.json with final path after directory swap
+                    val finalJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
                         ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan.")
+                    val finalHome = JavaRuntimeManager.findJavaHome(finalJvm, destDir)
+                    val finalLd = JavaRuntimeManager.buildLdLibraryPath(finalHome, finalJvm)
+                    writeRuntimeConfig(
+                        destDir = destDir,
+                        componentId = componentId,
+                        major = javaMajor,
+                        abi = catalog.abi,
+                        javaHome = finalHome,
+                        libJvm = finalJvm,
+                        ldPath = finalLd,
+                        releaseVersion = check.releaseVersion,
+                        nativeLibsOk = check.nativeLibsOk,
+                        missingLibs = check.missingLibs,
+                        sha256 = sha256,
+                        sourceUrl = artifact.url,
+                        testPassed = true,
+                        summary = check.summary,
+                        error = null
+                    )
                     extractedMarker = finalJvm.relativeTo(filesRoot).path
                     savedFiles.put(
                         JSONObject()
@@ -960,6 +1023,10 @@ class RealSetupManager(
                 .put("files", savedFiles)
                 .put("checksumVerified", allChecksumsVerified)
                 .put("installedAt", System.currentTimeMillis())
+            if (javaMajorFromId(componentId) != null) {
+                record.put("abi", catalog.abi)
+                record.put("testPassed", true)
+            }
             if (extractedMarker != null) record.put("extractedMarkerPath", extractedMarker)
             if (runtimeNote != null) record.put("runtimeTestNote", runtimeNote)
 
@@ -1002,6 +1069,88 @@ class RealSetupManager(
             installAllRunning.set(false)
             installAllCancel.set(false)
         }
+    }
+
+    fun testRuntime(
+        componentId: String,
+        mcVersion: String,
+        onUpdate: (RealSetupSnapshot) -> Unit
+    ): JSONObject {
+        val major = javaMajorFromId(componentId)
+            ?: throw IllegalArgumentException("Pengujian JVM hanya untuk Java 8, 17, 21, dan 25.")
+        val abi = JavaCoreEngine.targetAbi()
+        val destDir = File(runtimeDir, "internal-$major")
+        val rec = componentsRecord().optJSONObject(componentId)
+        val sha = rec?.optJSONArray("files")?.optJSONObject(0)?.optString("sha256").orEmpty()
+        val srcUrl = rec?.optJSONArray("files")?.optJSONObject(0)?.optString("sourceUrl").orEmpty()
+
+        liveProgress[componentId] = LiveProgress(RealSetupStatus.VERIFYING, 0L, 0L, 0L, null, null)
+        onUpdate(inspect(mcVersion, false))
+
+        val check = verifyExtractedRuntime(componentId, major, destDir, abi, srcUrl, sha)
+        val libJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
+        if (check.ok && libJvm != null) {
+            val home = JavaRuntimeManager.findJavaHome(libJvm, destDir)
+            val ld = JavaRuntimeManager.buildLdLibraryPath(home, libJvm)
+            writeRuntimeConfig(destDir, componentId, major, abi, home, libJvm, ld, check.releaseVersion, check.nativeLibsOk, check.missingLibs, sha, srcUrl, true, check.summary, null)
+            val updatedRec = rec ?: JSONObject()
+                .put("id", componentId)
+                .put("version", "OpenJDK $major ($abi)")
+                .put("files", JSONArray().put(JSONObject().put("relativePath", libJvm.relativeTo(filesRoot).path).put("sizeBytes", libJvm.length())))
+            updatedRec
+                .put("abi", abi)
+                .put("extractedMarkerPath", libJvm.relativeTo(filesRoot).path)
+                .put("testPassed", true)
+                .put("runtimeTestNote", check.summary)
+                .put("installedAt", System.currentTimeMillis())
+            componentsRecord().put(componentId, updatedRec)
+            saveState()
+            liveProgress.remove(componentId)
+        } else {
+            if (rec != null) {
+                rec.put("testPassed", false).put("runtimeTestNote", check.error ?: check.summary)
+                saveState()
+            }
+            liveProgress[componentId] = LiveProgress(RealSetupStatus.FAILED, 0L, 0L, 0L, null, check.error ?: "Pengujian JVM gagal.")
+        }
+        onUpdate(inspect(mcVersion, false))
+        return JSONObject()
+            .put("ok", check.ok)
+            .put("runtimeId", "internal-$major")
+            .put("abi", abi)
+            .put("releaseVersion", check.releaseVersion ?: "")
+            .put("nativeLibsOk", check.nativeLibsOk)
+            .put("nativeLibsTotal", JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size)
+            .put("summary", check.summary)
+            .put("error", check.error ?: "")
+    }
+
+    fun retryComponent(
+        componentId: String,
+        mcVersion: String,
+        onUpdate: (RealSetupSnapshot) -> Unit
+    ): RealSetupSnapshot {
+        liveProgress.remove(componentId)
+        val major = javaMajorFromId(componentId)
+        if (major != null) {
+            val destDir = File(runtimeDir, "internal-$major")
+            if (destDir.exists()) {
+                val res = testRuntime(componentId, mcVersion, onUpdate)
+                if (res.optBoolean("ok", false)) {
+                    return inspect(mcVersion, false)
+                }
+                destDir.deleteRecursively()
+            }
+            val abi = JavaCoreEngine.targetAbi()
+            val suf = if (abi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
+            File(downloadsDir, "jre$major-$suf.part").delete()
+            File(downloadsDir, "jre$major-$suf").delete()
+            componentsRecord().remove(componentId)
+            saveState()
+            liveProgress.remove(componentId)
+        }
+        resolveCatalog(mcVersion, true)
+        return installComponent(componentId, mcVersion, onUpdate)
     }
 
     fun cancelComponent(componentId: String) {
@@ -1131,63 +1280,134 @@ class RealSetupManager(
         }
     }
 
-    private fun verifyJavaRuntime(libJvm: File, javaHome: File, ldPath: String, javaBin: File?): String {
-        if (NativeBridge.isReady()) {
-            val resultRaw = runCatching {
-                NativeBridge.nativeTestJvmBoot(
-                    libJvm.absolutePath,
-                    javaHome.absolutePath,
-                    ldPath,
-                    arrayOf("-Xms32m", "-Xmx64m")
-                )
-            }.getOrNull()
-            if (!resultRaw.isNullOrBlank()) {
-                val json = runCatching { JSONObject(resultRaw) }.getOrNull()
-                if (json != null && json.optBoolean("ok", false)) {
-                    val ver = json.optString("javaVersion").ifBlank { "OK" }
-                    return "JVM terverifikasi ($ver)"
-                }
-            }
-        }
-        if (javaBin != null && javaBin.exists()) {
-            val proc = runCatching {
-                ProcessBuilder(javaBin.absolutePath, "-version")
-                    .apply { environment()["LD_LIBRARY_PATH"] = ldPath }
-                    .redirectErrorStream(true)
-                    .start()
-            }.getOrNull()
-            if (proc != null) {
-                val out = proc.inputStream.bufferedReader().use { it.readText() }.trim()
-                val exit = proc.waitFor()
-                if (exit == 0 && out.isNotBlank()) {
-                    return out.lineSequence().firstOrNull() ?: "java -version OK"
-                }
-            }
-        }
-        throw IllegalStateException("Uji eksekusi runtime Java gagal. Runtime belum bisa dijalankan di perangkat ini.")
+    private data class RuntimeVerifyResult(
+        val ok: Boolean,
+        val summary: String,
+        val error: String?,
+        val releaseVersion: String?,
+        val nativeLibsOk: Int,
+        val missingLibs: List<String>
+    )
+
+    private fun javaMajorFromId(id: String): Int? = when (id) {
+        "java8" -> 8
+        "java17" -> 17
+        "java21" -> 21
+        "java25" -> 25
+        else -> null
     }
 
-    private fun findJavaHome(libJvm: File): File {
-        var cur: File? = libJvm.parentFile
-        repeat(6) {
-            if (cur == null) return@repeat
-            if (File(cur, "bin/java").exists() || File(cur, "lib").isDirectory) {
-                if (File(cur, "release").exists() || File(cur, "bin").isDirectory) return cur
-            }
-            cur = cur?.parentFile
+    private fun verifyExtractedRuntime(
+        componentId: String,
+        expectedMajor: Int,
+        runtimeRoot: File,
+        targetAbi: String,
+        sourceUrl: String,
+        sha256: String
+    ): RuntimeVerifyResult {
+        val libJvm = JavaRuntimeManager.findFileRecursive(runtimeRoot, "libjvm.so", 6)
+            ?: return RuntimeVerifyResult(false, "", "libjvm.so tidak ditemukan untuk Java $expectedMajor.", null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS)
+        val expectedMachine = if (targetAbi == "arm64-v8a") 183 else 40
+        val actualMachine = readElfMachine(libJvm)
+        if (actualMachine != expectedMachine) {
+            return RuntimeVerifyResult(
+                false, "",
+                "Arsitektur libjvm.so tidak cocok dengan $targetAbi (e_machine=$actualMachine, dibutuhkan $expectedMachine).",
+                null, 0, emptyList()
+            )
         }
-        return libJvm.parentFile?.parentFile ?: filesRoot
+
+        val javaHome = JavaRuntimeManager.findJavaHome(libJvm, runtimeRoot)
+        val ldPath = JavaRuntimeManager.buildLdLibraryPath(javaHome, libJvm)
+        val releaseVersion = JavaRuntimeManager.parseReleaseVersion(File(javaHome, "release"))
+        if (releaseVersion != null && !JvmProbeService.versionMatchesMajor(releaseVersion, expectedMajor)) {
+            return RuntimeVerifyResult(
+                false, "",
+                "Versi release tidak cocok untuk Java $expectedMajor (ditemukan JAVA_VERSION=$releaseVersion).",
+                releaseVersion, 0, emptyList()
+            )
+        }
+
+        val missing = mutableListOf<String>()
+        var nativeOk = 0
+        for (libName in JavaRuntimeManager.REQUIRED_NATIVE_LIBS) {
+            val found = if (libName == "libjvm.so") libJvm else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6)
+            if (found != null && found.length() > 0L && readElfMachine(found) == expectedMachine) {
+                nativeOk++
+            } else {
+                missing.add(libName)
+            }
+        }
+        if (missing.isNotEmpty()) {
+            return RuntimeVerifyResult(
+                false, "",
+                "Native library Java $expectedMajor belum lengkap/tidak cocok ABI: ${missing.joinToString(", ")}.",
+                releaseVersion, nativeOk, missing
+            )
+        }
+
+        // Run real isolated JVM boot test in `:jvmprobe` process (avoids HotSpot single-VM collision & Android 10+ W^X execve blocks)
+        val probe = JvmProbeService.runProbeBlocking(
+            context = context,
+            expectedMajor = expectedMajor,
+            libjvmPath = libJvm.absolutePath,
+            javaHome = javaHome.absolutePath,
+            ldLibraryPath = ldPath
+        )
+        if (!probe.optBoolean("ok", false)) {
+            val probeErr = probe.optString("error").ifBlank { "Uji JVM Java $expectedMajor gagal." }
+            return RuntimeVerifyResult(false, "", probeErr, releaseVersion, nativeOk, emptyList())
+        }
+        val ver = probe.optString("javaVersion").ifBlank { releaseVersion ?: "$expectedMajor.x" }
+        val summary = "JVM OK ($ver) · $nativeOk/${JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size} lib · $targetAbi"
+        return RuntimeVerifyResult(true, summary, null, ver, nativeOk, emptyList())
     }
 
-    private fun buildLdPath(libJvm: File, javaHome: File): String {
-        val dirs = linkedSetOf<String>()
-        libJvm.parentFile?.absolutePath?.let { dirs.add(it) }
-        File(javaHome, "lib").takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
-        File(javaHome, "lib/jli").takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
-        File(javaHome, "lib/aarch64").takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
-        File(javaHome, "lib/arm").takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
-        return dirs.joinToString(":")
+    private fun writeRuntimeConfig(
+        destDir: File,
+        componentId: String,
+        major: Int,
+        abi: String,
+        javaHome: File,
+        libJvm: File,
+        ldPath: String,
+        releaseVersion: String?,
+        nativeLibsOk: Int,
+        missingLibs: List<String>,
+        sha256: String,
+        sourceUrl: String,
+        testPassed: Boolean,
+        summary: String,
+        error: String?
+    ) {
+        runCatching {
+            val json = JSONObject()
+                .put("runtimeId", "internal-$major")
+                .put("componentId", componentId)
+                .put("majorVersion", major)
+                .put("abi", abi)
+                .put("javaHome", javaHome.relativeTo(filesRoot).path)
+                .put("libjvmPath", libJvm.relativeTo(filesRoot).path)
+                .put("ldLibraryPath", ldPath)
+                .put("releaseVersion", releaseVersion ?: "")
+                .put("nativeLibsOk", nativeLibsOk)
+                .put("nativeLibsTotal", JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size)
+                .put("missingNativeLibs", JSONArray(missingLibs))
+                .put("checksumSha256", sha256)
+                .put("sourceUrl", sourceUrl)
+                .put("testPassed", testPassed)
+                .put("testSummary", summary)
+                .put("testError", error ?: "")
+                .put("testedAt", System.currentTimeMillis())
+            JavaCoreEngine.atomicWrite(File(destDir, "runtime_config.json"), json.toString(2))
+        }
     }
+
+    private fun findJavaHome(libJvm: File): File =
+        JavaRuntimeManager.findJavaHome(libJvm, filesRoot)
+
+    private fun buildLdPath(libJvm: File, javaHome: File): String =
+        JavaRuntimeManager.buildLdLibraryPath(javaHome, libJvm)
 
     private fun computeDigests(file: File): Pair<String, String> {
         val h1 = MessageDigest.getInstance("SHA-1")

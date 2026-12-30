@@ -1,7 +1,9 @@
 package com.nexora.launcher.javaengine
 
+import android.content.Context
 import android.os.Build
 import com.nexora.launcher.bridge.NativeBridge
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -15,11 +17,17 @@ data class JavaRuntimeSpec(
     val ldLibraryPath: String,
     val installed: Boolean,
     val abiValid: Boolean,
+    val releaseVersion: String?,
+    val nativeLibsOk: Int,
+    val nativeLibsTotal: Int,
+    val missingNativeLibs: List<String>,
     val experimental: Boolean
 )
 
 /**
  * Pure Kotlin/Java Runtime Manager for Android OpenJDK (Java 8, 17, 21, 25).
+ * Supports both arm64-v8a and armeabi-v7a across all four versions with dynamic
+ * layout discovery, native library verification, and isolated JVM boot testing.
  */
 class JavaRuntimeManager(private val runtimeRootDir: File) {
 
@@ -28,7 +36,7 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         return when {
             supported.contains("arm64-v8a") -> "arm64-v8a"
             supported.contains("armeabi-v7a") -> "armeabi-v7a"
-            else -> "arm64-v8a"
+            else -> supported.firstOrNull() ?: "arm64-v8a"
         }
     }
 
@@ -60,31 +68,43 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
             "internal-25" -> 25
             else -> 21
         }
-        val supportedAbis = if (major <= 17) listOf("arm64-v8a", "armeabi-v7a") else listOf("arm64-v8a")
-        val javaHome = File(runtimeRootDir, runtimeId)
+        // AngelAuraMC provides Android-compatible builds for both arm64-v8a and armeabi-v7a on Java 8, 17, 21, and 25
+        val supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
+        val runtimeBase = File(runtimeRootDir, runtimeId)
         val archSubdir = if (targetAbi == "armeabi-v7a") "arm" else "aarch64"
-        val libjvmFile = if (major == 8) {
-            File(javaHome, "lib/$archSubdir/server/libjvm.so")
+
+        // Dynamically discover real libjvm.so & javaHome (supports server/client & nested archive roots)
+        val discoveredJvm = findFileRecursive(runtimeBase, "libjvm.so", 6)
+        val defaultJvm = if (major == 8) {
+            File(runtimeBase, "lib/$archSubdir/server/libjvm.so")
         } else {
-            File(javaHome, "lib/server/libjvm.so")
+            File(runtimeBase, "lib/server/libjvm.so")
         }
-        val ldLibraryPath = if (major == 8) {
-            listOf(
-                File(javaHome, "lib").absolutePath,
-                File(javaHome, "lib/$archSubdir").absolutePath,
-                File(javaHome, "lib/$archSubdir/server").absolutePath,
-                File(javaHome, "lib/$archSubdir/jli").absolutePath
-            ).joinToString(":")
+        val libjvmFile = discoveredJvm ?: defaultJvm
+        val javaHome = if (discoveredJvm != null) findJavaHome(discoveredJvm, runtimeBase) else runtimeBase
+        val ldLibraryPath = buildLdLibraryPath(javaHome, libjvmFile)
+
+        val missingLibs = mutableListOf<String>()
+        var nativeOk = 0
+        val installed = discoveredJvm != null && discoveredJvm.length() > 1024L
+        if (installed) {
+            for (libName in REQUIRED_NATIVE_LIBS) {
+                val found = if (libName == "libjvm.so") discoveredJvm else findFileRecursive(javaHome, libName, 6)
+                if (found != null && found.length() > 0L && verifyElfMachine(found, targetAbi)) {
+                    nativeOk++
+                } else {
+                    missingLibs.add(libName)
+                }
+            }
         } else {
-            listOf(
-                File(javaHome, "lib").absolutePath,
-                File(javaHome, "lib/server").absolutePath,
-                File(javaHome, "lib/jli").absolutePath
-            ).joinToString(":")
+            missingLibs.addAll(REQUIRED_NATIVE_LIBS)
         }
 
-        val installed = libjvmFile.exists() && libjvmFile.length() > 1024L
-        val abiValid = installed && verifyElfMachine(libjvmFile, targetAbi)
+        val releaseVersion = parseReleaseVersion(File(javaHome, "release"))
+        val abiValid = installed &&
+            verifyElfMachine(libjvmFile, targetAbi) &&
+            (releaseVersion == null || JvmProbeService.versionMatchesMajor(releaseVersion, major))
+
         return JavaRuntimeSpec(
             id = runtimeId,
             majorVersion = major,
@@ -95,6 +115,10 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
             ldLibraryPath = ldLibraryPath,
             installed = installed,
             abiValid = abiValid,
+            releaseVersion = releaseVersion,
+            nativeLibsOk = nativeOk,
+            nativeLibsTotal = REQUIRED_NATIVE_LIBS.size,
+            missingNativeLibs = missingLibs,
             experimental = runtimeId == "internal-25"
         )
     }
@@ -139,6 +163,38 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         return args.toTypedArray()
     }
 
+    /**
+     * Runs a real JVM boot verification inside an isolated `:jvmprobe` Android process
+     * so Java 8, 17, 21, and 25 can all be tested independently without colliding.
+     */
+    fun runIsolatedJvmVerification(context: Context, spec: JavaRuntimeSpec): String {
+        if (!spec.installed) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "Java Runtime Error: libjvm.so belum terpasang untuk ${spec.label}")
+                .toString()
+        }
+        if (!spec.abiValid) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "Native Loading Error: Arsitektur libjvm.so atau versi release tidak cocok untuk ${spec.label}")
+                .toString()
+        }
+        if (spec.missingNativeLibs.isNotEmpty()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "Native library belum lengkap: ${spec.missingNativeLibs.joinToString(", ")}")
+                .toString()
+        }
+        return JvmProbeService.runProbeBlocking(
+            context = context,
+            expectedMajor = spec.majorVersion,
+            libjvmPath = spec.libjvmFile.absolutePath,
+            javaHome = spec.javaHome.absolutePath,
+            ldLibraryPath = spec.ldLibraryPath
+        ).toString()
+    }
+
     fun runLiveJvmVerification(spec: JavaRuntimeSpec): String {
         if (!spec.installed) {
             return """{"ok":false,"error":"Java Runtime Error: libjvm.so not installed at ${spec.libjvmFile.absolutePath}"}"""
@@ -149,12 +205,13 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         if (!NativeBridge.isJavaEngineReady()) {
             return """{"ok":false,"error":"Native Loading Error: libnexora_renderer.so not loaded"}"""
         }
-        val testArgs = arrayOf("-Xms128M", "-Xmx256M", "-Djava.home=${spec.javaHome.absolutePath}")
+        val testArgs = mutableListOf("-Xms64M", "-Xmx192M", "-Djava.home=${spec.javaHome.absolutePath}")
+        if (spec.majorVersion >= 21) testArgs.add("--enable-native-access=ALL-UNNAMED")
         return NativeBridge.nativeTestJvmBoot(
             libjvmPath = spec.libjvmFile.absolutePath,
             javaHome = spec.javaHome.absolutePath,
             ldLibraryPath = spec.ldLibraryPath,
-            jvmArgs = testArgs
+            jvmArgs = testArgs.toTypedArray()
         )
     }
 
@@ -174,4 +231,75 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
             }
         }
     }.getOrDefault(false)
+
+    companion object {
+        val REQUIRED_NATIVE_LIBS = listOf(
+            "libjvm.so",
+            "libjava.so",
+            "libjli.so",
+            "libverify.so",
+            "libnet.so",
+            "libnio.so",
+            "libzip.so"
+        )
+
+        fun findFileRecursive(dir: File, name: String, maxDepth: Int): File? {
+            if (maxDepth < 0 || !dir.isDirectory) return null
+            val children = dir.listFiles() ?: return null
+            for (c in children) {
+                if (c.isFile && c.name == name) return c
+            }
+            for (c in children) {
+                if (c.isDirectory) {
+                    val found = findFileRecursive(c, name, maxDepth - 1)
+                    if (found != null) return found
+                }
+            }
+            return null
+        }
+
+        fun findJavaHome(libJvm: File, fallbackRoot: File): File {
+            var cur: File? = libJvm.parentFile
+            repeat(6) {
+                if (cur == null) return@repeat
+                val hasRelease = File(cur, "release").exists()
+                val hasBinJava = File(cur, "bin/java").exists()
+                val hasLib = File(cur, "lib").isDirectory
+                if ((hasRelease || hasBinJava) && hasLib) return cur!!
+                cur = cur?.parentFile
+            }
+            return fallbackRoot
+        }
+
+        fun buildLdLibraryPath(javaHome: File, libJvm: File): String {
+            val dirs = linkedSetOf<String>()
+            libJvm.parentFile?.absolutePath?.let { dirs.add(it) }
+            listOf(
+                "lib",
+                "lib/server",
+                "lib/client",
+                "lib/jli",
+                "lib/aarch64",
+                "lib/aarch64/server",
+                "lib/aarch64/client",
+                "lib/aarch64/jli",
+                "lib/arm",
+                "lib/arm/server",
+                "lib/arm/client",
+                "lib/arm/jli"
+            ).forEach { rel ->
+                File(javaHome, rel).takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
+            }
+            return dirs.joinToString(":")
+        }
+
+        fun parseReleaseVersion(releaseFile: File): String? {
+            if (!releaseFile.exists()) return null
+            return runCatching {
+                val match = Regex("""^JAVA_VERSION="?([^"\r\n]+)"?""", RegexOption.MULTILINE)
+                    .find(releaseFile.readText(Charsets.UTF_8))
+                match?.groupValues?.getOrNull(1)?.trim()
+            }.getOrNull()
+        }
+    }
 }
