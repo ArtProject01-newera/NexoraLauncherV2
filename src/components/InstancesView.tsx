@@ -188,7 +188,7 @@ export function InstancesView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-300">
+          <div className="inline-flex items-center gap-2 text-xs font-mono text-orange-300">
             <FolderKanban className="w-4 h-4" aria-hidden="true" />
             <span>ISOLATED INSTANCE MANAGER</span>
           </div>
@@ -202,7 +202,7 @@ export function InstancesView({
         <button
           type="button"
           onClick={openCreate}
-          className="nx-crimson-btn px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           Instance Baru
@@ -214,7 +214,7 @@ export function InstancesView({
           className={`rounded-xl border px-4 py-2.5 text-xs ${
             notice.kind === 'ok'
               ? 'border-emerald-500/35 bg-emerald-950/20 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-950/25 text-rose-200'
+              : 'border-red-500/40 bg-red-950/25 text-red-200'
           }`}
         >
           {notice.text}
@@ -305,7 +305,7 @@ export function InstancesView({
             <button type="button" onClick={() => setFormOpen(null)} className="px-3 py-1.5 text-xs text-zinc-400 hover:text-white cursor-pointer">
               Batal
             </button>
-            <button type="submit" disabled={busy} className="nx-crimson-btn px-4 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50">
+            <button type="submit" disabled={busy} className="xora-btn-primary px-4 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50">
               Simpan
             </button>
           </div>
@@ -322,7 +322,7 @@ export function InstancesView({
                 key={inst.id}
                 onClick={() => onSelectInstance(inst.id)}
                 className={`rounded-xl border p-4 space-y-3 cursor-pointer transition-colors ${
-                  isActive ? 'border-rose-500/55 bg-rose-950/15' : 'border-white/10 bg-black/40 hover:border-white/25'
+                  isActive ? 'border-orange-500/55 bg-orange-950/15' : 'border-white/10 bg-black/40 hover:border-white/25'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -338,7 +338,7 @@ export function InstancesView({
                       e.stopPropagation();
                       onPlayInstance(inst.id);
                     }}
-                    className="nx-crimson-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    className="xora-btn-primary px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Play className="w-3 h-3 fill-current" aria-hidden="true" />
                     START
@@ -374,7 +374,7 @@ export function InstancesView({
                       <button
                         type="button"
                         onClick={() => void handleDelete(inst.id)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold cursor-pointer"
                       >
                         Konfirmasi Hapus
                       </button>
@@ -393,7 +393,7 @@ export function InstancesView({
                         e.stopPropagation();
                         setConfirmDeleteId(inst.id);
                       }}
-                      className="ml-auto px-2.5 py-1 rounded-lg hover:bg-rose-950/50 text-[11px] text-zinc-400 hover:text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                      className="ml-auto px-2.5 py-1 rounded-lg hover:bg-red-950/50 text-[11px] text-zinc-400 hover:text-red-300 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" aria-hidden="true" />
                       Hapus
@@ -425,8 +425,8 @@ export function InstancesView({
             {(summary?.folders || []).map((f) => (
               <div key={f.name} className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-medium">
-                    <FolderOpen className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-2 text-xs font-mono text-orange-200 font-medium">
+                    <FolderOpen className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
                     {f.name}/
                   </span>
                   <span className="text-[11px] font-mono text-zinc-400 tabular-nums">

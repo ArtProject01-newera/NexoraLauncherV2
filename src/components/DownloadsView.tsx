@@ -67,7 +67,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
             type="button"
             onClick={handleClearCompleted}
             disabled={busy || downloads.length === 0}
-            className="px-3.5 py-2 rounded-xl text-xs font-medium bg-rose-950/50 hover:bg-rose-900/50 border border-rose-500/35 text-rose-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2 rounded-xl text-xs font-medium bg-red-950/50 hover:bg-red-900/50 border border-red-500/35 text-red-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             Bersihkan Selesai
@@ -84,7 +84,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
             onClick={() => setFilter(key)}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors cursor-pointer whitespace-nowrap ${
               filter === key
-                ? 'bg-rose-600/25 text-rose-100'
+                ? 'bg-orange-600/25 text-orange-100'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
@@ -114,13 +114,13 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
                     {item.status === 'completed' ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
                     ) : item.status === 'failed' ? (
-                      <XCircle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+                      <XCircle className="w-4 h-4 text-red-400 shrink-0" aria-hidden="true" />
                     ) : item.status === 'paused' ? (
                       <PauseCircle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
                     ) : item.status === 'cancelled' ? (
                       <Ban className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
                     ) : (
-                      <RefreshCw className="w-4 h-4 text-rose-400 animate-spin shrink-0" aria-hidden="true" />
+                      <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" aria-hidden="true" />
                     )}
                     <span className="truncate">{item.title}</span>
                   </div>
@@ -140,7 +140,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
                   <div className="h-1.5 w-full max-w-md rounded-full bg-white/10 overflow-hidden mt-1">
                     <div
                       className={`h-full rounded-full ${
-                        item.status === 'failed' ? 'bg-rose-500' : 'bg-gradient-to-r from-rose-700 to-rose-400'
+                        item.status === 'failed' ? 'bg-red-500' : 'bg-gradient-to-r from-orange-700 to-orange-400'
                       }`}
                       style={{ width: `${item.progress}%` }}
                     />
@@ -155,7 +155,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
                     type="button"
                     onClick={() => handleRemove(item.id)}
                     disabled={busy}
-                    className="p-2 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/5 cursor-pointer"
+                    className="p-2 rounded-lg text-zinc-400 hover:text-red-300 hover:bg-white/5 cursor-pointer"
                     aria-label={`Hapus ${item.title}`}
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />

@@ -35,9 +35,9 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
     <div className="space-y-6 nx-page-enter">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <h1 className="font-display text-2xl font-semibold text-white">Settings</h1>
+          <h1 className="font-display text-2xl font-semibold text-white">Pengaturan Game</h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Pengaturan global launcher yang disimpan persisten di backend.
+            Atur memori, resolusi, dan perilaku default Xora Launcher.
           </p>
         </div>
 
@@ -45,24 +45,25 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
           type="button"
           onClick={handleSubmit}
           disabled={saving}
-          className="nx-crimson-btn px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+          className="xora-btn-primary px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
         >
           <Save className="w-4 h-4" aria-hidden="true" />
-          {saving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+          <span>{saving ? 'Menyimpan…' : 'Simpan Pengaturan'}</span>
         </button>
       </div>
 
       {savedNotice && (
-        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-xs text-emerald-200 inline-flex items-center gap-2 w-full">
-          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-          Pengaturan berhasil disimpan.
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200 inline-flex items-center gap-2 w-full">
+          <CheckCircle2 className="w-4 h-4 text-amber-400" aria-hidden="true" />
+          <span>Pengaturan berhasil disimpan.</span>
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* JVM & Memory */}
         <section className="nx-glass rounded-2xl p-6 space-y-5">
-          <h2 className="font-display text-base font-semibold text-white">JVM &amp; Memori</h2>
+          <h2 className="font-display text-base font-semibold text-white pb-2 border-b border-white/[0.08]">
+            Java &amp; Memori
+          </h2>
 
           <label className="block space-y-1.5">
             <span className="text-xs text-zinc-300">Arsitektur Perangkat (ABI)</span>
@@ -74,7 +75,7 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                   deviceAbi: e.target.value as 'arm64-v8a' | 'armeabi-v7a',
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0b10] border border-white/10 text-sm text-white"
+              className="w-full h-10 px-3 rounded-xl border border-white/10 text-sm text-white"
             >
               <option value="arm64-v8a">arm64-v8a (64-bit, maks 8192 MB)</option>
               <option value="armeabi-v7a">armeabi-v7a (32-bit, maks 1536 MB)</option>
@@ -83,8 +84,8 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
 
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
-              <span className="text-zinc-300">Default RAM Allocation</span>
-              <span className="font-mono tabular-nums text-rose-300">
+              <span className="text-zinc-300">Alokasi RAM Default</span>
+              <span className="font-mono tabular-nums text-amber-300">
                 {Math.min(draft.defaultRamMb, maxRam)} MB
               </span>
             </div>
@@ -95,7 +96,7 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
               step={128}
               value={Math.min(draft.defaultRamMb, maxRam)}
               onChange={(e) => setDraft((p) => ({ ...p, defaultRamMb: Number(e.target.value) }))}
-              className="w-full accent-rose-600 cursor-pointer"
+              className="w-full accent-orange-500 cursor-pointer"
             />
           </div>
 
@@ -105,26 +106,27 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
               rows={3}
               value={draft.extraJvmArgs}
               onChange={(e) => setDraft((p) => ({ ...p, extraJvmArgs: e.target.value }))}
-              className="w-full p-3 rounded-xl bg-[#0b0b10] border border-white/10 text-xs font-mono text-zinc-200 resize-none"
+              className="w-full p-3 rounded-xl border border-white/10 text-xs font-mono text-zinc-200 resize-none"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer">
-            <span>Izinkan Java 25 (eksperimental, tidak dipaksakan)</span>
+          <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer pt-1">
+            <span>Izinkan Java 25 (eksperimental)</span>
             <input
               type="checkbox"
               checked={draft.allowExperimentalJava25}
               onChange={(e) =>
                 setDraft((p) => ({ ...p, allowExperimentalJava25: e.target.checked }))
               }
-              className="accent-rose-600 w-4 h-4"
+              className="accent-orange-500 w-4 h-4 cursor-pointer"
             />
           </label>
         </section>
 
-        {/* Display, Overlay & Experience */}
         <section className="nx-glass rounded-2xl p-6 space-y-5">
-          <h2 className="font-display text-base font-semibold text-white">Layar, Overlay &amp; Pengalaman</h2>
+          <h2 className="font-display text-base font-semibold text-white pb-2 border-b border-white/[0.08]">
+            Layar &amp; Perilaku
+          </h2>
 
           <div className="grid grid-cols-2 gap-4">
             <label className="block space-y-1.5">
@@ -134,8 +136,10 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                 min={640}
                 max={3840}
                 value={draft.resolutionWidth}
-                onChange={(e) => setDraft((p) => ({ ...p, resolutionWidth: Number(e.target.value) }))}
-                className="w-full h-10 px-3 rounded-xl bg-[#0b0b10] border border-white/10 text-sm font-mono tabular-nums text-white"
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, resolutionWidth: Number(e.target.value) }))
+                }
+                className="w-full h-10 px-3 rounded-xl border border-white/10 text-sm font-mono tabular-nums text-white"
               />
             </label>
             <label className="block space-y-1.5">
@@ -145,16 +149,18 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                 min={360}
                 max={2160}
                 value={draft.resolutionHeight}
-                onChange={(e) => setDraft((p) => ({ ...p, resolutionHeight: Number(e.target.value) }))}
-                className="w-full h-10 px-3 rounded-xl bg-[#0b0b10] border border-white/10 text-sm font-mono tabular-nums text-white"
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, resolutionHeight: Number(e.target.value) }))
+                }
+                className="w-full h-10 px-3 rounded-xl border border-white/10 text-sm font-mono tabular-nums text-white"
               />
             </label>
           </div>
 
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
-              <span className="text-zinc-300">Transparansi Overlay Kontrol Default</span>
-              <span className="font-mono tabular-nums text-rose-300">
+              <span className="text-zinc-300">Opasitas Kontrol Sentuh</span>
+              <span className="font-mono tabular-nums text-amber-300">
                 {Math.round(draft.overlayOpacityDefault * 100)}%
               </span>
             </div>
@@ -167,12 +173,12 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
               onChange={(e) =>
                 setDraft((p) => ({ ...p, overlayOpacityDefault: Number(e.target.value) }))
               }
-              className="w-full accent-rose-600 cursor-pointer"
+              className="w-full accent-orange-500 cursor-pointer"
             />
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs text-zinc-300">Intensitas Glow Crimson</span>
+            <span className="text-xs text-zinc-300">Intensitas Aksen Cahaya</span>
             <select
               value={draft.glowIntensity}
               onChange={(e) =>
@@ -181,24 +187,24 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                   glowIntensity: e.target.value as LauncherSettings['glowIntensity'],
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0b10] border border-white/10 text-sm text-white"
+              className="w-full h-10 px-3 rounded-xl border border-white/10 text-sm text-white"
             >
               <option value="minimal">Minimal</option>
-              <option value="subtle">Subtle (Rekomendasi)</option>
-              <option value="normal">Normal</option>
+              <option value="subtle">Halus (Rekomendasi)</option>
+              <option value="normal">Standar</option>
             </select>
           </label>
 
           <div className="space-y-3 pt-1">
             <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer">
-              <span>Tampilkan overlay kontrol saat game dibuka</span>
+              <span>Tampilkan kontrol sentuh saat game dibuka</span>
               <input
                 type="checkbox"
                 checked={draft.showTouchOverlayDefault}
                 onChange={(e) =>
                   setDraft((p) => ({ ...p, showTouchOverlayDefault: e.target.checked }))
                 }
-                className="accent-rose-600 w-4 h-4"
+                className="accent-orange-500 w-4 h-4 cursor-pointer"
               />
             </label>
             <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer">
@@ -209,64 +215,63 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                 onChange={(e) =>
                   setDraft((p) => ({ ...p, keepProcessAliveOnReturn: e.target.checked }))
                 }
-                className="accent-rose-600 w-4 h-4"
+                className="accent-orange-500 w-4 h-4 cursor-pointer"
               />
             </label>
             <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer">
-              <span>Tampilkan Welcome Screen saat startup</span>
+              <span>Tampilkan layar sambutan saat dibuka</span>
               <input
                 type="checkbox"
                 checked={draft.showWelcomeOnStartup}
                 onChange={(e) =>
                   setDraft((p) => ({ ...p, showWelcomeOnStartup: e.target.checked }))
                 }
-                className="accent-rose-600 w-4 h-4"
+                className="accent-orange-500 w-4 h-4 cursor-pointer"
               />
             </label>
           </div>
         </section>
       </div>
 
-      {/* Preserved Developer & Verification Tools */}
       <section className="nx-glass rounded-2xl p-6 space-y-4">
-        <h2 className="font-display text-base font-semibold text-white">
-          Inspeksi Proyek Android &amp; Verifikasi
-        </h2>
-        <p className="text-xs text-zinc-400">
-          Akses kode sumber Kotlin/Java/C++, arsitektur sistem, serta laporan verifikasi proyek.
-        </p>
-        <div className="flex flex-wrap gap-3">
+        <div className="pb-2 border-b border-white/[0.08]">
+          <h2 className="font-display text-base font-semibold text-white">Alat Lanjutan</h2>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Inspeksi kode sumber Android, arsitektur sistem, verifikasi proyek, dan konsol peluncuran.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             onClick={() => onNavigate('files')}
-            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
           >
-            <FolderCode className="w-4 h-4 text-rose-400" aria-hidden="true" />
-            Source Files
+            <FolderCode className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            <span>Berkas Proyek</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('architecture')}
-            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
           >
-            <Code2 className="w-4 h-4 text-rose-400" aria-hidden="true" />
-            Architecture
+            <Code2 className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            <span>Arsitektur</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('verification')}
-            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
           >
-            <ShieldCheck className="w-4 h-4 text-rose-400" aria-hidden="true" />
-            Verification Suite
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            <span>Verifikasi</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('launch-console')}
-            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 cursor-pointer"
           >
-            <Code2 className="w-4 h-4 text-rose-400" aria-hidden="true" />
-            Launch Engine Console
+            <Code2 className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            <span>Konsol Peluncuran</span>
           </button>
         </div>
       </section>

@@ -113,7 +113,7 @@ export function ModLoaderManagerView({
     <div className="space-y-6">
       <section className="nx-glass rounded-2xl border border-white/10 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-rose-300 text-xs font-mono">
+          <div className="flex items-center gap-2 text-orange-300 text-xs font-mono">
             <Wrench className="w-4 h-4" aria-hidden="true" />
             <span>OFFICIAL MOD LOADER MANAGER</span>
           </div>
@@ -125,7 +125,7 @@ export function ModLoaderManagerView({
             <button
               type="button"
               onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaModLoaderManager.kt')}
-              className="font-mono text-rose-300 underline cursor-pointer"
+              className="font-mono text-orange-300 underline cursor-pointer"
             >
               JavaModLoaderManager.kt
             </button>
@@ -163,7 +163,7 @@ export function ModLoaderManagerView({
           className={`rounded-xl border px-4 py-3 text-xs ${
             notice.kind === 'ok'
               ? 'border-emerald-500/35 bg-emerald-950/20 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-950/25 text-rose-200'
+              : 'border-red-500/40 bg-red-950/25 text-red-200'
           }`}
         >
           {notice.text}
@@ -182,7 +182,7 @@ export function ModLoaderManagerView({
               onClick={() => setSelectedLoader(loader.id)}
               className={`rounded-xl border p-4 text-left space-y-1.5 transition-colors cursor-pointer ${
                 isSelected
-                  ? 'border-rose-500/60 bg-rose-950/25'
+                  ? 'border-orange-500/60 bg-orange-950/25'
                   : 'border-white/10 bg-black/40 hover:border-white/25'
               }`}
             >
@@ -211,7 +211,7 @@ export function ModLoaderManagerView({
               type="button"
               disabled={!activeInstance || installing !== null}
               onClick={() => void handleInstallLoader('vanilla', null)}
-              className="nx-crimson-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {installing === 'vanilla:vanilla' ? 'Mengaktifkan...' : 'Gunakan Vanilla'}
             </button>
@@ -230,7 +230,7 @@ export function ModLoaderManagerView({
 
             {loadingVersions ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
-                <Loader2 className="w-4 h-4 animate-spin text-rose-400" aria-hidden="true" />
+                <Loader2 className="w-4 h-4 animate-spin text-orange-400" aria-hidden="true" />
                 Mengambil metadata resmi {selectedLoader}...
               </div>
             ) : versions.length === 0 ? (
@@ -253,7 +253,7 @@ export function ModLoaderManagerView({
                             <span className="text-[10px] font-mono text-emerald-400 uppercase">stable</span>
                           )}
                           {isCurrent && (
-                            <span className="text-[10px] font-mono text-rose-300 uppercase">active</span>
+                            <span className="text-[10px] font-mono text-orange-300 uppercase">active</span>
                           )}
                         </div>
                         <div className="text-[11px] font-mono text-zinc-500 truncate">{ver.sourceHost}</div>
@@ -265,7 +265,7 @@ export function ModLoaderManagerView({
                         className={`px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
                           isCurrent
                             ? 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-300'
-                            : 'nx-crimson-btn'
+                            : 'xora-btn-primary'
                         }`}
                       >
                         {installing === busyKey ? (

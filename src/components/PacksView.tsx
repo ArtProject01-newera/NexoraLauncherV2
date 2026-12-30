@@ -522,7 +522,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-red-500/15 text-red-300 border border-red-500/30">
         <XCircle className="w-3 h-3" /> {status === 'incompatible' ? 'Tidak Kompatibel' : 'Tidak Didukung'}
       </span>
     );
@@ -615,7 +615,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
             banner.kind === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               : banner.kind === 'error'
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              ? 'bg-red-500/10 border-red-500/30 text-red-200'
               : 'bg-slate-800 border-slate-700 text-slate-200'
           }`}
         >
@@ -752,7 +752,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             disabled={busy}
                             onClick={() => void handleDeletePack(pack)}
                             title="Hapus"
-                            className="p-1.5 rounded border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                            className="p-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -975,7 +975,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeleteShader(sh)}
-                            className="p-1.5 rounded border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                            className="p-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

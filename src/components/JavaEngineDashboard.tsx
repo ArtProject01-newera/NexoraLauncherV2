@@ -97,7 +97,7 @@ export function JavaEngineDashboard({
       {/* Primary Java Engine Hero Card */}
       <section className="nx-glass-elevated rounded-2xl border border-white/10 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-2.5 max-w-2xl">
-          <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-300">
+          <div className="inline-flex items-center gap-2 text-xs font-mono text-orange-300">
             <Cpu className="w-4 h-4" aria-hidden="true" />
             <span>NEXORA JAVA ENGINE NATIF · KOTLIN + JNI + OPENJDK ANDROID</span>
           </div>
@@ -109,7 +109,7 @@ export function JavaEngineDashboard({
             <button
               type="button"
               onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt')}
-              className="font-mono text-rose-300 underline decoration-rose-500/40 hover:text-rose-200 cursor-pointer"
+              className="font-mono text-orange-300 underline decoration-orange-500/40 hover:text-orange-200 cursor-pointer"
             >
               JavaGameLaunchManager.kt
             </button>{' '}
@@ -138,7 +138,7 @@ export function JavaEngineDashboard({
             type="button"
             disabled={!activeInstance || launching}
             onClick={() => activeInstance && onPlayInstance(activeInstance.id)}
-            className="nx-crimson-btn h-11 px-6 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="xora-btn-primary h-11 px-6 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
             {launching ? 'Menjalankan Preflight...' : 'START Minecraft Java'}
@@ -212,7 +212,7 @@ export function JavaEngineDashboard({
           <button
             type="button"
             onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaRuntimeManager.kt')}
-            className="text-xs font-mono text-zinc-400 hover:text-rose-300 cursor-pointer"
+            className="text-xs font-mono text-zinc-400 hover:text-orange-300 cursor-pointer"
           >
             Lihat source Java Engine →
           </button>
@@ -226,9 +226,9 @@ export function JavaEngineDashboard({
                 key={m.id}
                 type="button"
                 onClick={() => onNavigate(m.id)}
-                className="nx-glass rounded-xl border border-white/10 hover:border-rose-500/45 p-4 text-left space-y-2 transition-colors cursor-pointer group"
+                className="nx-glass rounded-xl border border-white/10 hover:border-orange-500/45 p-4 text-left space-y-2 transition-colors cursor-pointer group"
               >
-                <Icon className="w-5 h-5 text-rose-400 group-hover:text-rose-300" aria-hidden="true" />
+                <Icon className="w-5 h-5 text-orange-400 group-hover:text-orange-300" aria-hidden="true" />
                 <div className="text-sm font-medium text-white">{m.title}</div>
                 <p className="text-[11px] text-zinc-400 leading-snug">{m.desc}</p>
               </button>

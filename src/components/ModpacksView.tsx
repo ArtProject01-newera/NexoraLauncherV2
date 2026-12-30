@@ -345,7 +345,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
             banner.kind === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               : banner.kind === 'error'
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              ? 'bg-red-500/10 border-red-500/30 text-red-200'
               : 'bg-slate-800 border-slate-700 text-slate-200'
           }`}
         >
@@ -740,7 +740,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                         type="button"
                         disabled={busy}
                         onClick={() => void handleDeleteInstance(inst)}
-                        className="ml-auto p-1.5 rounded border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                        className="ml-auto p-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

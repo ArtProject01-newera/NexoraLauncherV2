@@ -103,18 +103,18 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
           </p>
         </div>
 
-        <div className="border border-rose-500/25 rounded-xl overflow-hidden bg-[#101016] divide-y divide-white/10">
+        <div className="border border-orange-500/25 rounded-xl overflow-hidden bg-[#101016] divide-y divide-white/10">
           {JAVA_ENGINE_MODULES.map((mod, idx) => (
             <button
               key={mod.name}
               type="button"
               onClick={() => onOpenFile(mod.path)}
-              className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-6 text-left hover:bg-rose-500/10 transition-colors cursor-pointer"
+              className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-6 text-left hover:bg-orange-500/10 transition-colors cursor-pointer"
             >
-              <span className="font-mono text-xs text-rose-400/80 tabular-nums w-6 shrink-0">
+              <span className="font-mono text-xs text-orange-400/80 tabular-nums w-6 shrink-0">
                 {String(idx + 1).padStart(2, '0')}
               </span>
-              <span className="font-mono text-xs text-rose-300 w-52 shrink-0">{mod.name}</span>
+              <span className="font-mono text-xs text-orange-300 w-52 shrink-0">{mod.name}</span>
               <span className="text-xs text-zinc-300 flex-1">{mod.role}</span>
             </button>
           ))}

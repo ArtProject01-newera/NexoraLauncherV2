@@ -1,24 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Boxes,
-  Cpu,
-  Download,
-  FileText,
-  FolderKanban,
-  Gamepad2,
-  Home,
-  Image,
-  Layers,
-  Library,
-  Menu,
-  Package,
+  ArrowLeft,
   Play,
-  Settings,
-  ShieldCheck,
-  Sparkles,
   UserRound,
-  Wrench,
-  X,
 } from 'lucide-react';
 import { AccountsView } from './components/AccountsView';
 import { ArchitectureView } from './components/ArchitectureView';
@@ -35,7 +19,6 @@ import { LogsCrashView } from './components/LogsCrashView';
 import { ModLoaderManagerView } from './components/ModLoaderManagerView';
 import { ModpacksView } from './components/ModpacksView';
 import { ModsView } from './components/ModsView';
-import { NexoraLogo } from './components/NexoraLogo';
 import { PacksView } from './components/PacksView';
 import { RenderersView } from './components/RenderersView';
 import { RuntimeEngineView } from './components/RuntimeEngineView';
@@ -77,74 +60,82 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   updatedAt: new Date().toISOString(),
 };
 
-interface NavGroup {
+type SectionKey = 'game' | 'content' | 'options' | 'account' | 'system';
+
+interface SubTabItem {
+  id: NexoraPageId;
   label: string;
-  items: Array<{ id: NexoraPageId; label: string; icon: typeof Home }>;
 }
 
-const NAV_GROUPS: NavGroup[] = [
+const SECTION_CONFIG: Array<{
+  key: SectionKey;
+  label: string;
+  defaultPage: NexoraPageId;
+  tabs: SubTabItem[];
+}> = [
   {
-    label: 'Java Engine Natif',
-    items: [
-      { id: 'java-engine', label: 'Java Engine Dashboard', icon: Cpu },
-      { id: 'versions', label: 'Version Manager', icon: Library },
-      { id: 'mod-loaders', label: 'Mod Loader Manager', icon: Wrench },
-      { id: 'mods', label: 'Mods', icon: Boxes },
-      { id: 'resourcepacks', label: 'Resource Packs', icon: Image },
-      { id: 'shaders', label: 'Shader Packs', icon: Layers },
-      { id: 'modpacks', label: 'Modpacks', icon: Package },
-      { id: 'runtimes', label: 'Java Runtime', icon: Cpu },
-      { id: 'instances', label: 'Instance Manager', icon: FolderKanban },
-      { id: 'settings', label: 'Game Settings', icon: Settings },
+    key: 'game',
+    label: 'Game',
+    defaultPage: 'versions',
+    tabs: [
+      { id: 'versions', label: 'Versi Minecraft' },
+      { id: 'installer', label: 'Pasang Versi' },
+      { id: 'instances', label: 'Instance' },
+      { id: 'downloads', label: 'Unduhan' },
     ],
   },
   {
-    label: 'Alat & Sistem',
-    items: [
-      { id: 'home', label: 'Home Dashboard', icon: Home },
-      { id: 'login', label: 'Accounts & Login', icon: UserRound },
-      { id: 'renderers', label: 'Renderers', icon: Sparkles },
-      { id: 'controls', label: 'Controls Editor', icon: Gamepad2 },
-      { id: 'downloads', label: 'Downloads', icon: Download },
-      { id: 'logs', label: 'Logs & Crashes', icon: FileText },
-      { id: 'launch-console', label: 'JVM Launch Console', icon: Play },
-      { id: 'architecture', label: 'Architecture', icon: Library },
-      { id: 'files', label: 'Source Inspector', icon: FileText },
-      { id: 'verification', label: 'Verification Suite', icon: ShieldCheck },
+    key: 'content',
+    label: 'Mod & Pack',
+    defaultPage: 'mods',
+    tabs: [
+      { id: 'mod-loaders', label: 'Mod Loader' },
+      { id: 'mods', label: 'Mods' },
+      { id: 'resourcepacks', label: 'Resource Packs' },
+      { id: 'shaders', label: 'Shader Packs' },
+      { id: 'modpacks', label: 'Modpacks' },
+    ],
+  },
+  {
+    key: 'options',
+    label: 'Opsi',
+    defaultPage: 'settings',
+    tabs: [
+      { id: 'settings', label: 'Pengaturan Game' },
+      { id: 'runtimes', label: 'Java Runtime' },
+      { id: 'renderers', label: 'Renderer Grafis' },
+      { id: 'controls', label: 'Kontrol' },
+    ],
+  },
+  {
+    key: 'account',
+    label: 'Akun',
+    defaultPage: 'login',
+    tabs: [{ id: 'login', label: 'Akun & Login' }],
+  },
+  {
+    key: 'system',
+    label: 'Sistem',
+    defaultPage: 'logs',
+    tabs: [
+      { id: 'logs', label: 'Log & Crash' },
+      { id: 'launch-console', label: 'Konsol' },
+      { id: 'java-engine', label: 'Java Engine' },
+      { id: 'architecture', label: 'Arsitektur' },
+      { id: 'files', label: 'Berkas' },
+      { id: 'verification', label: 'Verifikasi' },
     ],
   },
 ];
 
-const PAGE_TITLES: Record<NexoraPageId, string> = {
-  loading: 'Loading',
-  welcome: 'Welcome',
-  login: 'Microsoft Account & Offline Login',
-  home: 'Home Dashboard',
-  'java-engine': 'Java Engine Dashboard',
-  versions: 'Version Manager',
-  'mod-loaders': 'Mod Loader Manager',
-  installer: 'Version Installer',
-  runtimes: 'Java Runtime Manager',
-  renderers: 'Renderer Manager',
-  mods: 'Mods Manager',
-  resourcepacks: 'Resource Packs',
-  shaders: 'Shader Packs',
-  modpacks: 'Modpack Manager',
-  instances: 'Instance Manager',
-  controls: 'Game Controls Editor',
-  downloads: 'Download Manager',
-  settings: 'Game Settings',
-  logs: 'Logs & Crash Reports',
-  launch: 'Game Launch Screen',
-  'launch-console': 'JVM Launch Engine Console',
-  files: 'Source Files Inspector',
-  architecture: 'Java Engine Architecture',
-  verification: 'Verification Suite',
-};
+function sectionForPage(page: NexoraPageId) {
+  return (
+    SECTION_CONFIG.find((sec) => sec.tabs.some((t) => t.id === page)) || SECTION_CONFIG[0]
+  );
+}
 
 export default function App() {
   const [page, setPage] = useState<NexoraPageId>('loading');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
   const [accounts, setAccounts] = useState<AccountsSnapshotResponse | null>(null);
@@ -190,7 +181,9 @@ export default function App() {
       const data = await res.json();
       const list = Array.isArray(data.instances) ? data.instances : [];
       setInstances(list);
-      setSelectedInstanceId((prev) => (prev && list.some((i: GameInstanceRecord) => i.id === prev) ? prev : list[0]?.id || ''));
+      setSelectedInstanceId((prev) =>
+        prev && list.some((i: GameInstanceRecord) => i.id === prev) ? prev : list[0]?.id || ''
+      );
     }
   }, []);
 
@@ -303,7 +296,14 @@ export default function App() {
         setLaunching(false);
       }
     },
-    [activeAccount?.uuid, instances, settings.defaultRendererId, settings.defaultRuntimeId, settings.gpuProfileId, settings.allowExperimentalJava25]
+    [
+      activeAccount?.uuid,
+      instances,
+      settings.defaultRendererId,
+      settings.defaultRuntimeId,
+      settings.gpuProfileId,
+      settings.allowExperimentalJava25,
+    ]
   );
 
   const handleStopGame = useCallback(async (force: boolean) => {
@@ -312,13 +312,15 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ force }),
     });
-    setLaunchStatus({ state: 'stopped', message: force ? 'Proses dihentikan paksa.' : 'Proses dihentikan.' });
+    setLaunchStatus({
+      state: 'stopped',
+      message: force ? 'Proses dihentikan paksa.' : 'Proses dihentikan.',
+    });
     setSessionActive(false);
   }, []);
 
   const handleNavigate = (next: NexoraPageId) => {
     setPage(next);
-    setSidebarOpen(false);
     if (next === 'login') refreshAccounts();
     if (next === 'downloads') refreshDownloads();
     if (next === 'controls') refreshPresets();
@@ -337,7 +339,7 @@ export default function App() {
     setPage('files');
   };
 
-  // Full-viewport exclusive screens (NO launcher chrome covering them)
+  // Full-screen exclusive views
   if (page === 'loading') {
     return <LoadingScreen onComplete={handleBootstrapComplete} />;
   }
@@ -356,6 +358,7 @@ export default function App() {
     );
   }
 
+  // Primary Xora frosted-glass morphing launcher UI (kept intact)
   if (page === 'home') {
     return (
       <HomeDashboard
@@ -402,281 +405,244 @@ export default function App() {
     );
   }
 
-  const activeDownloadsCount = downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length;
+  const activeSection = sectionForPage(page);
+  const activeDownloadsCount = downloads.filter(
+    (d) => d.status === 'downloading' || d.status === 'queued'
+  ).length;
 
   return (
-    <div className="min-h-screen w-full flex nx-ambient-canvas text-zinc-100">
-      {/* Mobile/compact sidebar scrim */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-          aria-hidden="true"
-        />
-      )}
+    <div className="xora-substage text-zinc-100">
+      <div className="xora-substage-bg" aria-hidden="true" />
 
-      {/* Landscape Glassmorphism Sidebar */}
-      <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-[250px] shrink-0 flex flex-col border-r border-white/10 bg-[#09090d]/92 backdrop-blur-xl transition-transform duration-200 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
-      >
-        {/* Brand */}
-        <div className="h-16 px-5 flex items-center justify-between border-b border-white/10 shrink-0">
-          <button
-            type="button"
-            onClick={() => handleNavigate('home')}
-            className="flex items-center gap-2.5 cursor-pointer"
-          >
-            <NexoraLogo size={28} />
-            <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap">
-              Xora
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(false)}
-            className="lg:hidden p-1.5 text-zinc-400 hover:text-white cursor-pointer"
-            aria-label="Tutup navigasi"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Grouped Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Navigasi launcher">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="space-y-1">
-              <div className="px-3 pb-1 text-[11px] font-medium text-zinc-500">
-                {group.label}
-              </div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = page === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavigate(item.id)}
-                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-all cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-rose-600/18 text-white border border-rose-500/35 nx-crimson-glow'
-                        : 'text-zinc-400 border border-transparent hover:text-zinc-100 hover:bg-white/[0.05]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2.5 truncate">
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-rose-400' : 'text-zinc-500'}`} aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.id === 'downloads' && activeDownloadsCount > 0 && (
-                      <span className="font-mono text-[11px] text-rose-300 tabular-nums">
-                        {activeDownloadsCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        {/* Bottom Play Trigger */}
-        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (sessionActive) setPage('launch');
-              else if (activeInstance) handlePlayInstance(activeInstance.id);
-              else handleNavigate('installer');
-            }}
-            className="nx-crimson-btn w-full h-11 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            {sessionActive ? 'Kembali ke Game' : activeInstance ? 'Launch Game' : 'Install Minecraft'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNavigate('welcome')}
-            className="w-full py-1.5 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
-          >
-            Buka Welcome Screen
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Top Bar */}
-        <header className="sticky top-0 z-30 h-16 px-5 lg:px-8 border-b border-white/10 bg-[#08080c]/80 backdrop-blur-xl flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="xora-substage-frame">
+        {/* Clean Xora Frosted-Glass Top Navigation (replaces old crimson sidebar) */}
+        <header className="xora-subnav px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-white/5 text-zinc-200 cursor-pointer"
-              aria-label="Buka navigasi"
+              onClick={() => handleNavigate('home')}
+              className="h-9 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
             >
-              <Menu className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              <span>Beranda</span>
             </button>
-            <span className="font-display text-sm sm:text-base font-semibold text-white truncate">
-              {PAGE_TITLES[page]}
-            </span>
+            <div className="hidden sm:flex items-center gap-2 pl-1">
+              <img
+                src="/src/assets/images/xora_logo.png"
+                alt="Xora"
+                className="w-6 h-6 object-contain"
+              />
+              <span className="font-display text-sm font-bold tracking-wide text-white">
+                Xora
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {sessionActive && (
-              <button
-                type="button"
-                onClick={() => setPage('launch')}
-                className="px-3 py-1.5 rounded-lg bg-rose-600/20 border border-rose-500/40 text-xs font-medium text-rose-200 hover:bg-rose-600/30 cursor-pointer whitespace-nowrap"
-              >
-                Kembali ke Surface Game
-              </button>
-            )}
+          {/* 5 Tidy Section Groups */}
+          <nav
+            className="flex items-center gap-1 p-1 rounded-xl bg-black/30 border border-white/10 overflow-x-auto max-w-full"
+            aria-label="Kategori menu Xora"
+          >
+            {SECTION_CONFIG.map((sec) => {
+              const isCurrent = activeSection.key === sec.key;
+              return (
+                <button
+                  key={sec.key}
+                  type="button"
+                  onClick={() => handleNavigate(sec.defaultPage)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    isCurrent
+                      ? 'bg-[#e85d00] text-white'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {sec.label}
+                  {sec.key === 'game' && activeDownloadsCount > 0 ? ` (${activeDownloadsCount})` : ''}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Compact Right Actions */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => handleNavigate('login')}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-100 cursor-pointer whitespace-nowrap"
             >
-              {activeAccount?.accountType === 'MICROSOFT' ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-              ) : (
-                <UserRound className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
-              )}
-              <span className="max-w-[140px] truncate">
-                {activeAccount ? activeAccount.username : 'Sign In'}
+              <UserRound className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              <span className="max-w-[120px] truncate">
+                {activeAccount ? activeAccount.username : 'Masuk'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (sessionActive) setPage('launch');
+                else if (activeInstance) void handlePlayInstance(activeInstance.id);
+                else handleNavigate('versions');
+              }}
+              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+              <span>{sessionActive ? 'Game' : activeInstance ? 'Play' : 'Versi'}</span>
             </button>
           </div>
         </header>
 
-        {/* Active Page Viewport */}
-        <main className="flex-1 w-full max-w-[1380px] mx-auto px-5 lg:px-8 py-6 nx-module-scope">
-          {page === 'login' && <AccountsView onOpenFile={handleOpenFile} />}
-
-          {page === 'java-engine' && (
-            <JavaEngineDashboard
-              settings={settings}
-              activeAccount={activeAccount}
-              instances={instances}
-              activeInstance={activeInstance}
-              renderers={renderers}
-              onSelectInstance={setSelectedInstanceId}
-              onPlayInstance={handlePlayInstance}
-              onNavigate={handleNavigate}
-              onOpenFile={handleOpenFile}
-              launching={launching}
-            />
+        {/* Main Frosted-Glass Content Card */}
+        <main className="xora-subview-card flex-1 flex flex-col min-h-0 overflow-hidden nx-module-scope">
+          {activeSection.tabs.length > 1 && (
+            <div className="px-5 sm:px-7 pt-4 pb-3 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto">
+              {activeSection.tabs.map((tab) => {
+                const active = page === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleNavigate(tab.id)}
+                    className={`h-8 px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-orange-500/22 text-amber-200 border border-orange-500/40'
+                        : 'text-zinc-400 border border-transparent hover:text-white hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
 
-          {page === 'mod-loaders' && (
-            <ModLoaderManagerView
-              instances={instances}
-              selectedInstanceId={selectedInstanceId}
-              onSelectInstance={setSelectedInstanceId}
-              onInstancesUpdated={setInstances}
-              onOpenFile={handleOpenFile}
-            />
-          )}
+          <div className="flex-1 overflow-y-auto p-5 sm:p-7">
+            {page === 'login' && <AccountsView onOpenFile={handleOpenFile} />}
 
-          {page === 'instances' && (
-            <InstancesView
-              instances={instances}
-              selectedInstanceId={selectedInstanceId}
-              onSelectInstance={setSelectedInstanceId}
-              onInstancesUpdated={setInstances}
-              onPlayInstance={handlePlayInstance}
-            />
-          )}
+            {page === 'java-engine' && (
+              <JavaEngineDashboard
+                settings={settings}
+                activeAccount={activeAccount}
+                instances={instances}
+                activeInstance={activeInstance}
+                renderers={renderers}
+                onSelectInstance={setSelectedInstanceId}
+                onPlayInstance={handlePlayInstance}
+                onNavigate={handleNavigate}
+                onOpenFile={handleOpenFile}
+                launching={launching}
+              />
+            )}
 
-          {page === 'versions' && (
-            <VersionsView
-              deviceAbi={settings.deviceAbi}
-              activeInstanceVersionId={activeInstance?.versionId || null}
-              onSelectActiveInstance={(inst) => {
-                setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);
-                setSelectedInstanceId(inst.id);
-              }}
-              onOpenInstaller={(verId) => {
-                setInstallerVersionId(verId);
-                handleNavigate('installer');
-              }}
-              onPlayInstance={handlePlayInstance}
-              onRefreshInstances={refreshInstances}
-              onRefreshDownloads={refreshDownloads}
-            />
-          )}
+            {page === 'mod-loaders' && (
+              <ModLoaderManagerView
+                instances={instances}
+                selectedInstanceId={selectedInstanceId}
+                onSelectInstance={setSelectedInstanceId}
+                onInstancesUpdated={setInstances}
+                onOpenFile={handleOpenFile}
+              />
+            )}
 
-          {page === 'installer' && (
-            <VersionInstallerView
-              initialVersionId={installerVersionId}
-              deviceAbi={settings.deviceAbi}
-              defaultRendererId={settings.defaultRendererId}
-              defaultRamMb={settings.defaultRamMb}
-              onInstanceInstalled={(inst) => {
-                setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);
-                setSelectedInstanceId(inst.id);
-              }}
-              onRefreshDownloads={refreshDownloads}
-            />
-          )}
+            {page === 'instances' && (
+              <InstancesView
+                instances={instances}
+                selectedInstanceId={selectedInstanceId}
+                onSelectInstance={setSelectedInstanceId}
+                onInstancesUpdated={setInstances}
+                onPlayInstance={handlePlayInstance}
+              />
+            )}
 
-          {page === 'runtimes' && <RuntimeEngineView onOpenFile={handleOpenFile} />}
+            {page === 'versions' && (
+              <VersionsView
+                deviceAbi={settings.deviceAbi}
+                activeInstanceVersionId={activeInstance?.versionId || null}
+                onSelectActiveInstance={(inst) => {
+                  setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);
+                  setSelectedInstanceId(inst.id);
+                }}
+                onOpenInstaller={(verId) => {
+                  setInstallerVersionId(verId);
+                  handleNavigate('installer');
+                }}
+                onPlayInstance={handlePlayInstance}
+                onRefreshInstances={refreshInstances}
+                onRefreshDownloads={refreshDownloads}
+              />
+            )}
 
-          {page === 'renderers' && <RenderersView onOpenFile={handleOpenFile} />}
+            {page === 'installer' && (
+              <VersionInstallerView
+                initialVersionId={installerVersionId}
+                deviceAbi={settings.deviceAbi}
+                defaultRendererId={settings.defaultRendererId}
+                defaultRamMb={settings.defaultRamMb}
+                onInstanceInstalled={(inst) => {
+                  setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);
+                  setSelectedInstanceId(inst.id);
+                }}
+                onRefreshDownloads={refreshDownloads}
+              />
+            )}
 
-          {page === 'mods' && <ModsView onOpenFile={handleOpenFile} />}
+            {page === 'runtimes' && <RuntimeEngineView onOpenFile={handleOpenFile} />}
 
-          {page === 'resourcepacks' && (
-            <PacksView onOpenFile={handleOpenFile} initialSection="resourcepacks" />
-          )}
+            {page === 'renderers' && <RenderersView onOpenFile={handleOpenFile} />}
 
-          {page === 'shaders' && (
-            <PacksView onOpenFile={handleOpenFile} initialSection="shaders" />
-          )}
+            {page === 'mods' && <ModsView onOpenFile={handleOpenFile} />}
 
-          {page === 'modpacks' && (
-            <ModpacksView
-              onOpenFile={handleOpenFile}
-              onOpenInLaunch={(instanceId) => {
-                setSelectedInstanceId(instanceId);
-                refreshInstances();
-                handlePlayInstance(instanceId);
-              }}
-            />
-          )}
+            {page === 'resourcepacks' && (
+              <PacksView onOpenFile={handleOpenFile} initialSection="resourcepacks" />
+            )}
 
-          {page === 'controls' && <ControlsView onOpenFile={handleOpenFile} />}
+            {page === 'shaders' && (
+              <PacksView onOpenFile={handleOpenFile} initialSection="shaders" />
+            )}
 
-          {page === 'downloads' && (
-            <DownloadsView downloads={downloads} onRefresh={refreshDownloads} />
-          )}
+            {page === 'modpacks' && (
+              <ModpacksView
+                onOpenFile={handleOpenFile}
+                onOpenInLaunch={(instanceId) => {
+                  setSelectedInstanceId(instanceId);
+                  refreshInstances();
+                  handlePlayInstance(instanceId);
+                }}
+              />
+            )}
 
-          {page === 'settings' && (
-            <SettingsView
-              settings={settings}
-              onSave={handleUpdateSettings}
-              onNavigate={handleNavigate}
-            />
-          )}
+            {page === 'controls' && <ControlsView onOpenFile={handleOpenFile} />}
 
-          {page === 'logs' && <LogsCrashView />}
+            {page === 'downloads' && (
+              <DownloadsView downloads={downloads} onRefresh={refreshDownloads} />
+            )}
 
-          {page === 'files' && (
-            <FileExplorerView
-              files={project?.files || []}
-              loading={!project}
-              selectedPath={selectedFilePath}
-              onSelectPath={setSelectedFilePath}
-            />
-          )}
+            {page === 'settings' && (
+              <SettingsView
+                settings={settings}
+                onSave={handleUpdateSettings}
+                onNavigate={handleNavigate}
+              />
+            )}
 
-          {page === 'architecture' && <ArchitectureView onOpenFile={handleOpenFile} />}
+            {page === 'logs' && <LogsCrashView />}
 
-          {page === 'verification' && <VerificationView />}
+            {page === 'files' && (
+              <FileExplorerView
+                files={project?.files || []}
+                loading={!project}
+                selectedPath={selectedFilePath}
+                onSelectPath={setSelectedFilePath}
+              />
+            )}
 
-          {page === 'launch-console' && (
-            <LaunchEngineView onOpenFile={handleOpenFile} initialInstanceId={selectedInstanceId} />
-          )}
+            {page === 'architecture' && <ArchitectureView onOpenFile={handleOpenFile} />}
+
+            {page === 'verification' && <VerificationView />}
+
+            {page === 'launch-console' && (
+              <LaunchEngineView onOpenFile={handleOpenFile} initialInstanceId={selectedInstanceId} />
+            )}
+          </div>
         </main>
       </div>
     </div>

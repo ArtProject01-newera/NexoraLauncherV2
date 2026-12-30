@@ -74,7 +74,7 @@ export function WelcomeScreen({
             <button
               type="button"
               onClick={onMicrosoftLogin}
-              className="nx-crimson-btn inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl text-sm font-bold cursor-pointer whitespace-nowrap shrink-0"
+              className="xora-btn-primary inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl text-sm font-bold cursor-pointer whitespace-nowrap shrink-0"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
               Login with Microsoft

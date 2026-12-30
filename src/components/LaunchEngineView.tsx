@@ -305,7 +305,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
         <div
           className={`rounded-md border px-4 py-2.5 text-xs ${
             banner.kind === 'error'
-              ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+              ? 'border-red-500/40 bg-red-950/30 text-red-200'
               : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
           }`}
         >
@@ -465,7 +465,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                         void handleDeleteInstance(inst.id);
                       }}
                       title="Hapus instance"
-                      className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                      className="p-1 text-slate-500 hover:text-red-400 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -580,7 +580,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   type="button"
                   onClick={() => void handleStop(true)}
                   disabled={busy}
-                  className="px-3 py-1.5 text-xs text-rose-300 bg-slate-900 hover:bg-rose-950/40 border border-rose-500/40 rounded-md cursor-pointer"
+                  className="px-3 py-1.5 text-xs text-red-300 bg-slate-900 hover:bg-red-950/40 border border-red-500/40 rounded-md cursor-pointer"
                 >
                   Force Stop
                 </button>
@@ -595,14 +595,14 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                 <h3 className="text-sm font-semibold text-slate-100">Preflight Validation (9-Step Flow)</h3>
                 <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
                   {preflight.installedVersionSummary && (
-                    <span className={preflight.installedVersionSummary.installed ? 'text-emerald-400' : 'text-rose-400'}>
+                    <span className={preflight.installedVersionSummary.installed ? 'text-emerald-400' : 'text-red-400'}>
                       {preflight.installedVersionSummary.installed
                         ? `MC ${preflight.installedVersionSummary.versionId} terinstal (${preflight.installedVersionSummary.librariesCount} libs)`
                         : `MC ${preflight.installedVersionSummary.versionId} belum terinstal`}
                     </span>
                   )}
                   {preflight.errorTitle && (
-                    <span className="font-mono text-rose-300">[{preflight.errorTitle}]</span>
+                    <span className="font-mono text-red-300">[{preflight.errorTitle}]</span>
                   )}
                   <span className="text-amber-400">
                     {preflight.blockingReasons.length} penghalang aktif
@@ -617,7 +617,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                       )}
                       {chk.status === 'fail' && (
-                        <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                        <XCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
                       )}
                       {chk.status === 'blocked' && (
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
@@ -632,7 +632,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                         chk.status === 'pass'
                           ? 'text-emerald-400'
                           : chk.status === 'fail'
-                            ? 'text-rose-400'
+                            ? 'text-red-400'
                             : 'text-amber-400'
                       }`}
                     >

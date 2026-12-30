@@ -391,7 +391,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             banner.kind === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               : banner.kind === 'error'
-              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+              ? 'bg-red-500/10 border-red-500/30 text-red-200'
               : 'bg-slate-800 border-slate-700 text-slate-200'
           }`}
         >
@@ -553,7 +553,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                 <button
                   type="button"
                   onClick={() => setVirtualKbOpen(false)}
-                  className="px-2 py-1 text-[10px] font-mono rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 cursor-pointer"
+                  className="px-2 py-1 text-[10px] font-mono rounded bg-red-500/20 border border-red-500/40 text-red-200 cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -655,7 +655,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   <button
                     type="button"
                     onClick={handleDeleteSelected}
-                    className="p-1 rounded border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                    className="p-1 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -823,7 +823,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDeletePreset(activePreset.id)}
-                    className="px-2.5 py-1.5 rounded border border-rose-500/30 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
                   >
                     Hapus Preset
                   </button>

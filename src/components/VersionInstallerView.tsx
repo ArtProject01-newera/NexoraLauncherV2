@@ -245,7 +245,7 @@ export function VersionInstallerView({
                     }}
                     className={`h-10 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-rose-600/20 border-rose-500/60 text-rose-200'
+                        ? 'bg-orange-600/20 border-orange-500/60 text-orange-200'
                         : 'bg-[#0b0b10] border-white/10 text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -280,7 +280,7 @@ export function VersionInstallerView({
           )}
 
           {errorMessage && (
-            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-200">
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/40 text-xs text-red-200">
               {errorMessage}
             </div>
           )}
@@ -297,7 +297,7 @@ export function VersionInstallerView({
               type="button"
               onClick={handleInstall}
               disabled={installing}
-              className="nx-crimson-btn px-6 py-3 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className="xora-btn-primary px-6 py-3 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {installing ? (
                 <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -315,7 +315,7 @@ export function VersionInstallerView({
         {/* Live Metadata Summary */}
         <section className="nx-glass rounded-2xl p-6 space-y-4">
           <div className="flex items-center gap-2 text-white font-display font-semibold">
-            <Layers className="w-4 h-4 text-rose-400" aria-hidden="true" />
+            <Layers className="w-4 h-4 text-orange-400" aria-hidden="true" />
             Rincian Metadata Resmi
           </div>
 
@@ -333,7 +333,7 @@ export function VersionInstallerView({
               </div>
               <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
                 <dt className="text-zinc-400">Java Runtime</dt>
-                <dd className="text-rose-300 font-mono tabular-nums">
+                <dd className="text-orange-300 font-mono tabular-nums">
                   {runtimeInfo?.recommendedRuntimeId || `Java ${detail.javaVersion?.majorVersion || 21}`}
                 </dd>
               </div>

@@ -477,12 +477,12 @@ export function VersionsView({
         key={job.id}
         className={`rounded-2xl border p-4 space-y-3 ${
           failed
-            ? 'bg-rose-950/35 border-rose-500/40'
+            ? 'bg-red-950/35 border-red-500/40'
             : completed
             ? 'bg-emerald-950/25 border-emerald-500/35'
             : paused
             ? 'bg-amber-950/25 border-amber-500/35'
-            : 'bg-black/40 border-rose-500/30'
+            : 'bg-black/40 border-orange-500/30'
         }`}
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -504,12 +504,12 @@ export function VersionsView({
                   completed
                     ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
                     : failed
-                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                    ? 'bg-red-500/15 border-red-500/35 text-red-300'
                     : paused
                     ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
                     : cancelled
                     ? 'bg-zinc-500/15 border-zinc-500/35 text-zinc-300'
-                    : 'bg-rose-500/20 border-rose-500/40 text-rose-200'
+                    : 'bg-red-500/20 border-red-500/40 text-red-200'
                 }`}
               >
                 {job.state === 'downloading'
@@ -560,7 +560,7 @@ export function VersionsView({
                 type="button"
                 onClick={() => controlJob(job.id, 'cancel')}
                 disabled={actionBusy === `cancel_${job.id}`}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 inline-flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 inline-flex items-center gap-1 cursor-pointer"
               >
                 <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                 Cancel
@@ -577,10 +577,10 @@ export function VersionsView({
                 completed
                   ? 'bg-gradient-to-r from-emerald-600 to-emerald-400'
                   : failed
-                  ? 'bg-rose-500'
+                  ? 'bg-red-500'
                   : paused
                   ? 'bg-amber-400'
-                  : 'bg-gradient-to-r from-rose-700 via-rose-500 to-rose-400'
+                  : 'bg-gradient-to-r from-orange-600 via-amber-500 to-orange-400'
               }`}
               style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }}
             />
@@ -609,7 +609,7 @@ export function VersionsView({
         )}
 
         {job.error && (
-          <div className="text-xs text-rose-200 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+          <div className="text-xs text-red-200 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
             {job.error}
           </div>
         )}
@@ -692,9 +692,9 @@ export function VersionsView({
               </span>
             </div>
           </div>
-          <div className="rounded-xl bg-black/35 border border-rose-500/25 px-3.5 py-2.5 col-span-2 sm:col-span-1">
+          <div className="rounded-xl bg-black/35 border border-orange-500/25 px-3.5 py-2.5 col-span-2 sm:col-span-1">
             <div className="text-[11px] text-zinc-400">Versi Utama Aktif</div>
-            <div className="font-mono text-sm font-semibold text-rose-300 mt-0.5 truncate">
+            <div className="font-mono text-sm font-semibold text-orange-300 mt-0.5 truncate">
               {activeVersionId || 'Belum dipilih'}
             </div>
           </div>
@@ -703,13 +703,13 @@ export function VersionsView({
 
       {/* Banners */}
       {error && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 px-4 py-3 text-xs text-rose-200 flex items-start gap-2.5">
+        <div className="rounded-xl bg-red-500/10 border border-red-500/40 px-4 py-3 text-xs text-red-200 flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span className="flex-1">{error}</span>
           <button
             type="button"
             onClick={() => setError(null)}
-            className="text-rose-300 hover:text-white cursor-pointer"
+            className="text-red-300 hover:text-white cursor-pointer"
           >
             Tutup
           </button>
@@ -741,14 +741,14 @@ export function VersionsView({
                 onClick={() => setTab(item.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-rose-600/25 text-white border border-rose-500/45'
+                    ? 'bg-orange-600/25 text-white border border-orange-500/45'
                     : 'text-zinc-400 border border-transparent hover:text-zinc-100 hover:bg-white/[0.05]'
                 }`}
               >
                 <span>{item.label}</span>
                 <span
                   className={`font-mono text-[10px] tabular-nums px-1.5 py-0.5 rounded-md ${
-                    active ? 'bg-rose-500/25 text-rose-100' : 'bg-white/[0.06] text-zinc-400'
+                    active ? 'bg-orange-500/25 text-orange-100' : 'bg-white/[0.06] text-zinc-400'
                   }`}
                 >
                   {item.count}
@@ -790,7 +790,7 @@ export function VersionsView({
                   onClick={() => setTargetAbi(abiOpt)}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors ${
                     targetAbi === abiOpt
-                      ? 'bg-rose-600/25 text-rose-100'
+                      ? 'bg-orange-600/25 text-orange-100'
                       : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
@@ -853,7 +853,7 @@ export function VersionsView({
               <button
                 type="button"
                 onClick={() => setTab('release')}
-                className="nx-crimson-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Jelajahi Versi Release
               </button>
@@ -871,7 +871,7 @@ export function VersionsView({
                   <div
                     key={inst.versionId}
                     className={`nx-glass rounded-2xl p-5 space-y-4 border ${
-                      isActive ? 'border-rose-500/50 nx-crimson-glow' : 'border-white/10'
+                      isActive ? 'border-orange-500/50 xora-accent-glow' : 'border-white/10'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -884,7 +884,7 @@ export function VersionsView({
                             {tMeta.label}
                           </span>
                           {isActive && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/45 text-rose-200">
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-orange-500/20 border border-orange-500/45 text-orange-200">
                               Versi Utama
                             </span>
                           )}
@@ -893,7 +893,7 @@ export function VersionsView({
                               inst.integrityStatus === 'installed'
                                 ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
                                 : inst.integrityStatus === 'corrupted'
-                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                ? 'bg-orange-500/15 border-orange-500/40 text-orange-200'
                                 : 'bg-amber-500/15 border-amber-500/35 text-amber-200'
                             }`}
                           >
@@ -936,7 +936,7 @@ export function VersionsView({
                         type="button"
                         onClick={() => handleSetActive(inst.versionId, isActive)}
                         disabled={actionBusy === `active_${inst.versionId}`}
-                        className="nx-crimson-btn px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        className="xora-btn-primary px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                         {isActive ? 'Mainkan Versi Ini' : 'Jadikan Versi Utama'}
@@ -981,7 +981,7 @@ export function VersionsView({
                           <button
                             type="button"
                             onClick={() => handleUninstall(inst.versionId)}
-                            className="px-3 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                            className="px-3 py-2 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
                           >
                             Konfirmasi Hapus
                           </button>
@@ -997,7 +997,7 @@ export function VersionsView({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(inst.versionId)}
-                          className="px-3 py-2 rounded-xl text-xs font-medium bg-rose-950/50 hover:bg-rose-900/50 border border-rose-500/30 text-rose-200 inline-flex items-center gap-1.5 cursor-pointer ml-auto"
+                          className="px-3 py-2 rounded-xl text-xs font-medium bg-red-950/50 hover:bg-red-900/50 border border-red-500/30 text-red-200 inline-flex items-center gap-1.5 cursor-pointer ml-auto"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           Hapus
@@ -1017,7 +1017,7 @@ export function VersionsView({
                   {integrityReport.corruptedFiles.length === 0 ? (
                     <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <ShieldAlert className="w-4 h-4 text-rose-400" aria-hidden="true" />
+                    <ShieldAlert className="w-4 h-4 text-red-400" aria-hidden="true" />
                   )}
                   Hasil Verifikasi SHA-1 — Minecraft {integrityReport.versionId}
                 </div>
@@ -1030,7 +1030,7 @@ export function VersionsView({
                   <div className="max-h-48 overflow-y-auto divide-y divide-white/[0.06] rounded-xl bg-black/40 border border-white/[0.06] font-mono text-[11px]">
                     {integrityReport.corruptedFiles.slice(0, 60).map((f, i) => (
                       <div key={i} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-rose-200 truncate">{f.path}</span>
+                        <span className="text-red-200 truncate">{f.path}</span>
                         <span className="text-zinc-500 shrink-0">{f.reason}</span>
                       </div>
                     ))}
@@ -1038,7 +1038,7 @@ export function VersionsView({
                   <button
                     type="button"
                     onClick={() => startDownloadVersion(integrityReport.versionId, installedMap.get(integrityReport.versionId)?.assetScope || 'full', true)}
-                    className="nx-crimson-btn px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
                     Perbaiki &amp; Unduh Ulang {integrityReport.corruptedFiles.length} File
@@ -1064,7 +1064,7 @@ export function VersionsView({
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
               {loading && !manifest && (
                 <div className="p-6 text-xs text-zinc-400 flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-rose-400" aria-hidden="true" />
+                  <Loader2 className="w-4 h-4 animate-spin text-orange-400" aria-hidden="true" />
                   Menghubungi manifest resmi Mojang...
                 </div>
               )}
@@ -1093,7 +1093,7 @@ export function VersionsView({
                     onClick={() => setSelectedId(item.id)}
                     className={`w-full text-left px-4 py-3 transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                       selected
-                        ? 'bg-rose-600/20 border-l-2 border-l-rose-500'
+                        ? 'bg-orange-600/20 border-l-2 border-l-orange-500'
                         : 'hover:bg-white/[0.04] border-l-2 border-l-transparent'
                     }`}
                   >
@@ -1104,7 +1104,7 @@ export function VersionsView({
                           {tMeta.label}
                         </span>
                         {isPrimary && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-500/45">
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-500/25 text-orange-200 border border-orange-500/45">
                             Utama
                           </span>
                         )}
@@ -1116,7 +1116,7 @@ export function VersionsView({
 
                     <div className="shrink-0 text-right">
                       {activeDl && job ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-rose-300 tabular-nums">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-orange-300 tabular-nums">
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                           {job.progress}%
                         </span>
@@ -1128,7 +1128,7 @@ export function VersionsView({
                         <span
                           className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
                             inst.integrityStatus === 'corrupted'
-                              ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                              ? 'bg-orange-500/15 border-orange-500/40 text-orange-200'
                               : inst.integrityStatus === 'partial'
                               ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
                               : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
@@ -1186,7 +1186,7 @@ export function VersionsView({
                     <span
                       className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                         selectedInstalled.integrityStatus === 'corrupted'
-                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                          ? 'bg-orange-500/15 border-orange-500/40 text-orange-200'
                           : selectedInstalled.integrityStatus === 'partial'
                           ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
                           : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
@@ -1213,7 +1213,7 @@ export function VersionsView({
                   onClick={() => onOpenInstaller(selectedId)}
                   className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                  <Sparkles className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
                   Pasang Loader (Fabric/Forge/dll)
                 </button>
               )}
@@ -1230,7 +1230,7 @@ export function VersionsView({
                     type="button"
                     onClick={() => startDownloadVersion(selectedId, assetScope, false)}
                     disabled={actionBusy === `dl_${selectedId}` || isJobActive(selectedJob || undefined)}
-                    className="nx-crimson-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                    className="xora-btn-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     {isJobActive(selectedJob || undefined) ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1247,7 +1247,7 @@ export function VersionsView({
                       type="button"
                       onClick={() => handleSetActive(selectedId, activeVersionId === selectedId)}
                       disabled={actionBusy === `active_${selectedId}`}
-                      className="nx-crimson-btn px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                      className="xora-btn-primary px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                       {activeVersionId === selectedId ? 'Versi Utama — Mainkan' : 'Jadikan Versi Utama'}
@@ -1292,7 +1292,7 @@ export function VersionsView({
                         <button
                           type="button"
                           onClick={() => handleUninstall(selectedId)}
-                          className="px-3 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                          className="px-3 py-2.5 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
                         >
                           Ya, Hapus
                         </button>
@@ -1308,7 +1308,7 @@ export function VersionsView({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(selectedId)}
-                        className="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-rose-950/50 hover:bg-rose-900/50 border border-rose-500/35 text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-red-950/50 hover:bg-red-900/50 border border-red-500/35 text-red-200 inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Hapus
@@ -1325,7 +1325,7 @@ export function VersionsView({
                 className={`rounded-xl p-4 space-y-2 border ${
                   integrityReport.corruptedFiles.length === 0
                     ? 'bg-emerald-500/10 border-emerald-500/35'
-                    : 'bg-rose-500/10 border-rose-500/40'
+                    : 'bg-red-500/10 border-red-500/40'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs font-medium text-white">
@@ -1333,7 +1333,7 @@ export function VersionsView({
                     {integrityReport.corruptedFiles.length === 0 ? (
                       <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                     ) : (
-                      <ShieldAlert className="w-4 h-4 text-rose-400" aria-hidden="true" />
+                      <ShieldAlert className="w-4 h-4 text-red-400" aria-hidden="true" />
                     )}
                     Verifikasi SHA-1: {integrityReport.validFiles}/{integrityReport.checkedFiles} valid
                   </span>
@@ -1346,7 +1346,7 @@ export function VersionsView({
                     <div className="max-h-32 overflow-y-auto rounded-lg bg-black/40 border border-white/[0.06] divide-y divide-white/[0.06] font-mono text-[10px]">
                       {integrityReport.corruptedFiles.slice(0, 30).map((cf, i) => (
                         <div key={i} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                          <span className="text-rose-200 truncate">{cf.path}</span>
+                          <span className="text-red-200 truncate">{cf.path}</span>
                           <span className="text-zinc-400 shrink-0">{cf.reason}</span>
                         </div>
                       ))}
@@ -1354,7 +1354,7 @@ export function VersionsView({
                     <button
                       type="button"
                       onClick={() => startDownloadVersion(selectedId, selectedInstalled?.assetScope || 'full', true)}
-                      className="nx-crimson-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="xora-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
                       Perbaiki &amp; Unduh Ulang File Rusak
@@ -1367,13 +1367,13 @@ export function VersionsView({
             {/* Metadata Details */}
             {detailLoading && (
               <div className="py-8 flex items-center gap-2 text-xs text-zinc-400">
-                <Loader2 className="w-4 h-4 animate-spin text-rose-400" aria-hidden="true" />
+                <Loader2 className="w-4 h-4 animate-spin text-orange-400" aria-hidden="true" />
                 Membaca version JSON resmi dari Mojang...
               </div>
             )}
 
             {detailError && (
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-200">
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/35 text-xs text-red-200">
                 {detailError}
               </div>
             )}
@@ -1395,7 +1395,7 @@ export function VersionsView({
                   </div>
                   <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3">
                     <div className="text-[11px] text-zinc-500">Android Java Runtime</div>
-                    <div className="font-mono text-sm font-semibold text-rose-300 mt-0.5 flex items-center gap-1">
+                    <div className="font-mono text-sm font-semibold text-orange-300 mt-0.5 flex items-center gap-1">
                       <Cpu className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       Java {detail.recommendedJavaMajor || detail.javaVersion?.majorVersion || 8}
                     </div>
@@ -1447,7 +1447,7 @@ export function VersionsView({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="inline-flex items-center gap-1.5 text-zinc-300 font-medium">
-                      <Layers className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                      <Layers className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
                       Libraries Kompatibel ({detail.librariesSummary.compatible} total · {formatBytes(detail.librariesSummary.compatibleBytes)})
                     </span>
                     <span className="text-[11px] text-zinc-500">Official Maven HTTPS</span>

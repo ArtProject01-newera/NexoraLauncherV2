@@ -54,7 +54,7 @@ export function LogsCrashView() {
           <a
             href="/api/logs/export"
             download="nexora-logs-report.json"
-            className="nx-crimson-btn px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+            className="xora-btn-primary px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export JSON
@@ -62,7 +62,7 @@ export function LogsCrashView() {
           <button
             type="button"
             onClick={handleClear}
-            className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-rose-950/60 border border-white/10 text-zinc-300 hover:text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-red-950/60 border border-white/10 text-zinc-300 hover:text-red-200 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             Bersihkan
@@ -76,7 +76,7 @@ export function LogsCrashView() {
             type="button"
             onClick={() => setTab('logs')}
             className={`px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-              tab === 'logs' ? 'bg-rose-600/25 text-rose-100' : 'text-zinc-400 hover:text-white'
+              tab === 'logs' ? 'bg-orange-600/25 text-orange-100' : 'text-zinc-400 hover:text-white'
             }`}
           >
             Live Logs ({logs.length})
@@ -85,7 +85,7 @@ export function LogsCrashView() {
             type="button"
             onClick={() => setTab('crashes')}
             className={`px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-              tab === 'crashes' ? 'bg-rose-600/25 text-rose-100' : 'text-zinc-400 hover:text-white'
+              tab === 'crashes' ? 'bg-orange-600/25 text-orange-100' : 'text-zinc-400 hover:text-white'
             }`}
           >
             Crash Reports ({crashes.length})
@@ -124,7 +124,7 @@ export function LogsCrashView() {
                   <span
                     className={`uppercase font-semibold shrink-0 w-12 ${
                       entry.level === 'crash' || entry.level === 'error'
-                        ? 'text-rose-400'
+                        ? 'text-red-400'
                         : entry.level === 'warn'
                         ? 'text-amber-400'
                         : 'text-emerald-400'
@@ -157,7 +157,7 @@ export function LogsCrashView() {
                     {new Date(c.timestamp).toLocaleString()} · {c.runtimeId} · {c.rendererId}
                   </div>
                 </div>
-                <p className="text-xs text-rose-300">{c.reason}</p>
+                <p className="text-xs text-red-300">{c.reason}</p>
                 {c.excerpt && (
                   <pre className="p-3 rounded-xl bg-black/50 border border-white/10 text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-48">
                     {c.excerpt}

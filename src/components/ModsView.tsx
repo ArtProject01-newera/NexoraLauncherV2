@@ -452,7 +452,7 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
         <div
           className={`rounded-md border px-4 py-2.5 text-xs ${
             banner.kind === 'error'
-              ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+              ? 'border-red-500/40 bg-red-950/30 text-red-200'
               : banner.kind === 'ok'
                 ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
                 : 'border-slate-700 bg-slate-900 text-slate-200'
@@ -663,7 +663,7 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
             {[...report.incompatibleMods, ...report.missingDependencies, ...report.conflicts].map((issue, idx) => (
               <div key={`${issue.kind}-${idx}`} className="py-2 flex items-start gap-2.5">
                 {issue.severity === 'error' ? (
-                  <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <XCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
@@ -735,7 +735,7 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
                     type="button"
                     onClick={() => void handleDeleteMod(m)}
                     disabled={busy}
-                    className="p-1.5 text-slate-400 hover:text-rose-400 border border-slate-700 rounded-md cursor-pointer"
+                    className="p-1.5 text-slate-400 hover:text-red-400 border border-slate-700 rounded-md cursor-pointer"
                     title="Hapus mod"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
