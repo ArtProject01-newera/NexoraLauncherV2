@@ -1,0 +1,424 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/gameRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/nexora_game_bg"
+    android:keepScreenOn="true">
+
+    <!-- Real OpenGL ES / EGL SurfaceView bound directly to NativeBridge.nativeAttachSurface() -->
+    <SurfaceView
+        android:id="@+id/gameSurfaceView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="true"
+        android:focusableInTouchMode="true" />
+
+    <!-- Touch Controls Overlay: STRICTLY GONE until Minecraft JVM reports state == "running" -->
+    <FrameLayout
+        android:id="@+id/touchControlsOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Relative look touchpad spanning the center/right playfield -->
+        <View
+            android:id="@+id/lookTouchPad"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent" />
+
+        <!-- Movable WASD Cluster -->
+        <LinearLayout
+            android:id="@+id/wasdCluster"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="24dp"
+            android:layout_marginBottom="28dp"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <Button
+                android:id="@+id/btnKeyW"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:backgroundTint="#80111827"
+                android:text="W"
+                android:textColor="@color/nexora_text_primary"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnKeyA"
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:backgroundTint="#80111827"
+                    android:text="A"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnKeyS"
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:backgroundTint="#80111827"
+                    android:text="S"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnKeyD"
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:backgroundTint="#80111827"
+                    android:text="D"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Movable Action Cluster (Space, Sneak, Inventory, Attack/Use) -->
+        <LinearLayout
+            android:id="@+id/actionCluster"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="24dp"
+            android:layout_marginBottom="28dp"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnMouseLeft"
+                    android:layout_width="60dp"
+                    android:layout_height="48dp"
+                    android:backgroundTint="#80111827"
+                    android:text="ATK"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnMouseRight"
+                    android:layout_width="60dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="6dp"
+                    android:backgroundTint="#80111827"
+                    android:text="USE"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnKeyShift"
+                    android:layout_width="60dp"
+                    android:layout_height="48dp"
+                    android:backgroundTint="#80111827"
+                    android:text="SHFT"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnKeySpace"
+                    android:layout_width="76dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="6dp"
+                    android:backgroundTint="#99E11D48"
+                    android:text="JUMP"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Top-left utility controls (ESC, Inventory E, F3) -->
+        <LinearLayout
+            android:id="@+id/utilityCluster"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="52dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnKeyEsc"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:backgroundTint="#80111827"
+                android:text="ESC"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnKeyInventory"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:backgroundTint="#80111827"
+                android:text="E (INV)"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnKeyF3"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:backgroundTint="#80111827"
+                android:text="F3"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Minimal floating top bar when game is running -->
+    <LinearLayout
+        android:id="@+id/runningTopBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="12dp"
+        android:background="#B30B0F17"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="4dp"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnToggleEditLayout"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:backgroundTint="@android:color/transparent"
+            android:text="@string/action_edit_layout"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btnToggleControls"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:backgroundTint="@android:color/transparent"
+            android:text="@string/action_toggle_controls"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btnRunningViewLog"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:backgroundTint="@android:color/transparent"
+            android:text="@string/action_view_log"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btnRunningExit"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:backgroundTint="#80E11D48"
+            android:text="@string/action_force_stop"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Loading Overlay shown while 9-step launch pipeline prepares JVM and Minecraft Main Class -->
+    <LinearLayout
+        android:id="@+id/loadingOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F2050507"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp">
+
+        <ProgressBar
+            android:layout_width="40dp"
+            android:layout_height="40dp" />
+
+        <TextView
+            android:id="@+id/tvLoadingTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/game_loading_title"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvLoadingStep"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="13sp"
+            android:typeface="monospace" />
+
+        <TextView
+            android:id="@+id/tvLoadingStepsList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@color/nexora_surface"
+            android:padding="14dp"
+            android:textColor="@color/nexora_text_secondary"
+            android:textSize="11sp"
+            android:typeface="monospace" />
+    </LinearLayout>
+
+    <!-- Categorized Real Error Overlay (shown when launch/preflight/JVM fails) -->
+    <LinearLayout
+        android:id="@+id/errorOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F5050507"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="28dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvErrorCategory"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/game_error_title"
+            android:textColor="@color/nexora_danger"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvErrorSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/nexora_text_primary"
+            android:textSize="13sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="14dp"
+            android:layout_weight="1"
+            android:background="@color/nexora_surface"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tvErrorLog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/nexora_text_secondary"
+                android:textIsSelectable="true"
+                android:textSize="11sp"
+                android:typeface="monospace" />
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnErrorBack"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginEnd="10dp"
+                android:text="@string/action_back_launcher" />
+
+            <Button
+                android:id="@+id/btnErrorViewLog"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginEnd="10dp"
+                android:text="@string/action_view_log" />
+
+            <Button
+                android:id="@+id/btnErrorRetry"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:backgroundTint="@color/nexora_crimson"
+                android:text="@string/action_retry"
+                android:textColor="@color/nexora_text_primary" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Collapsible live stdout/stderr log drawer -->
+    <LinearLayout
+        android:id="@+id/logDrawer"
+        android:layout_width="420dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="#E60B0F17"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Process Logs (stdout / stderr)"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCloseLogDrawer"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:text="Close"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/logScrollView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="8dp"
+            android:layout_weight="1"
+            android:background="@color/nexora_surface"
+            android:padding="10dp">
+
+            <TextView
+                android:id="@+id/tvLiveLogs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/nexora_text_secondary"
+                android:textIsSelectable="true"
+                android:textSize="10sp"
+                android:typeface="monospace" />
+        </ScrollView>
+    </LinearLayout>
+
+</FrameLayout>

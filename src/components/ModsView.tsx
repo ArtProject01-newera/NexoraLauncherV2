@@ -507,8 +507,8 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
               className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-mono bg-slate-900 border border-slate-700 rounded-md text-slate-100 disabled:opacity-50"
             >
               {loaderChoice === 'vanilla' && <option value="">Vanilla (tanpa mod loader)</option>}
-              {loaderVersions.map((v) => (
-                <option key={v.version} value={v.version}>
+              {loaderVersions.map((v, idx) => (
+                <option key={`${loaderChoice}-${v.version}-${idx}`} value={v.version}>
                   {v.version} {v.stable ? '(stable)' : '(beta/latest)'}
                 </option>
               ))}

@@ -738,10 +738,13 @@ export async function fetchOfficialLoaderVersions(
   const data = (await res.json()) as { promos?: Record<string, string> };
   const promos = data.promos || {};
   const versions: LoaderVersionEntry[] = [];
+  const seen = new Set<string>();
   for (const tag of ['recommended', 'latest']) {
     const fv = promos[`${mcVersion}-${tag}`];
     if (fv) {
       const fullVer = `${mcVersion}-${fv}`;
+      if (seen.has(fullVer)) continue;
+      seen.add(fullVer);
       versions.push({
         version: fullVer,
         stable: tag === 'recommended',

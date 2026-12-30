@@ -102,6 +102,40 @@ class MainActivity : AppCompatActivity() {
             val username = binding.etOfflineUsername.text?.toString()?.trim().orEmpty()
             viewModel.addOfflineAccount(username)
         }
+
+        binding.btnStartGame.setOnClickListener {
+            launchSelectedInstance()
+        }
+    }
+
+    private fun launchSelectedInstance() {
+        if (!com.nexora.launcher.bridge.NativeBridge.isJavaEngineReady()) {
+            binding.tvStatus.text = "Native Loading Error"
+            binding.tvOutput.text =
+                "Java Engine native bridge unavailable: ${com.nexora.launcher.bridge.NativeBridge.loadError ?: "libnexora_renderer.so missing"}"
+            return
+        }
+        val app = application as NexoraApplication
+        val instanceMgr = com.nexora.launcher.javaengine.JavaInstanceManager(
+            java.io.File(app.storageManager.baseDir, "instances")
+        )
+        lifecycleScope.launch {
+            val instanceId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                instanceMgr.listInstances().firstOrNull()?.id.orEmpty()
+            }
+            if (instanceId.isBlank()) {
+                binding.tvStatus.text = "Missing Minecraft Instance"
+                binding.tvOutput.text =
+                    "Install an official Minecraft version and create an instance before pressing START."
+                return@launch
+            }
+            val intent = GameActivity.createIntent(
+                context = this@MainActivity,
+                instanceId = instanceId,
+                runtimeId = viewModel.state.value.selectedRuntimeId
+            )
+            startActivity(intent)
+        }
     }
 
     private fun observeState() {

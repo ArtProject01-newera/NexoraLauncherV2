@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   Image as ImageIcon,
@@ -204,6 +205,26 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
       });
     } catch (err) {
       setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Update gagal.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDuplicateInstance = async (inst: InstanceWithModpack) => {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/instances/${encodeURIComponent(inst.id)}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as { instance?: GameInstanceRecord; error?: string };
+      if (!res.ok || !data.instance) throw new Error(data.error || 'Gagal menduplikasi instance.');
+      await loadLibrary();
+      setBanner({ kind: 'ok', text: `Instance '${inst.name}' diduplikasi menjadi '${data.instance.name}'.` });
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal menduplikasi instance.' });
     } finally {
       setBusy(false);
     }
@@ -691,6 +712,15 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                           <RefreshCw className="w-3 h-3" /> Update
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDuplicateInstance(inst)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-700 text-slate-200 hover:border-slate-500 rounded-md cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" /> Duplicate
+                      </button>
 
                       <button
                         type="button"

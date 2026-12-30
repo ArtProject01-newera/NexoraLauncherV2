@@ -44,14 +44,13 @@ for APK in "$APK_DIR"/*.apk; do
     echo "==> Inspecting $NAME (${SIZE_BYTES} bytes, expected=$EXPECTED_ABI, forbidden=$FORBIDDEN_ABI)"
     ENTRIES="$(unzip -Z1 "$APK" | grep '^lib/' || true)"
 
-    if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libnexora_core.so$"; then
-        echo "ERROR: $NAME is missing lib/$EXPECTED_ABI/libnexora_core.so" >&2
+    if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libnexora_renderer.so$"; then
+        echo "ERROR: $NAME is missing required Java Engine native bridge lib/$EXPECTED_ABI/libnexora_renderer.so" >&2
         exit 1
     fi
 
-    if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libnexora_renderer.so$"; then
-        echo "ERROR: $NAME is missing lib/$EXPECTED_ABI/libnexora_renderer.so" >&2
-        exit 1
+    if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libnexora_core.so$"; then
+        echo "INFO: $NAME does not bundle optional Rust helper lib/$EXPECTED_ABI/libnexora_core.so (Java Engine primary mode)."
     fi
 
     if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libc++_shared.so$"; then

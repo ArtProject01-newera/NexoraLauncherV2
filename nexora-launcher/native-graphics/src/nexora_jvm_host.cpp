@@ -53,7 +53,37 @@ bool contains_crash_marker(const std::string& line) {
            line.find("FATAL ERROR") != std::string::npos ||
            line.find("hs_err_pid") != std::string::npos ||
            line.find("GLX/EGL context creation failed") != std::string::npos ||
+           line.find("eglMakeCurrent failed") != std::string::npos ||
+           line.find("GLFW error") != std::string::npos ||
            line.find("Crash report saved to") != std::string::npos;
+}
+
+const char* classify_launch_error(const std::string& message) {
+    if (message.find("OutOfMemoryError") != std::string::npos ||
+        message.find("Java heap space") != std::string::npos) {
+        return "OUT_OF_MEMORY";
+    }
+    if (message.find("EGL") != std::string::npos ||
+        message.find("GLX") != std::string::npos ||
+        message.find("OpenGL") != std::string::npos ||
+        message.find("GLFW") != std::string::npos) {
+        return "OPENGL_INIT_ERROR";
+    }
+    if (message.find("UnsatisfiedLinkError") != std::string::npos ||
+        message.find("dlopen") != std::string::npos ||
+        message.find("dlsym") != std::string::npos) {
+        return "NATIVE_LOADING_ERROR";
+    }
+    if (message.find("ClassNotFoundException") != std::string::npos ||
+        message.find("NoClassDefFoundError") != std::string::npos ||
+        message.find("classpath") != std::string::npos) {
+        return "MISSING_LIBRARIES";
+    }
+    if (message.find("libjvm") != std::string::npos ||
+        message.find("JNI_CreateJavaVM") != std::string::npos) {
+        return "JAVA_RUNTIME_ERROR";
+    }
+    return "MINECRAFT_CRASH";
 }
 
 std::string json_escape(const char* src) {
@@ -107,6 +137,8 @@ struct HostState {
     std::thread stderr_thread;
     int stdout_pipe[2] = {-1, -1};
     int stderr_pipe[2] = {-1, -1};
+    int orig_stdout_fd = -1;
+    int orig_stderr_fd = -1;
 #ifdef __ANDROID__
     JavaVM* active_vm = nullptr;
 #endif
@@ -310,21 +342,30 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
 
     // Attach POSIX pipes for stdout/stderr collection when created cleanly
     auto& st = host();
-    bool out_ok = (::pipe(st.stdout_pipe) == 0);
-    bool err_ok = (::pipe(st.stderr_pipe) == 0);
-    if (out_ok) {
-        ::dup2(st.stdout_pipe[1], STDOUT_FILENO);
-        ::close(st.stdout_pipe[1]);
-        st.stdout_pipe[1] = -1;
-        start_pipe_reader(st.stdout_pipe[0], "STDOUT", st.stdout_thread);
-        st.stdout_pipe[0] = -1;
-    }
-    if (err_ok) {
-        ::dup2(st.stderr_pipe[1], STDERR_FILENO);
-        ::close(st.stderr_pipe[1]);
-        st.stderr_pipe[1] = -1;
-        start_pipe_reader(st.stderr_pipe[0], "STDERR", st.stderr_thread);
-        st.stderr_pipe[0] = -1;
+    bool out_ok = false;
+    bool err_ok = false;
+    if (!st.pipes_running.exchange(true)) {
+        out_ok = (::pipe(st.stdout_pipe) == 0);
+        err_ok = (::pipe(st.stderr_pipe) == 0);
+        if (out_ok) {
+            st.orig_stdout_fd = ::dup(STDOUT_FILENO);
+            ::dup2(st.stdout_pipe[1], STDOUT_FILENO);
+            ::close(st.stdout_pipe[1]);
+            st.stdout_pipe[1] = -1;
+            start_pipe_reader(st.stdout_pipe[0], "STDOUT", st.stdout_thread);
+            st.stdout_pipe[0] = -1;
+        }
+        if (err_ok) {
+            st.orig_stderr_fd = ::dup(STDERR_FILENO);
+            ::dup2(st.stderr_pipe[1], STDERR_FILENO);
+            ::close(st.stderr_pipe[1]);
+            st.stderr_pipe[1] = -1;
+            start_pipe_reader(st.stderr_pipe[0], "STDERR", st.stderr_thread);
+            st.stderr_pipe[0] = -1;
+        }
+    } else {
+        out_ok = true;
+        err_ok = true;
     }
     {
         std::lock_guard<std::mutex> lock(st.mu);
@@ -336,10 +377,13 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     append_log("NEXORA", "Preparing JVM for Minecraft " + spec.version_id + " (mainClass=" + spec.main_class + ")");
 
 #ifndef __ANDROID__
+    std::string host_msg = std::string("[") + classify_launch_error("libjvm.so missing") +
+        "] Blocked: real Android JVM launch requires Android bionic runtime, libjvm.so, and installed Minecraft JARs.";
+    append_log("NEXORA", host_msg);
     finish_process(
         NEXORA_PROC_CRASHED,
         -100,
-        "Blocked: real Android JVM launch requires Android bionic runtime, libjvm.so, and installed Minecraft JARs."
+        host_msg.c_str()
     );
     return;
 #else
@@ -424,10 +468,12 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     jclass main_cls = jvm_env->FindClass(jni_main_name.c_str());
     if (!main_cls) {
         std::string ex = extract_pending_exception(jvm_env);
-        std::string msg = "Failed to find main class " + spec.main_class + ": " + ex;
+        std::string msg = std::string("[") + classify_launch_error(ex) + "] Failed to find main class " + spec.main_class + ": " + ex;
         append_log("NEXORA", msg);
-        std::lock_guard<std::mutex> lock(st.mu);
-        st.active_vm = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(st.mu);
+            st.active_vm = nullptr;
+        }
         vm->DestroyJavaVM();
         finish_process(NEXORA_PROC_CRASHED, -12, msg.c_str());
         return;
@@ -436,11 +482,13 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     jmethodID main_mid = jvm_env->GetStaticMethodID(main_cls, "main", "([Ljava/lang/String;)V");
     if (!main_mid) {
         std::string ex = extract_pending_exception(jvm_env);
-        std::string msg = "Failed to resolve static main(String[]) on " + spec.main_class + ": " + ex;
+        std::string msg = std::string("[") + classify_launch_error(ex) + "] Failed to resolve static main(String[]) on " + spec.main_class + ": " + ex;
         append_log("NEXORA", msg);
         jvm_env->DeleteLocalRef(main_cls);
-        std::lock_guard<std::mutex> lock(st.mu);
-        st.active_vm = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(st.mu);
+            st.active_vm = nullptr;
+        }
         vm->DestroyJavaVM();
         finish_process(NEXORA_PROC_CRASHED, -13, msg.c_str());
         return;
@@ -476,7 +524,8 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     vm->DestroyJavaVM();
 
     if (!ex_msg.empty()) {
-        finish_process(NEXORA_PROC_CRASHED, 1, ex_msg.c_str());
+        std::string tagged = std::string("[") + classify_launch_error(ex_msg) + "] " + ex_msg;
+        finish_process(NEXORA_PROC_CRASHED, 1, tagged.c_str());
     } else if (st.stop_requested.load()) {
         finish_process(NEXORA_PROC_EXITED, 0, "");
     } else {

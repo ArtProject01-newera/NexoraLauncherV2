@@ -657,7 +657,29 @@ pub fn detect_crash_in_line(line: &str) -> bool {
         || line.contains("NoClassDefFoundError")
         || line.contains("FATAL ERROR")
         || line.contains("hs_err_pid")
+        || line.contains("GLX/EGL context creation failed")
+        || line.contains("eglMakeCurrent failed")
+        || line.contains("GLFW error")
         || line.contains("Crash report saved to")
+}
+
+pub fn classify_launch_error(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("outofmemoryerror") || lower.contains("java heap space") || lower.contains("out of memory") {
+        "OUT_OF_MEMORY"
+    } else if lower.contains("entitlement") || lower.contains("authentication") || lower.contains("oauth") {
+        "AUTH_ERROR"
+    } else if lower.contains("egl") || lower.contains("opengl") || lower.contains("glfw") || lower.contains("renderer") {
+        "OPENGL_INIT_ERROR"
+    } else if lower.contains("unsatisfiedlinkerror") || lower.contains("dlopen") || lower.contains("dlsym") {
+        "NATIVE_LOADING_ERROR"
+    } else if lower.contains("classnotfoundexception") || lower.contains("noclassdeffounderror") || lower.contains("missing") || lower.contains("classpath") {
+        "MISSING_LIBRARIES"
+    } else if lower.contains("libjvm") || lower.contains("jni_createjavavm") || lower.contains("java runtime") {
+        "JAVA_RUNTIME_ERROR"
+    } else {
+        "MINECRAFT_CRASH"
+    }
 }
 
 fn parse_mc_semver(version: &str) -> Option<(u32, u32, u32)> {

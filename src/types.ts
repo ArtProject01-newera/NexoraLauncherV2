@@ -373,16 +373,31 @@ export interface GameInstanceRecord {
   height: number;
   extraJvmArgs: string;
   gameDir: string;
+  versionsDir?: string;
   modsDir: string;
   resourcepacksDir: string;
   shaderpacksDir: string;
   configDir: string;
+  savesDir?: string;
+  screenshotsDir?: string;
   logsDir: string;
   crashReportsDir: string;
   modLoader: ModLoaderId;
   modLoaderVersion: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface InstanceFolderSummary {
+  instanceId: string;
+  folders: Array<{
+    name: string;
+    path: string;
+    exists: boolean;
+    fileCount: number;
+    sizeBytes: number;
+  }>;
+  totalBytes: number;
 }
 
 export type ModLoaderId = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
@@ -532,12 +547,47 @@ export interface ProcessStateSnapshot {
   logs: string[];
 }
 
+export type LaunchErrorCategory =
+  | 'JAVA_RUNTIME_ERROR'
+  | 'MISSING_LIBRARIES'
+  | 'NATIVE_LOADING_ERROR'
+  | 'OPENGL_INIT_ERROR'
+  | 'AUTH_ERROR'
+  | 'OUT_OF_MEMORY'
+  | 'MINECRAFT_CRASH';
+
+export interface LaunchStepItem {
+  id: number;
+  title: string;
+  status: 'pending' | 'running' | 'pass' | 'fail' | 'blocked';
+  detail: string;
+}
+
 export interface LaunchPreflightResponse {
   readyToLaunch: boolean;
   canExecuteInContainer: boolean;
+  errorCategory: LaunchErrorCategory | null;
+  errorTitle: string | null;
   blockingReasons: string[];
   warnings: string[];
+  steps: LaunchStepItem[];
   checks: LaunchPreflightCheck[];
+  installedVersionSummary: {
+    installed: boolean;
+    versionId: string;
+    integrityStatus: string;
+    clientJarPresent: boolean;
+    mainClass: string;
+    assetIndexId: string;
+    librariesCount: number;
+    nativesCount: number;
+    assetsDownloaded: number;
+    assetsTotalInIndex: number;
+    corruptedCount: number;
+    requiredJavaMajor: number;
+    recommendedRuntimeId: string;
+    deviceAbi: string;
+  } | null;
   resolvedConfig: {
     instanceId: string;
     instanceName: string;
@@ -909,14 +959,17 @@ export type NexoraPageId =
   | 'welcome'
   | 'login'
   | 'home'
+  | 'java-engine'
   | 'versions'
   | 'installer'
+  | 'mod-loaders'
   | 'runtimes'
   | 'renderers'
   | 'mods'
   | 'resourcepacks'
   | 'shaders'
   | 'modpacks'
+  | 'instances'
   | 'controls'
   | 'downloads'
   | 'settings'

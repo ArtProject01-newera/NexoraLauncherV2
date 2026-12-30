@@ -32,7 +32,7 @@ jobs:
         run: cargo check --all-targets
 
   build-android-abi:
-    name: Build Debug & Release APK (${{ matrix.abi }})
+    name: Build Java Engine Debug & Release APK (${{ matrix.abi }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -66,7 +66,7 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${ANDROID_NDK_VERSION}" "cmake;${CMAKE_VERSION}"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
 
-      - name: Install Rust toolchain for ${{ matrix.rust_target }}
+      - name: Install Rust toolchain for optional supporting utilities (${{ matrix.rust_target }})
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
@@ -85,7 +85,7 @@ jobs:
       - name: Make build scripts executable
         run: chmod +x scripts/build-rust-android.sh scripts/verify-abi.sh scripts/build-openjdk-android.sh
 
-      - name: Cross-compile Rust core for ${{ matrix.abi }}
+      - name: Cross-compile supporting Rust helper library for ${{ matrix.abi }}
         run: bash scripts/build-rust-android.sh "${{ matrix.abi }}"
 
       - name: Setup Gradle

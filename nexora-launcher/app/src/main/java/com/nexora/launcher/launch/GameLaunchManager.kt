@@ -5,13 +5,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Orchestrates real Minecraft Java Edition launches on Android:
- * 1. Runs strict Rust preflight validation (isolated instance, account entitlement,
- *    installed Mojang JARs/libraries, loaded renderer .so, OpenJDK libjvm.so, LWJGL profile).
- * 2. Refuses launch immediately whenever any prerequisite or entitlement check fails.
- * 3. Invokes nativeLaunchMinecraft() in libnexora_renderer.so to boot the real JVM via
- *    dlopen(libjvm.so) + JNI_CreateJavaVM and call mainClass.main(String[]).
- * 4. Polls stdout/stderr pipes, exit code, and crash-report detection.
+ * Backward-compatible launcher bridge wrapper.
+ * Primary Minecraft Java Engine launch orchestration now lives in
+ * `com.nexora.launcher.javaengine.JavaGameLaunchManager`, which executes
+ * Mojang version JSON + official mod loader resolution directly in Kotlin/Java
+ * and invokes libnexora_renderer.so (dlopen(libjvm.so) + JNI_CreateJavaVM + mainClass.main).
  */
 class GameLaunchManager {
     private var lastLogCursor: Long = 0L

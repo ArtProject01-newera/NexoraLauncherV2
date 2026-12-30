@@ -269,8 +269,8 @@ export function VersionInstallerView({
                 {loaderVersions.length === 0 ? (
                   <option value="">Otomatis (versi stabil terbaru)</option>
                 ) : (
-                  loaderVersions.slice(0, 30).map((lv) => (
-                    <option key={lv} value={lv}>
+                  loaderVersions.slice(0, 30).map((lv, idx) => (
+                    <option key={`${loader}-${lv}-${idx}`} value={lv}>
                       {lv}
                     </option>
                   ))

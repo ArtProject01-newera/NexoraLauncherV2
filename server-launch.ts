@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type { SeparatedAccountStore } from './server-accounts';
 import type { WebRendererStore } from './server-renderers';
+import type { WebVersionManager } from './server-versions';
 
 export interface GameInstanceRecord {
   id: string;
@@ -15,10 +16,13 @@ export interface GameInstanceRecord {
   height: number;
   extraJvmArgs: string;
   gameDir: string;
+  versionsDir?: string;
   modsDir: string;
   resourcepacksDir: string;
   shaderpacksDir: string;
   configDir: string;
+  savesDir?: string;
+  screenshotsDir?: string;
   logsDir: string;
   crashReportsDir: string;
   modLoader: 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
@@ -84,12 +88,57 @@ export interface ProcessStateSnapshot {
   logs: string[];
 }
 
+export type LaunchErrorCategory =
+  | 'JAVA_RUNTIME_ERROR'
+  | 'MISSING_LIBRARIES'
+  | 'NATIVE_LOADING_ERROR'
+  | 'OPENGL_INIT_ERROR'
+  | 'AUTH_ERROR'
+  | 'OUT_OF_MEMORY'
+  | 'MINECRAFT_CRASH';
+
+export interface LaunchStepItem {
+  id: number;
+  title: string;
+  status: 'pending' | 'running' | 'pass' | 'fail' | 'blocked';
+  detail: string;
+}
+
+export const LAUNCH_ERROR_TITLES: Record<LaunchErrorCategory, string> = {
+  JAVA_RUNTIME_ERROR: 'Java Runtime Error',
+  MISSING_LIBRARIES: 'Missing Libraries',
+  NATIVE_LOADING_ERROR: 'Native Loading Error',
+  OPENGL_INIT_ERROR: 'OpenGL Initialization Error',
+  AUTH_ERROR: 'Authentication Error',
+  OUT_OF_MEMORY: 'Out of Memory',
+  MINECRAFT_CRASH: 'Minecraft Crash',
+};
+
 export interface LaunchPreflightPayload {
   readyToLaunch: boolean;
   canExecuteInContainer: boolean;
+  errorCategory: LaunchErrorCategory | null;
+  errorTitle: string | null;
   blockingReasons: string[];
   warnings: string[];
+  steps: LaunchStepItem[];
   checks: LaunchPreflightCheck[];
+  installedVersionSummary: {
+    installed: boolean;
+    versionId: string;
+    integrityStatus: string;
+    clientJarPresent: boolean;
+    mainClass: string;
+    assetIndexId: string;
+    librariesCount: number;
+    nativesCount: number;
+    assetsDownloaded: number;
+    assetsTotalInIndex: number;
+    corruptedCount: number;
+    requiredJavaMajor: number;
+    recommendedRuntimeId: string;
+    deviceAbi: string;
+  } | null;
   resolvedConfig: {
     instanceId: string;
     instanceName: string;
@@ -290,11 +339,17 @@ export class WebInstanceStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
       if (!Array.isArray(parsed)) return [];
-      return parsed.map((item) => ({
-        ...item,
-        modLoader: item.modLoader || 'vanilla',
-        modLoaderVersion: item.modLoaderVersion ?? null,
-      })) as GameInstanceRecord[];
+      return parsed.map((item) => {
+        const base = typeof item.gameDir === 'string' ? item.gameDir : path.join(this.rootDir, String(item.id || 'unknown'), 'game');
+        return {
+          ...item,
+          versionsDir: item.versionsDir || path.join(base, 'versions'),
+          savesDir: item.savesDir || path.join(base, 'saves'),
+          screenshotsDir: item.screenshotsDir || path.join(base, 'screenshots'),
+          modLoader: item.modLoader || 'vanilla',
+          modLoaderVersion: item.modLoaderVersion ?? null,
+        } as GameInstanceRecord;
+      });
     } catch {
       return [];
     }
@@ -311,10 +366,13 @@ export class WebInstanceStore {
     const base = path.join(this.rootDir, id, 'game');
     const dirs = {
       gameDir: base,
+      versionsDir: path.join(base, 'versions'),
       modsDir: path.join(base, 'mods'),
       resourcepacksDir: path.join(base, 'resourcepacks'),
       shaderpacksDir: path.join(base, 'shaderpacks'),
       configDir: path.join(base, 'config'),
+      savesDir: path.join(base, 'saves'),
+      screenshotsDir: path.join(base, 'screenshots'),
       logsDir: path.join(base, 'logs'),
       crashReportsDir: path.join(base, 'crash-reports'),
     };
@@ -416,6 +474,177 @@ export class WebInstanceStore {
     return { ok: true };
   }
 
+  update(
+    id: string,
+    patch: {
+      name?: string;
+      versionId?: string;
+      runtimeId?: string;
+      rendererId?: string;
+      maxMemoryMb?: number;
+      width?: number;
+      height?: number;
+      extraJvmArgs?: string;
+    }
+  ): { ok: true; instance: GameInstanceRecord } | { ok: false; status: number; error: string } {
+    if (!VALID_ID_RE.test(id)) {
+      return { ok: false, status: 400, error: 'ID instance tidak valid.' };
+    }
+    const all = this.readAll();
+    const idx = all.findIndex((i) => i.id === id);
+    if (idx === -1) {
+      return { ok: false, status: 404, error: 'Instance tidak ditemukan.' };
+    }
+    const current = all[idx];
+    const name = typeof patch.name === 'string' ? patch.name.trim() : current.name;
+    if (name.length < 2 || name.length > 48) {
+      return { ok: false, status: 400, error: 'Nama instance harus 2–48 karakter.' };
+    }
+    const versionId = typeof patch.versionId === 'string' ? patch.versionId.trim() : current.versionId;
+    if (!VALID_VERSION_RE.test(versionId)) {
+      return { ok: false, status: 400, error: 'Format versi Minecraft tidak valid.' };
+    }
+    const allowedRuntimes = new Set(['auto', 'internal-8', 'internal-17', 'internal-21', 'internal-25']);
+    const runtimeId = patch.runtimeId && allowedRuntimes.has(patch.runtimeId) ? patch.runtimeId : current.runtimeId;
+    const rendererId =
+      typeof patch.rendererId === 'string' && /^[a-z0-9_-]{2,32}$/.test(patch.rendererId)
+        ? patch.rendererId
+        : current.rendererId;
+    const maxMemoryMb =
+      patch.maxMemoryMb !== undefined
+        ? Math.max(512, Math.min(8192, Math.round(Number(patch.maxMemoryMb) || current.maxMemoryMb)))
+        : current.maxMemoryMb;
+    const width =
+      patch.width !== undefined
+        ? Math.max(640, Math.min(3840, Math.round(Number(patch.width) || current.width)))
+        : current.width;
+    const height =
+      patch.height !== undefined
+        ? Math.max(360, Math.min(2160, Math.round(Number(patch.height) || current.height)))
+        : current.height;
+    const extraJvmArgs =
+      typeof patch.extraJvmArgs === 'string' ? patch.extraJvmArgs.trim().slice(0, 300) : current.extraJvmArgs;
+
+    const updated: GameInstanceRecord = {
+      ...current,
+      name,
+      versionId,
+      runtimeId,
+      rendererId,
+      maxMemoryMb,
+      width,
+      height,
+      extraJvmArgs,
+      updatedAt: new Date().toISOString(),
+    };
+    all[idx] = updated;
+    this.writeAll(all);
+    return { ok: true, instance: updated };
+  }
+
+  duplicate(
+    id: string,
+    customName?: string
+  ): { ok: true; instance: GameInstanceRecord } | { ok: false; status: number; error: string } {
+    if (!VALID_ID_RE.test(id)) {
+      return { ok: false, status: 400, error: 'ID instance tidak valid.' };
+    }
+    const source = this.get(id);
+    if (!source) {
+      return { ok: false, status: 404, error: 'Instance sumber tidak ditemukan.' };
+    }
+    const proposedName = (typeof customName === 'string' && customName.trim().length >= 2
+      ? customName.trim()
+      : `${source.name} (Copy)`
+    ).slice(0, 48);
+
+    const created = this.create({
+      name: proposedName,
+      versionId: source.versionId,
+      runtimeId: source.runtimeId,
+      rendererId: source.rendererId,
+      maxMemoryMb: source.maxMemoryMb,
+      width: source.width,
+      height: source.height,
+      extraJvmArgs: source.extraJvmArgs,
+    });
+    if (!created.ok) return created;
+
+    if (source.modLoader !== 'vanilla') {
+      this.setLoader(created.instance.id, source.modLoader, source.modLoaderVersion);
+    }
+    if (source.modpack) {
+      this.setModpackMeta(created.instance.id, {
+        ...source.modpack,
+        name: proposedName,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const srcRoot = path.resolve(source.gameDir);
+    const dstRoot = path.resolve(created.instance.gameDir);
+    if (srcRoot.startsWith(this.rootDir + path.sep) && dstRoot.startsWith(this.rootDir + path.sep)) {
+      for (const folder of ['mods', 'resourcepacks', 'shaderpacks', 'config', 'versions']) {
+        const s = path.join(srcRoot, folder);
+        const d = path.join(dstRoot, folder);
+        if (fs.existsSync(s)) {
+          fs.cpSync(s, d, { recursive: true, force: true });
+        }
+      }
+    }
+
+    return { ok: true, instance: this.get(created.instance.id) || created.instance };
+  }
+
+  getFolderSummary(id: string): {
+    ok: true;
+    summary: {
+      instanceId: string;
+      folders: Array<{ name: string; path: string; exists: boolean; fileCount: number; sizeBytes: number }>;
+      totalBytes: number;
+    };
+  } | { ok: false; status: number; error: string } {
+    if (!VALID_ID_RE.test(id)) {
+      return { ok: false, status: 400, error: 'ID instance tidak valid.' };
+    }
+    const inst = this.get(id);
+    if (!inst) {
+      return { ok: false, status: 404, error: 'Instance tidak ditemukan.' };
+    }
+    const base = path.resolve(inst.gameDir);
+    const requiredFolders = ['versions', 'mods', 'resourcepacks', 'shaderpacks', 'config', 'saves', 'screenshots'];
+    const walkStats = (dir: string): { fileCount: number; sizeBytes: number } => {
+      if (!fs.existsSync(dir)) return { fileCount: 0, sizeBytes: 0 };
+      let fileCount = 0;
+      let sizeBytes = 0;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          const sub = walkStats(full);
+          fileCount += sub.fileCount;
+          sizeBytes += sub.sizeBytes;
+        } else if (entry.isFile()) {
+          fileCount += 1;
+          sizeBytes += fs.statSync(full).size;
+        }
+      }
+      return { fileCount, sizeBytes };
+    };
+
+    const folders = requiredFolders.map((name) => {
+      const target = path.resolve(base, name);
+      if (!target.startsWith(base + path.sep)) {
+        return { name, path: target, exists: false, fileCount: 0, sizeBytes: 0 };
+      }
+      fs.mkdirSync(target, { recursive: true });
+      const stats = walkStats(target);
+      return { name, path: target, exists: true, ...stats };
+    });
+
+    const totalBytes = folders.reduce((sum, f) => sum + f.sizeBytes, 0);
+    return { ok: true, summary: { instanceId: id, folders, totalBytes } };
+  }
+
   setLoader(
     id: string,
     loader: 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt',
@@ -483,6 +712,8 @@ export class WebInstanceStore {
     allowExperimentalJava25?: boolean;
     accountStore: SeparatedAccountStore;
     rendererStore: WebRendererStore;
+    versionManager?: WebVersionManager;
+    minecraftDir?: string;
   }): { ok: true; status: number; payload: LaunchPreflightPayload } | { ok: false; status: number; error: string } {
     const instance = this.get(params.instanceId);
     if (!instance) {
@@ -492,71 +723,181 @@ export class WebInstanceStore {
     const checks: LaunchPreflightCheck[] = [];
     const blockingReasons: string[] = [];
     const warnings: string[] = [];
+    let primaryError: LaunchErrorCategory | null = null;
+    const setPrimaryError = (cat: LaunchErrorCategory) => {
+      if (!primaryError) primaryError = cat;
+    };
+
+    // Inspect real downloaded Mojang artifacts in .nexora-minecraft if available
+    const installedRecord = params.versionManager?.getInstalledRecord(instance.versionId) || null;
+    let clientJarPresent = false;
+    let realLibrariesPreview: string[] = [];
+    let realNativesDir = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/versions/${instance.versionId}/natives/arm64-v8a`;
+    let realAssetsRoot = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/assets`;
+
+    if (params.minecraftDir && installedRecord) {
+      const safeBase = path.resolve(params.minecraftDir);
+      const jarPath = path.resolve(safeBase, 'versions', installedRecord.versionId, `${installedRecord.versionId}.jar`);
+      if (jarPath.startsWith(safeBase + path.sep) && fs.existsSync(jarPath)) {
+        clientJarPresent = true;
+      }
+      const nativesCandidate = path.resolve(safeBase, 'versions', installedRecord.versionId, 'natives', installedRecord.deviceAbi);
+      if (nativesCandidate.startsWith(safeBase + path.sep)) {
+        realNativesDir = nativesCandidate;
+      }
+      realAssetsRoot = path.resolve(safeBase, 'assets');
+      realLibrariesPreview = [
+        `versions/${installedRecord.versionId}/${installedRecord.versionId}.jar`,
+        `libraries/ (${installedRecord.librariesCount} artifact resmi Mojang)`,
+        `natives/${installedRecord.deviceAbi}/ (${installedRecord.nativesCount} file native)`,
+      ];
+    }
+
+    // Step 1: Minecraft installation check
+    const installOk = Boolean(installedRecord && clientJarPresent && installedRecord.integrityStatus === 'installed');
+    let step1Status: LaunchStepItem['status'] = 'fail';
+    let step1Detail = `Versi Minecraft ${instance.versionId} belum diunduh melalui Version Manager.`;
+    if (installedRecord) {
+      if (clientJarPresent && installedRecord.integrityStatus === 'installed') {
+        step1Status = 'pass';
+        step1Detail = `Minecraft ${installedRecord.versionId} terinstal & terverifikasi SHA-1 (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets).`;
+      } else if (installedRecord.corruptedFiles.length > 0 || installedRecord.integrityStatus === 'corrupted') {
+        step1Status = 'fail';
+        step1Detail = `Terdeteksi ${installedRecord.corruptedFiles.length} file rusak/hilang pada Minecraft ${installedRecord.versionId}. Lakukan Repair di Version Manager.`;
+        blockingReasons.push(step1Detail);
+        setPrimaryError('MISSING_LIBRARIES');
+      } else if (!clientJarPresent) {
+        step1Status = 'fail';
+        step1Detail = `Client JAR ${installedRecord.versionId}.jar tidak ditemukan di disk.`;
+        blockingReasons.push(step1Detail);
+        setPrimaryError('MISSING_LIBRARIES');
+      } else {
+        step1Status = 'blocked';
+        step1Detail = `Status instalasi Minecraft ${installedRecord.versionId}: ${installedRecord.integrityStatus}.`;
+        blockingReasons.push(step1Detail);
+        setPrimaryError('MISSING_LIBRARIES');
+      }
+    } else {
+      blockingReasons.push(step1Detail);
+      setPrimaryError('MISSING_LIBRARIES');
+    }
 
     checks.push({
       name: 'Game instance isolation',
       status: 'pass',
       detail: `Direktori mods/, resourcepacks/, shaderpacks/, config/, logs/, dan crash-reports/ terisolasi untuk "${instance.name}".`,
     });
+    checks.push({
+      name: `Minecraft ${instance.versionId} installation`,
+      status: step1Status === 'pass' ? 'pass' : step1Status === 'blocked' ? 'blocked' : 'fail',
+      detail: step1Detail,
+    });
 
+    // Step 2: Account & profile check
     const accountsSnap = params.accountStore.getSnapshot();
     const allAccounts = [...accountsSnap.microsoftAccounts, ...accountsSnap.offlineAccounts];
     const selectedAccount = params.accountUuid
       ? allAccounts.find((a) => a.uuid === params.accountUuid) || null
       : accountsSnap.activeAccount;
 
+    let step2Status: LaunchStepItem['status'] = 'fail';
+    let step2Detail = 'Belum ada akun aktif. Pilih atau buat akun di tab Accounts terlebih dahulu.';
     if (!selectedAccount) {
-      blockingReasons.push('Belum ada akun aktif. Pilih atau buat akun di tab Accounts terlebih dahulu.');
+      blockingReasons.push(step2Detail);
+      setPrimaryError('AUTH_ERROR');
       checks.push({
         name: 'Account authentication',
         status: 'fail',
-        detail: 'Tidak ada akun Microsoft maupun Offline yang aktif.',
-      });
-      return {
-        ok: true,
-        status: 200,
-        payload: {
-          readyToLaunch: false,
-          canExecuteInContainer: false,
-          blockingReasons,
-          warnings,
-          checks,
-          resolvedConfig: null,
-          process: this.getProcessState(),
-          onDeviceTests: getOnDeviceTestChecklist(),
-        },
-      };
-    }
-
-    const reqOfficial = Boolean(params.requiresOfficialEntitlement);
-    const perm = params.accountStore.checkLaunchPermission(selectedAccount.uuid, reqOfficial);
-    if (!perm || !perm.allowed) {
-      const reason = perm?.reason || 'Akun tidak diizinkan untuk mode peluncuran ini.';
-      blockingReasons.push(reason);
-      checks.push({
-        name: 'Account entitlement policy',
-        status: 'fail',
-        detail: reason,
+        detail: step2Detail,
       });
     } else {
-      checks.push({
-        name: 'Account entitlement policy',
-        status: 'pass',
-        detail: `${selectedAccount.username} (${selectedAccount.accountType}) lolos pemeriksaan kebijakan mode peluncuran.`,
-      });
+      const reqOfficial = Boolean(params.requiresOfficialEntitlement);
+      const perm = params.accountStore.checkLaunchPermission(selectedAccount.uuid, reqOfficial);
+      if (!perm || !perm.allowed) {
+        step2Detail = perm?.reason || 'Akun tidak diizinkan untuk mode peluncuran ini.';
+        blockingReasons.push(step2Detail);
+        setPrimaryError('AUTH_ERROR');
+        checks.push({
+          name: 'Account entitlement policy',
+          status: 'fail',
+          detail: step2Detail,
+        });
+      } else {
+        step2Status = 'pass';
+        step2Detail = `${selectedAccount.username} (${selectedAccount.accountType}) siap digunakan.`;
+        checks.push({
+          name: 'Account entitlement policy',
+          status: 'pass',
+          detail: `${selectedAccount.username} (${selectedAccount.accountType}) lolos pemeriksaan kebijakan mode peluncuran.`,
+        });
+      }
+      if (perm?.warning) warnings.push(perm.warning);
     }
-    if (perm?.warning) warnings.push(perm.warning);
 
+    // Step 3: Java Runtime resolution & compatibility check
     const requestedRt = params.runtimeId && params.runtimeId !== 'auto'
       ? params.runtimeId
       : instance.runtimeId !== 'auto'
         ? instance.runtimeId
         : null;
-    const autoRt = resolveRuntimeForVersion(instance.versionId, Boolean(params.allowExperimentalJava25));
+    const autoRt = installedRecord
+      ? {
+          runtimeId: installedRecord.recommendedRuntimeId,
+          javaMajor: installedRecord.requiredJavaMajor,
+          reason: `Dari metadata resmi Mojang: Java ${installedRecord.requiredJavaMajor}.`,
+        }
+      : resolveRuntimeForVersion(instance.versionId, Boolean(params.allowExperimentalJava25));
     const runtimeId = requestedRt || autoRt.runtimeId;
     const javaMajor =
       runtimeId === 'internal-8' ? 8 : runtimeId === 'internal-17' ? 17 : runtimeId === 'internal-25' ? 25 : 21;
+    const requiredJava = installedRecord?.requiredJavaMajor ?? autoRt.javaMajor;
 
+    let step3Status: LaunchStepItem['status'] = 'blocked';
+    let step3Detail = `Host ini (${process.platform}/${process.arch}) tidak memiliki Android bionic runtime maupun libjvm.so (${runtimeId} / Java ${javaMajor}).`;
+    if (javaMajor < requiredJava) {
+      step3Status = 'fail';
+      step3Detail = `Ketidakcocokan Java Runtime: Minecraft ${instance.versionId} membutuhkan Java ${requiredJava}, namun slot terpilih adalah ${runtimeId} (Java ${javaMajor}).`;
+      blockingReasons.push(step3Detail);
+      setPrimaryError('JAVA_RUNTIME_ERROR');
+    } else {
+      blockingReasons.push(step3Detail);
+      setPrimaryError('JAVA_RUNTIME_ERROR');
+    }
+    checks.push({
+      name: `OpenJDK runtime (${runtimeId})`,
+      status: step3Status === 'fail' ? 'fail' : 'blocked',
+      detail: step3Detail,
+    });
+
+    // Step 4: Libraries, natives & assets check
+    const lwjgl = resolveLwjglProfile(instance.versionId);
+    checks.push({
+      name: 'LWJGL / GLFW / OpenAL profile',
+      status: 'pass',
+      detail: `LWJGL ${lwjgl.lwjglVersion} · ${lwjgl.glfwBackend} · ${lwjgl.openalLibrary} (OpenSL ES)`,
+    });
+    let step4Status: LaunchStepItem['status'] = 'fail';
+    let step4Detail = `Libraries, natives (${installedRecord?.deviceAbi || 'arm64-v8a'}), dan assets belum tersedia.`;
+    if (installedRecord) {
+      if (installedRecord.corruptedFiles.length > 0) {
+        step4Status = 'fail';
+        step4Detail = `${installedRecord.corruptedFiles.length} file library/asset rusak atau hilang.`;
+        setPrimaryError('MISSING_LIBRARIES');
+      } else if (installOk) {
+        step4Status = 'pass';
+        step4Detail = `${installedRecord.librariesCount} libraries, ${installedRecord.nativesCount} natives (${installedRecord.deviceAbi}), ${installedRecord.assetsDownloaded} assets terverifikasi SHA-1 di disk.`;
+      } else {
+        step4Status = 'blocked';
+        step4Detail = `Instalasi parsial (${installedRecord.librariesCount} libraries, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets).`;
+      }
+    }
+    checks.push({
+      name: `Minecraft ${instance.versionId} libraries, natives & assets`,
+      status: step4Status === 'pass' ? 'pass' : step4Status === 'blocked' ? 'blocked' : 'fail',
+      detail: step4Detail,
+    });
+
+    // Step 5: OpenGL ES / Renderer preparation
     const rendererSnap = params.rendererStore.getSnapshot(params.profileId || 'host-container', instance.versionId);
     const chosenRendererId =
       params.rendererId && params.rendererId !== 'auto'
@@ -569,11 +910,12 @@ export class WebInstanceStore {
     const rendererName = rendererEval?.spec.displayName || chosenRendererId;
 
     if (!rendererLoaded) {
-      blockingReasons.push(`Library renderer '${rendererName}' (${rendererEval?.spec.primaryLibraryName || 'lib*.so'}) belum termuat via dlopen().`);
+      const rDetail = `Library renderer '${rendererName}' (${rendererEval?.spec.primaryLibraryName || 'lib*.so'}) belum termuat via dlopen() / EGL Android.`;
+      blockingReasons.push(rDetail);
       checks.push({
         name: 'Graphics renderer library',
         status: 'blocked',
-        detail: `${rendererName} belum dimuat di memori pada environment ini.`,
+        detail: rDetail,
       });
     } else {
       checks.push({
@@ -583,27 +925,44 @@ export class WebInstanceStore {
       });
     }
 
-    const lwjgl = resolveLwjglProfile(instance.versionId);
-    checks.push({
-      name: 'LWJGL / GLFW / OpenAL profile',
-      status: 'pass',
-      detail: `LWJGL ${lwjgl.lwjglVersion} · ${lwjgl.glfwBackend} · ${lwjgl.openalLibrary} (OpenSL ES)`,
-    });
-
-    // Honest container checks: never pretend Android JVM / MC JARs exist on Linux x64 host
-    blockingReasons.push(
-      `Host ini (${process.platform}/${process.arch}) tidak memiliki Android bionic runtime, libjvm.so (${runtimeId}), EGL/GLES/OpenAL Android, maupun file JAR resmi Minecraft ${instance.versionId}.`
-    );
-    checks.push({
-      name: `OpenJDK runtime (${runtimeId})`,
-      status: 'blocked',
-      detail: `libjvm.so untuk Java ${javaMajor} tidak tersedia di container Linux x64 ini.`,
-    });
-    checks.push({
-      name: `Minecraft ${instance.versionId} JAR & natives`,
-      status: 'blocked',
-      detail: 'Belum diunduh/diekstrak di perangkat Android target. Wajib menggunakan file resmi Mojang.',
-    });
+    const steps: LaunchStepItem[] = [
+      { id: 1, title: 'Periksa instalasi Minecraft', status: step1Status, detail: step1Detail },
+      { id: 2, title: 'Periksa akun dan profil pemain', status: step2Status, detail: step2Detail },
+      { id: 3, title: 'Periksa Java Runtime Android', status: step3Status, detail: step3Detail },
+      { id: 4, title: 'Periksa libraries, natives & assets', status: step4Status, detail: step4Detail },
+      {
+        id: 5,
+        title: 'Siapkan renderer OpenGL ES',
+        status: rendererLoaded ? 'pass' : 'blocked',
+        detail: rendererLoaded
+          ? `${rendererName} siap terhubung ke EGL Surface.`
+          : `${rendererName} belum dimuat — membutuhkan SurfaceView & EGL Android.`,
+      },
+      {
+        id: 6,
+        title: 'Jalankan Minecraft Java Main Class',
+        status: 'blocked',
+        detail: 'Tidak dapat memanggil dlopen(libjvm.so) / JNI_CreateJavaVM di container Linux x64 ini.',
+      },
+      {
+        id: 7,
+        title: 'Tampilkan loading game asli',
+        status: 'pending',
+        detail: 'Menunggu proses JVM asli berjalan di perangkat Android.',
+      },
+      {
+        id: 8,
+        title: 'Masuk ke Minecraft Main Menu asli',
+        status: 'pending',
+        detail: 'Tidak pernah disimulasikan atau diganti dengan gambar statis.',
+      },
+      {
+        id: 9,
+        title: 'Aktifkan touch controls',
+        status: 'pending',
+        detail: 'Kontrol virtual disembunyikan hingga proses game benar-benar berjalan.',
+      },
+    ];
 
     const javaHome = `/storage/emulated/0/Android/data/com.nexora.launcher/files/runtime/${runtimeId}`;
     const libjvmPath =
@@ -614,8 +973,6 @@ export class WebInstanceStore {
       javaMajor === 8
         ? `${javaHome}/lib:${javaHome}/lib/aarch64:${javaHome}/lib/aarch64/server:${javaHome}/lib/aarch64/jli`
         : `${javaHome}/lib:${javaHome}/lib/server:${javaHome}/lib/jli`;
-    const nativesDir = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/versions/${instance.versionId}/natives/arm64-v8a`;
-    const assetsRoot = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/assets`;
 
     const envVars: Record<string, string> = {
       JAVA_HOME: javaHome,
@@ -629,8 +986,8 @@ export class WebInstanceStore {
       `-Xms${Math.max(256, Math.min(512, instance.maxMemoryMb))}M`,
       `-Xmx${instance.maxMemoryMb}M`,
       `-Djava.home=${javaHome}`,
-      `-Djava.library.path=${nativesDir}`,
-      `-Dorg.lwjgl.librarypath=${nativesDir}`,
+      `-Djava.library.path=${realNativesDir}`,
+      `-Dorg.lwjgl.librarypath=${realNativesDir}`,
       '-Djava.awt.headless=false',
       ...lwjgl.jvmProperties,
       ...(javaMajor >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
@@ -638,34 +995,37 @@ export class WebInstanceStore {
       ...(instance.extraJvmArgs ? instance.extraJvmArgs.split(/\s+/).filter(Boolean) : []),
     ];
 
-    const userType = selectedAccount.accountType === 'MICROSOFT' ? 'msa' : 'legacy';
-    const tokenDisplay =
-      selectedAccount.accountType === 'OFFLINE'
+    const assetIndexId = installedRecord?.assetIndexId || (
+      parseMcSemver(instance.versionId)?.[1]
+        ? `${parseMcSemver(instance.versionId)![1] === 21 ? '19' : parseMcSemver(instance.versionId)![1] === 20 ? '17' : 'legacy'}`
+        : 'legacy'
+    );
+    const mainClass = installedRecord?.mainClass || 'net.minecraft.client.main.Main';
+
+    const userType = selectedAccount?.accountType === 'MICROSOFT' ? 'msa' : 'legacy';
+    const tokenDisplay = selectedAccount
+      ? selectedAccount.accountType === 'OFFLINE'
         ? selectedAccount.accessTokenPreview
-        : '<KEYSTORE_MSA_ACCESS_TOKEN>';
+        : '<KEYSTORE_MSA_ACCESS_TOKEN>'
+      : '<NO_ACCOUNT>';
 
-    const assetIndexId = parseMcSemver(instance.versionId)?.[1]
-      ? `${parseMcSemver(instance.versionId)![1] === 21 ? '19' : parseMcSemver(instance.versionId)![1] === 20 ? '17' : 'legacy'}`
-      : 'legacy';
+    const gameArgs = selectedAccount
+      ? [
+          '--username', selectedAccount.username,
+          '--version', instance.versionId,
+          '--gameDir', instance.gameDir,
+          '--assetsDir', realAssetsRoot,
+          '--assetIndex', assetIndexId,
+          '--uuid', selectedAccount.uuid,
+          '--accessToken', tokenDisplay,
+          '--userType', userType,
+          '--versionType', installedRecord?.type || 'release',
+          '--width', String(instance.width),
+          '--height', String(instance.height),
+        ]
+      : [];
 
-    const mainClass =
-      parseMcSemver(instance.versionId)?.[1] && parseMcSemver(instance.versionId)![1] <= 12
-        ? 'net.minecraft.client.main.Main'
-        : 'net.minecraft.client.main.Main';
-
-    const gameArgs = [
-      '--username', selectedAccount.username,
-      '--version', instance.versionId,
-      '--gameDir', instance.gameDir,
-      '--assetsDir', assetsRoot,
-      '--assetIndex', assetIndexId,
-      '--uuid', selectedAccount.uuid,
-      '--accessToken', tokenDisplay,
-      '--userType', userType,
-      '--versionType', 'release',
-      '--width', String(instance.width),
-      '--height', String(instance.height),
-    ];
+    const finalErrorCategory: LaunchErrorCategory = primaryError || (!rendererLoaded ? 'OPENGL_INIT_ERROR' : 'JAVA_RUNTIME_ERROR');
 
     return {
       ok: true,
@@ -673,52 +1033,93 @@ export class WebInstanceStore {
       payload: {
         readyToLaunch: false,
         canExecuteInContainer: false,
+        errorCategory: finalErrorCategory,
+        errorTitle: LAUNCH_ERROR_TITLES[finalErrorCategory],
         blockingReasons,
         warnings,
+        steps,
         checks,
-        resolvedConfig: {
-          instanceId: instance.id,
-          instanceName: instance.name,
-          versionId: instance.versionId,
-          mainClass,
-          assetIndexId,
-          runtimeId,
-          javaMajor,
-          javaHome,
-          libjvmPath,
-          ldLibraryPath,
-          gameDir: instance.gameDir,
-          modsDir: instance.modsDir,
-          resourcepacksDir: instance.resourcepacksDir,
-          shaderpacksDir: instance.shaderpacksDir,
-          configDir: instance.configDir,
-          logsDir: instance.logsDir,
-          crashReportsDir: instance.crashReportsDir,
-          nativesDir,
-          classpathPreview: [
-            `libraries/org/lwjgl/lwjgl/${lwjgl.lwjglVersion}/lwjgl-${lwjgl.lwjglVersion}.jar`,
-            `libraries/org/lwjgl/lwjgl-opengl/${lwjgl.lwjglVersion}/lwjgl-opengl-${lwjgl.lwjglVersion}.jar`,
-            `libraries/org/lwjgl/lwjgl-openal/${lwjgl.lwjglVersion}/lwjgl-openal-${lwjgl.lwjglVersion}.jar`,
-            `libraries/org/lwjgl/lwjgl-glfw/${lwjgl.lwjglVersion}/lwjgl-glfw-${lwjgl.lwjglVersion}.jar`,
-            `versions/${instance.versionId}/${instance.versionId}.jar`,
-          ],
-          jvmArgs,
-          gameArgs,
-          envVars,
-          rendererId: chosenRendererId,
-          rendererName,
-          rendererLibraryLoaded: rendererLoaded,
-          lwjgl,
-          account: {
-            username: selectedAccount.username,
-            uuid: selectedAccount.uuid,
-            accountType: selectedAccount.accountType,
-            userType,
-            accessTokenKind: selectedAccount.accessTokenKind,
-            hasOfficialEntitlement: selectedAccount.hasOfficialEntitlement,
-          },
-          resolution: { width: instance.width, height: instance.height },
-        },
+        installedVersionSummary: installedRecord
+          ? {
+              installed: true,
+              versionId: installedRecord.versionId,
+              integrityStatus: installedRecord.integrityStatus,
+              clientJarPresent,
+              mainClass: installedRecord.mainClass,
+              assetIndexId: installedRecord.assetIndexId,
+              librariesCount: installedRecord.librariesCount,
+              nativesCount: installedRecord.nativesCount,
+              assetsDownloaded: installedRecord.assetsDownloaded,
+              assetsTotalInIndex: installedRecord.assetsTotalInIndex,
+              corruptedCount: installedRecord.corruptedFiles.length,
+              requiredJavaMajor: installedRecord.requiredJavaMajor,
+              recommendedRuntimeId: installedRecord.recommendedRuntimeId,
+              deviceAbi: installedRecord.deviceAbi,
+            }
+          : {
+              installed: false,
+              versionId: instance.versionId,
+              integrityStatus: 'missing',
+              clientJarPresent: false,
+              mainClass,
+              assetIndexId,
+              librariesCount: 0,
+              nativesCount: 0,
+              assetsDownloaded: 0,
+              assetsTotalInIndex: 0,
+              corruptedCount: 0,
+              requiredJavaMajor: autoRt.javaMajor,
+              recommendedRuntimeId: autoRt.runtimeId,
+              deviceAbi: 'arm64-v8a',
+            },
+        resolvedConfig: selectedAccount
+          ? {
+              instanceId: instance.id,
+              instanceName: instance.name,
+              versionId: instance.versionId,
+              mainClass,
+              assetIndexId,
+              runtimeId,
+              javaMajor,
+              javaHome,
+              libjvmPath,
+              ldLibraryPath,
+              gameDir: instance.gameDir,
+              modsDir: instance.modsDir,
+              resourcepacksDir: instance.resourcepacksDir,
+              shaderpacksDir: instance.shaderpacksDir,
+              configDir: instance.configDir,
+              logsDir: instance.logsDir,
+              crashReportsDir: instance.crashReportsDir,
+              nativesDir: realNativesDir,
+              classpathPreview:
+                realLibrariesPreview.length > 0
+                  ? realLibrariesPreview
+                  : [
+                      `libraries/org/lwjgl/lwjgl/${lwjgl.lwjglVersion}/lwjgl-${lwjgl.lwjglVersion}.jar`,
+                      `libraries/org/lwjgl/lwjgl-opengl/${lwjgl.lwjglVersion}/lwjgl-opengl-${lwjgl.lwjglVersion}.jar`,
+                      `libraries/org/lwjgl/lwjgl-openal/${lwjgl.lwjglVersion}/lwjgl-openal-${lwjgl.lwjglVersion}.jar`,
+                      `libraries/org/lwjgl/lwjgl-glfw/${lwjgl.lwjglVersion}/lwjgl-glfw-${lwjgl.lwjglVersion}.jar`,
+                      `versions/${instance.versionId}/${instance.versionId}.jar`,
+                    ],
+              jvmArgs,
+              gameArgs,
+              envVars,
+              rendererId: chosenRendererId,
+              rendererName,
+              rendererLibraryLoaded: rendererLoaded,
+              lwjgl,
+              account: {
+                username: selectedAccount.username,
+                uuid: selectedAccount.uuid,
+                accountType: selectedAccount.accountType,
+                userType,
+                accessTokenKind: selectedAccount.accessTokenKind,
+                hasOfficialEntitlement: selectedAccount.hasOfficialEntitlement,
+              },
+              resolution: { width: instance.width, height: instance.height },
+            }
+          : null,
         process: this.getProcessState(),
         onDeviceTests: getOnDeviceTestChecklist(),
       },
@@ -735,16 +1136,26 @@ export class WebInstanceStore {
     allowExperimentalJava25?: boolean;
     accountStore: SeparatedAccountStore;
     rendererStore: WebRendererStore;
+    versionManager?: WebVersionManager;
+    minecraftDir?: string;
   }): { status: number; body: unknown } {
     const preflight = this.buildPreflight(params);
     if (!preflight.ok) {
-      return { status: preflight.status, body: { launched: false, error: preflight.error } };
+      return {
+        status: preflight.status,
+        body: {
+          launched: false,
+          errorCategory: 'MINECRAFT_CRASH',
+          errorTitle: LAUNCH_ERROR_TITLES.MINECRAFT_CRASH,
+          error: preflight.error,
+        },
+      };
     }
 
     const cfg = preflight.payload.resolvedConfig;
-    const isEntitlementBlock =
-      Boolean(params.requiresOfficialEntitlement) &&
-      cfg?.account.accountType === 'OFFLINE';
+    const errorCategory: LaunchErrorCategory = preflight.payload.errorCategory || 'JAVA_RUNTIME_ERROR';
+    const errorTitle = LAUNCH_ERROR_TITLES[errorCategory];
+    const isEntitlementBlock = errorCategory === 'AUTH_ERROR';
 
     const now = new Date().toISOString();
     this.processState = {
@@ -762,7 +1173,7 @@ export class WebInstanceStore {
       logs: this.processState.logs,
     };
     this.appendLog(
-      `[BLOCKED] Launch denied for ${cfg?.versionId || params.instanceId}: ${preflight.payload.blockingReasons[0]}`
+      `[${errorCategory}] Launch denied for ${cfg?.versionId || params.instanceId}: ${preflight.payload.blockingReasons[0]}`
     );
 
     return {
@@ -770,8 +1181,13 @@ export class WebInstanceStore {
       body: {
         launched: false,
         simulated: false,
+        code: errorCategory,
+        errorCategory,
+        errorTitle,
         reason: preflight.payload.blockingReasons[0],
         blockingReasons: preflight.payload.blockingReasons,
+        steps: preflight.payload.steps,
+        installedVersionSummary: preflight.payload.installedVersionSummary,
         process: this.getProcessState(),
       },
     };

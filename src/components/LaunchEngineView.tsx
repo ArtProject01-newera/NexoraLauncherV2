@@ -591,11 +591,23 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
           {/* Preflight Check Matrix */}
           {preflight && (
             <div className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-100">Preflight Validation</h3>
-                <span className="text-xs text-amber-400 tabular-nums">
-                  {preflight.blockingReasons.length} penghalang aktif
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-100">Preflight Validation (9-Step Flow)</h3>
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                  {preflight.installedVersionSummary && (
+                    <span className={preflight.installedVersionSummary.installed ? 'text-emerald-400' : 'text-rose-400'}>
+                      {preflight.installedVersionSummary.installed
+                        ? `MC ${preflight.installedVersionSummary.versionId} terinstal (${preflight.installedVersionSummary.librariesCount} libs)`
+                        : `MC ${preflight.installedVersionSummary.versionId} belum terinstal`}
+                    </span>
+                  )}
+                  {preflight.errorTitle && (
+                    <span className="font-mono text-rose-300">[{preflight.errorTitle}]</span>
+                  )}
+                  <span className="text-amber-400">
+                    {preflight.blockingReasons.length} penghalang aktif
+                  </span>
+                </div>
               </div>
               <div className="divide-y divide-slate-800">
                 {preflight.checks.map((chk) => (

@@ -1441,6 +1441,34 @@ async function startServer() {
     res.status(201).json({ instance: result.instance, instances: instanceStore.list() });
   });
 
+  app.put('/api/instances/:id', (req: Request, res: Response) => {
+    const result = instanceStore.update(req.params.id, req.body || {});
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ instance: result.instance, instances: instanceStore.list() });
+  });
+
+  app.post('/api/instances/:id/duplicate', (req: Request, res: Response) => {
+    const customName = typeof req.body?.name === 'string' ? req.body.name : undefined;
+    const result = instanceStore.duplicate(req.params.id, customName);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ instance: result.instance, instances: instanceStore.list() });
+  });
+
+  app.get('/api/instances/:id/summary', (req: Request, res: Response) => {
+    const result = instanceStore.getFolderSummary(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.summary);
+  });
+
   app.delete('/api/instances/:id', (req: Request, res: Response) => {
     const result = instanceStore.remove(req.params.id);
     if (!result.ok) {
@@ -1462,6 +1490,8 @@ async function startServer() {
       allowExperimentalJava25: Boolean(req.body?.allowExperimentalJava25),
       accountStore,
       rendererStore,
+      versionManager,
+      minecraftDir: MINECRAFT_DIR,
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
@@ -1482,11 +1512,23 @@ async function startServer() {
       allowExperimentalJava25: Boolean(req.body?.allowExperimentalJava25),
       accountStore,
       rendererStore,
+      versionManager,
+      minecraftDir: MINECRAFT_DIR,
     });
     res.status(outcome.status).json(outcome.body);
-    const bodyObj = outcome.body as { error?: string; code?: string; process?: { instanceName?: string; mcVersion?: string; exitCode?: number | null } };
+    const bodyObj = outcome.body as {
+      error?: string;
+      reason?: string;
+      errorTitle?: string;
+      code?: string;
+      process?: { instanceName?: string; mcVersion?: string; exitCode?: number | null };
+    };
     if (outcome.status >= 400) {
-      uiStore.appendLog('warn', 'launch-engine', bodyObj.error || `Launch preflight blocked (HTTP ${outcome.status})`);
+      uiStore.appendLog(
+        'warn',
+        'launch-engine',
+        `${bodyObj.errorTitle ? `[${bodyObj.errorTitle}] ` : ''}${bodyObj.reason || bodyObj.error || `Launch preflight blocked (HTTP ${outcome.status})`}`
+      );
       if (outcome.status === 503 || outcome.status === 500) {
         uiStore.recordCrash({
           instanceName: bodyObj.process?.instanceName || instanceId,

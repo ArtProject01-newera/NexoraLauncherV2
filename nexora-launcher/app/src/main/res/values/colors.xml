@@ -10,4 +10,7 @@
     <color name="nexora_text_primary">#E2E8F0</color>
     <color name="nexora_text_secondary">#94A3B8</color>
     <color name="nexora_text_muted">#64748B</color>
+    <color name="nexora_crimson">#E11D48</color>
+    <color name="nexora_danger">#FB7185</color>
+    <color name="nexora_game_bg">#050507</color>
 </resources>

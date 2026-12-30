@@ -19,4 +19,14 @@
     <string name="account_offline_warning">Online-mode servers require an official Minecraft Java Edition account via Microsoft Login.</string>
     <string name="account_username_hint">Username (3–16 chars, A-Z, 0-9, _)</string>
     <string name="account_create_offline">Add Offline Profile</string>
+    <string name="action_start_game">START</string>
+    <string name="action_view_log">View Log</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_back_launcher">Launcher</string>
+    <string name="action_force_stop">Force Stop</string>
+    <string name="action_toggle_controls">Controls</string>
+    <string name="action_edit_layout">Move Controls</string>
+    <string name="action_lock_layout">Lock Layout</string>
+    <string name="game_loading_title">Launching Minecraft Java Edition</string>
+    <string name="game_error_title">Launch Failed</string>
 </resources>

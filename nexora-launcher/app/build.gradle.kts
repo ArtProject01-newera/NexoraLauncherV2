@@ -17,8 +17,10 @@ if (invalidAbis.isNotEmpty()) {
     throw GradleException("Unsupported ABI requested: $invalidAbis. Allowed: $allowedAbis")
 }
 
+// Primary engine is now the native Java Engine (Kotlin + JNI + libnexora_renderer.so).
+// Supporting Rust core library build is opt-in via -PnexoraBuildRust=true.
 val buildRustEnabled: Boolean = (project.findProperty("nexoraBuildRust") as String?)
-    ?.toBooleanStrictOrNull() ?: true
+    ?.toBooleanStrictOrNull() ?: false
 
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1000,

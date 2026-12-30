@@ -4,6 +4,7 @@ import {
   Cpu,
   Download,
   FileText,
+  FolderKanban,
   Gamepad2,
   Home,
   Image,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserRound,
+  Wrench,
   X,
 } from 'lucide-react';
 import { AccountsView } from './components/AccountsView';
@@ -23,11 +25,14 @@ import { ArchitectureView } from './components/ArchitectureView';
 import { ControlsView } from './components/ControlsView';
 import { DownloadsView } from './components/DownloadsView';
 import { FileExplorerView } from './components/FileExplorerView';
-import { GameLaunchScreen } from './components/GameLaunchScreen';
+import { GameLaunchScreen, type LaunchScreenStatus } from './components/GameLaunchScreen';
 import { HomeDashboard, recordLaunchSession } from './components/HomeDashboard';
+import { InstancesView } from './components/InstancesView';
+import { JavaEngineDashboard } from './components/JavaEngineDashboard';
 import { LaunchEngineView } from './components/LaunchEngineView';
 import { LoadingScreen, type BootstrapPayload } from './components/LoadingScreen';
 import { LogsCrashView } from './components/LogsCrashView';
+import { ModLoaderManagerView } from './components/ModLoaderManagerView';
 import { ModpacksView } from './components/ModpacksView';
 import { ModsView } from './components/ModsView';
 import { NexoraLogo } from './components/NexoraLogo';
@@ -79,32 +84,33 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    label: 'Utama',
+    label: 'Java Engine Natif',
+    items: [
+      { id: 'java-engine', label: 'Java Engine Dashboard', icon: Cpu },
+      { id: 'versions', label: 'Version Manager', icon: Library },
+      { id: 'mod-loaders', label: 'Mod Loader Manager', icon: Wrench },
+      { id: 'mods', label: 'Mods', icon: Boxes },
+      { id: 'resourcepacks', label: 'Resource Packs', icon: Image },
+      { id: 'shaders', label: 'Shader Packs', icon: Layers },
+      { id: 'modpacks', label: 'Modpacks', icon: Package },
+      { id: 'runtimes', label: 'Java Runtime', icon: Cpu },
+      { id: 'instances', label: 'Instance Manager', icon: FolderKanban },
+      { id: 'settings', label: 'Game Settings', icon: Settings },
+    ],
+  },
+  {
+    label: 'Alat & Sistem',
     items: [
       { id: 'home', label: 'Home Dashboard', icon: Home },
-      { id: 'versions', label: 'Version Library', icon: Library },
-      { id: 'installer', label: 'Version Installer', icon: Download },
       { id: 'login', label: 'Accounts & Login', icon: UserRound },
-    ],
-  },
-  {
-    label: 'Engine & Konten',
-    items: [
-      { id: 'runtimes', label: 'Java Runtimes', icon: Cpu },
       { id: 'renderers', label: 'Renderers', icon: Sparkles },
-      { id: 'mods', label: 'Mods Manager', icon: Boxes },
-      { id: 'resourcepacks', label: 'Resource Packs', icon: Image },
-      { id: 'shaders', label: 'Shader Manager', icon: Layers },
-      { id: 'modpacks', label: 'Modpack Manager', icon: Package },
       { id: 'controls', label: 'Controls Editor', icon: Gamepad2 },
-    ],
-  },
-  {
-    label: 'Sistem',
-    items: [
       { id: 'downloads', label: 'Downloads', icon: Download },
       { id: 'logs', label: 'Logs & Crashes', icon: FileText },
-      { id: 'settings', label: 'Settings', icon: Settings },
+      { id: 'launch-console', label: 'JVM Launch Console', icon: Play },
+      { id: 'architecture', label: 'Architecture', icon: Library },
+      { id: 'files', label: 'Source Inspector', icon: FileText },
+      { id: 'verification', label: 'Verification Suite', icon: ShieldCheck },
     ],
   },
 ];
@@ -114,22 +120,25 @@ const PAGE_TITLES: Record<NexoraPageId, string> = {
   welcome: 'Welcome',
   login: 'Microsoft Account & Offline Login',
   home: 'Home Dashboard',
-  versions: 'Minecraft Version Library',
+  'java-engine': 'Java Engine Dashboard',
+  versions: 'Version Manager',
+  'mod-loaders': 'Mod Loader Manager',
   installer: 'Version Installer',
   runtimes: 'Java Runtime Manager',
   renderers: 'Renderer Manager',
   mods: 'Mods Manager',
-  resourcepacks: 'Resource Pack Manager',
-  shaders: 'Shader Manager',
+  resourcepacks: 'Resource Packs',
+  shaders: 'Shader Packs',
   modpacks: 'Modpack Manager',
+  instances: 'Instance Manager',
   controls: 'Game Controls Editor',
   downloads: 'Download Manager',
-  settings: 'Settings',
+  settings: 'Game Settings',
   logs: 'Logs & Crash Reports',
   launch: 'Game Launch Screen',
   'launch-console': 'JVM Launch Engine Console',
   files: 'Source Files Inspector',
-  architecture: 'System Architecture',
+  architecture: 'Java Engine Architecture',
   verification: 'Verification Suite',
 };
 
@@ -145,17 +154,14 @@ export default function App() {
   const [presets, setPresets] = useState<ControlPreset[]>([]);
   const [downloads, setDownloads] = useState<DownloadTaskItem[]>([]);
   const [project, setProject] = useState<ProjectFilesResponse | null>(null);
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>('rust-core/src/modules/mod_manager.rs');
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(
+    'app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt'
+  );
 
   const [installerVersionId, setInstallerVersionId] = useState<string>('1.21.4');
   const [launching, setLaunching] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
-  const [launchStatus, setLaunchStatus] = useState<{
-    state: string;
-    message?: string;
-    code?: string;
-    exitCode?: number | null;
-  } | null>(null);
+  const [launchStatus, setLaunchStatus] = useState<LaunchScreenStatus | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-glow', settings.glowIntensity);
@@ -244,6 +250,10 @@ export default function App() {
       setSelectedInstanceId(instanceId);
       setLaunching(true);
       setSessionActive(true);
+      setLaunchStatus({
+        state: 'launching',
+        message: 'Memeriksa instalasi, akun, Java Runtime, libraries/natives, dan renderer...',
+      });
       setPage('launch');
 
       try {
@@ -260,20 +270,35 @@ export default function App() {
           }),
         });
         const data = await res.json();
+        const actuallyLaunched = Boolean(res.ok && data.launched === true);
         setLaunchStatus({
-          state: res.ok ? 'running' : 'blocked',
-          code: data.code,
+          state: actuallyLaunched ? 'running' : 'blocked',
+          code: data.code || data.errorCategory,
+          errorCategory: data.errorCategory || null,
+          errorTitle: data.errorTitle || null,
+          blockingReasons: Array.isArray(data.blockingReasons) ? data.blockingReasons : [],
+          steps: Array.isArray(data.steps) ? data.steps : undefined,
+          logs: Array.isArray(data.process?.logs) ? data.process.logs : [],
           message:
+            data.reason ||
             data.error ||
             data.message ||
-            (res.ok ? 'Proses JVM dimulai melalui JNI Launch Host.' : 'Peluncuran membutuhkan Android Native Host.'),
+            (actuallyLaunched
+              ? 'Proses JVM dimulai melalui JNI Launch Host.'
+              : 'Peluncuran membutuhkan Android Native Host.'),
           exitCode: data.process?.exitCode ?? null,
         });
+        if (!actuallyLaunched) {
+          setSessionActive(false);
+        }
       } catch (err) {
         setLaunchStatus({
           state: 'error',
+          errorCategory: 'MINECRAFT_CRASH',
+          errorTitle: 'Minecraft Crash',
           message: err instanceof Error ? err.message : 'Gagal menghubungi Launch Engine.',
         });
+        setSessionActive(false);
       } finally {
         setLaunching(false);
       }
@@ -297,10 +322,13 @@ export default function App() {
     if (next === 'login') refreshAccounts();
     if (next === 'downloads') refreshDownloads();
     if (next === 'controls') refreshPresets();
-    if (next === 'home') {
+    if (next === 'home' || next === 'java-engine') {
       refreshAccounts();
       refreshInstances();
       refreshDownloads();
+    }
+    if (next === 'mod-loaders' || next === 'instances') {
+      refreshInstances();
     }
   };
 
@@ -369,6 +397,7 @@ export default function App() {
           setPage('home');
         }}
         onOpenLogs={() => setPage('logs')}
+        onOpenVersions={() => setPage('versions')}
       />
     );
   }
@@ -523,6 +552,41 @@ export default function App() {
         {/* Active Page Viewport */}
         <main className="flex-1 w-full max-w-[1380px] mx-auto px-5 lg:px-8 py-6 nx-module-scope">
           {page === 'login' && <AccountsView onOpenFile={handleOpenFile} />}
+
+          {page === 'java-engine' && (
+            <JavaEngineDashboard
+              settings={settings}
+              activeAccount={activeAccount}
+              instances={instances}
+              activeInstance={activeInstance}
+              renderers={renderers}
+              onSelectInstance={setSelectedInstanceId}
+              onPlayInstance={handlePlayInstance}
+              onNavigate={handleNavigate}
+              onOpenFile={handleOpenFile}
+              launching={launching}
+            />
+          )}
+
+          {page === 'mod-loaders' && (
+            <ModLoaderManagerView
+              instances={instances}
+              selectedInstanceId={selectedInstanceId}
+              onSelectInstance={setSelectedInstanceId}
+              onInstancesUpdated={setInstances}
+              onOpenFile={handleOpenFile}
+            />
+          )}
+
+          {page === 'instances' && (
+            <InstancesView
+              instances={instances}
+              selectedInstanceId={selectedInstanceId}
+              onSelectInstance={setSelectedInstanceId}
+              onInstancesUpdated={setInstances}
+              onPlayInstance={handlePlayInstance}
+            />
+          )}
 
           {page === 'versions' && (
             <VersionsView

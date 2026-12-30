@@ -15,16 +15,25 @@ object NativeBridge {
 
     init {
         try {
-            System.loadLibrary("nexora_core")
-            coreLoaded = true
             System.loadLibrary("nexora_renderer")
             rendererLoaded = true
         } catch (err: UnsatisfiedLinkError) {
-            loadError = err.message ?: "Failed to load native libraries"
+            loadError = err.message ?: "Failed to load libnexora_renderer.so"
+        }
+        try {
+            System.loadLibrary("nexora_core")
+            coreLoaded = true
+        } catch (err: UnsatisfiedLinkError) {
+            // Optional supporting Rust utilities; primary Java Engine uses libnexora_renderer.so directly.
+            if (loadError == null) {
+                loadError = err.message
+            }
         }
     }
 
-    fun isReady(): Boolean = coreLoaded && rendererLoaded
+    fun isJavaEngineReady(): Boolean = rendererLoaded
+
+    fun isReady(): Boolean = rendererLoaded && coreLoaded
 
     // Rust core engine JNI exports (libnexora_core.so)
     @JvmStatic external fun nativeInitEngine(baseDir: String, cacheDir: String): String
