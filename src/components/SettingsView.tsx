@@ -218,17 +218,6 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
                 className="accent-orange-500 w-4 h-4 cursor-pointer"
               />
             </label>
-            <label className="flex items-center justify-between gap-4 text-xs text-zinc-300 cursor-pointer">
-              <span>Tampilkan layar sambutan saat dibuka</span>
-              <input
-                type="checkbox"
-                checked={draft.showWelcomeOnStartup}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, showWelcomeOnStartup: e.target.checked }))
-                }
-                className="accent-orange-500 w-4 h-4 cursor-pointer"
-              />
-            </label>
           </div>
         </section>
       </div>

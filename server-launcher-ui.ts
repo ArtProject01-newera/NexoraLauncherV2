@@ -77,7 +77,7 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   hideLauncherDuringGame: true,
   showTouchOverlayDefault: true,
   overlayOpacityDefault: 0.72,
-  showWelcomeOnStartup: true,
+  showWelcomeOnStartup: false,
   downloadConcurrency: 4,
   glowIntensity: 'subtle',
   allowExperimentalJava25: false,

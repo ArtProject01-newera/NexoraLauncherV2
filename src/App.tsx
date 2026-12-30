@@ -26,7 +26,6 @@ import { SettingsView } from './components/SettingsView';
 import { VerificationView } from './components/VerificationView';
 import { VersionInstallerView } from './components/VersionInstallerView';
 import { VersionsView } from './components/VersionsView';
-import { WelcomeScreen } from './components/WelcomeScreen';
 import type {
   AccountsSnapshotResponse,
   ControlPreset,
@@ -52,7 +51,7 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   hideLauncherDuringGame: true,
   showTouchOverlayDefault: true,
   overlayOpacityDefault: 0.72,
-  showWelcomeOnStartup: true,
+  showWelcomeOnStartup: false,
   downloadConcurrency: 4,
   glowIntensity: 'subtle',
   allowExperimentalJava25: false,
@@ -167,7 +166,7 @@ export default function App() {
     setRenderers(data.renderers);
     setPresets(data.presets);
     setDownloads(data.downloads);
-    setPage(resolvedSettings.showWelcomeOnStartup ? 'welcome' : 'home');
+    setPage('home');
   }, []);
 
   const refreshAccounts = useCallback(async () => {
@@ -342,20 +341,6 @@ export default function App() {
   // Full-screen exclusive views
   if (page === 'loading') {
     return <LoadingScreen onComplete={handleBootstrapComplete} />;
-  }
-
-  if (page === 'welcome') {
-    return (
-      <WelcomeScreen
-        activeAccount={activeAccount}
-        instanceCount={instances.length}
-        skipWelcome={!settings.showWelcomeOnStartup}
-        onToggleSkipWelcome={(skip) => handleUpdateSettings({ showWelcomeOnStartup: !skip })}
-        onMicrosoftLogin={() => handleNavigate('login')}
-        onOfflineLogin={() => handleNavigate('login')}
-        onEnterHome={() => handleNavigate('home')}
-      />
-    );
   }
 
   // Primary Xora frosted-glass morphing launcher UI (kept intact)

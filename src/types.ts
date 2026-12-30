@@ -956,7 +956,6 @@ export interface CrashReportItem {
 
 export type NexoraPageId =
   | 'loading'
-  | 'welcome'
   | 'login'
   | 'home'
   | 'java-engine'

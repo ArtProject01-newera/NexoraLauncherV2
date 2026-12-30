@@ -1333,20 +1333,7 @@ export function HomeDashboard({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
-                  <div>
-                    <div className="text-sm font-semibold text-white">Tampilkan Welcome Screen</div>
-                    <div className="text-xs text-white/70">Saat aplikasi pertama kali dibuka</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.showWelcomeOnStartup}
-                    onChange={(e) => onUpdateSettings({ showWelcomeOnStartup: e.target.checked })}
-                    className="w-5 h-5 accent-[#e85d00] cursor-pointer"
-                  />
-                </label>
-
+              <div className="grid grid-cols-1 gap-3.5">
                 <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
                   <div>
                     <div className="text-sm font-semibold text-white">Overlay Kontrol Sentuh</div>
@@ -1387,18 +1374,10 @@ export function HomeDashboard({
                 <button
                   type="button"
                   onClick={() => setSetupHidden(false)}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
+                  className="sm:col-span-2 h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
                 >
                   <span>Kelola &amp; Periksa Komponen (Siapkan Xora)</span>
                   <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('welcome')}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span>Buka Welcome Screen</span>
-                  <ArrowUpRight className="w-4 h-4 text-white/65" aria-hidden="true" />
                 </button>
               </div>
             </div>
