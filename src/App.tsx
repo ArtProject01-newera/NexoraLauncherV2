@@ -24,7 +24,7 @@ import { ControlsView } from './components/ControlsView';
 import { DownloadsView } from './components/DownloadsView';
 import { FileExplorerView } from './components/FileExplorerView';
 import { GameLaunchScreen } from './components/GameLaunchScreen';
-import { HomeDashboard } from './components/HomeDashboard';
+import { HomeDashboard, recordLaunchSession } from './components/HomeDashboard';
 import { LaunchEngineView } from './components/LaunchEngineView';
 import { LoadingScreen, type BootstrapPayload } from './components/LoadingScreen';
 import { LogsCrashView } from './components/LogsCrashView';
@@ -237,6 +237,10 @@ export default function App() {
 
   const handlePlayInstance = useCallback(
     async (instanceId: string) => {
+      const targetInst = instances.find((i) => i.id === instanceId);
+      if (targetInst) {
+        recordLaunchSession(targetInst.id, targetInst.versionId);
+      }
       setSelectedInstanceId(instanceId);
       setLaunching(true);
       setSessionActive(true);
@@ -274,7 +278,7 @@ export default function App() {
         setLaunching(false);
       }
     },
-    [activeAccount?.uuid, settings.defaultRendererId, settings.defaultRuntimeId, settings.gpuProfileId, settings.allowExperimentalJava25]
+    [activeAccount?.uuid, instances, settings.defaultRendererId, settings.defaultRuntimeId, settings.gpuProfileId, settings.allowExperimentalJava25]
   );
 
   const handleStopGame = useCallback(async (force: boolean) => {
@@ -320,6 +324,28 @@ export default function App() {
         onMicrosoftLogin={() => handleNavigate('login')}
         onOfflineLogin={() => handleNavigate('login')}
         onEnterHome={() => handleNavigate('home')}
+      />
+    );
+  }
+
+  if (page === 'home') {
+    return (
+      <HomeDashboard
+        settings={settings}
+        activeAccount={activeAccount}
+        instances={instances}
+        selectedInstanceId={selectedInstanceId}
+        onSelectInstance={setSelectedInstanceId}
+        renderers={renderers}
+        downloads={downloads}
+        onUpdateSettings={handleUpdateSettings}
+        onNavigate={handleNavigate}
+        onOpenInstaller={(versionId) => {
+          setInstallerVersionId(versionId);
+          handleNavigate('installer');
+        }}
+        onPlayInstance={handlePlayInstance}
+        launching={launching}
       />
     );
   }
@@ -496,22 +522,6 @@ export default function App() {
 
         {/* Active Page Viewport */}
         <main className="flex-1 w-full max-w-[1380px] mx-auto px-5 lg:px-8 py-6 nx-module-scope">
-          {page === 'home' && (
-            <HomeDashboard
-              settings={settings}
-              activeAccount={activeAccount}
-              instances={instances}
-              selectedInstanceId={selectedInstanceId}
-              onSelectInstance={setSelectedInstanceId}
-              renderers={renderers}
-              downloads={downloads}
-              onUpdateSettings={handleUpdateSettings}
-              onNavigate={handleNavigate}
-              onPlayInstance={handlePlayInstance}
-              launching={launching}
-            />
-          )}
-
           {page === 'login' && <AccountsView onOpenFile={handleOpenFile} />}
 
           {page === 'versions' && (
