@@ -32,18 +32,53 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android SDK components
-        uses: android-actions/setup-android@v3
+      - name: Verify Java 17
+        run: java -version
 
-      - name: Install Android platform, build-tools, and renderer JNI build tools
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+
+      - name: Configure Android SDK env, accept licenses, and install packages
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${ANDROID_NDK_VERSION}" "cmake;${CMAKE_VERSION}"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "ERROR: Android SDK directory not found at $SDK_DIR" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found in PATH or ${SDK_DIR}/cmdline-tools/latest/bin" >&2
+            exit 1
+          fi
+
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+          echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "=== Verified Android SDK packages ==="
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" --list_installed
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -71,15 +106,28 @@ jobs:
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
-          ./gradlew assembleDebug assembleRelease -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          ./gradlew assembleDebug -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          ./gradlew assembleRelease -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
 
-      - name: Verify strict ABI isolation and generate SHA-256 checksums
+      - name: Verify generated APKs, strict ABI isolation, and SHA-256 checksums
         run: |
+          DEBUG_APK="app/build/outputs/apk/debug/nexora-launcher-debug-${{ matrix.abi }}.apk"
+          RELEASE_APK="app/build/outputs/apk/release/nexora-launcher-release-${{ matrix.abi }}.apk"
+          if [ ! -s "$DEBUG_APK" ]; then
+            echo "ERROR: Missing or empty Debug APK: $DEBUG_APK" >&2
+            exit 1
+          fi
+          if [ ! -s "$RELEASE_APK" ]; then
+            echo "ERROR: Missing or empty Release APK: $RELEASE_APK" >&2
+            exit 1
+          fi
           mkdir -p release-artifacts
           bash scripts/verify-abi.sh app/build/outputs/apk/debug "release-artifacts/SHA256SUMS-debug-${{ matrix.abi }}.txt"
           bash scripts/verify-abi.sh app/build/outputs/apk/release "release-artifacts/SHA256SUMS-release-${{ matrix.abi }}.txt"
-          cp app/build/outputs/apk/debug/nexora-launcher-debug-${{ matrix.abi }}.apk release-artifacts/
-          cp app/build/outputs/apk/release/nexora-launcher-release-${{ matrix.abi }}.apk release-artifacts/
+          cp "$DEBUG_APK" release-artifacts/
+          cp "$RELEASE_APK" release-artifacts/
+          ls -lh release-artifacts/
 
       - name: Upload ${{ matrix.abi }} Debug & Release APKs
         uses: actions/upload-artifact@v4
