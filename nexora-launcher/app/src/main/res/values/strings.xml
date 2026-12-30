@@ -1,17 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Nexora Launcher</string>
+    <string name="app_name">Xora Launcher</string>
     <string name="loading_subtitle">Minecraft Java Edition · Landscape Android Engine</string>
-    <string name="loading_initial_status">Menghubungkan ke Nexora Launcher core...</string>
+    <string name="loading_initial_status">Menghubungkan ke Xora Launcher core...</string>
     <string name="welcome_eyebrow">Minecraft Java Edition untuk Landscape Android</string>
     <string name="welcome_headline">Semua Mod, Renderer, dan Kontrol dalam Satu Ruang</string>
-    <string name="welcome_body">Masuk dengan akun Microsoft resmi atau lanjutkan menggunakan profil Offline yang terpisah secara aman. Kelola versi Minecraft Java, Fabric, Forge, NeoForge, Quilt, shader, modpack, dan tata letak tombol PojavLauncher.</string>
+    <string name="welcome_body">Masuk dengan akun Microsoft resmi atau lanjutkan menggunakan profil Offline yang terpisah secara aman. Kelola versi Minecraft Java, Fabric, Forge, NeoForge, Quilt, shader, modpack, dan tata letak tombol sentuh.</string>
     <string name="welcome_enter_home">Masuk ke Home Dashboard</string>
     <string name="welcome_skip_label">Lewati layar sambutan saat dibuka lagi</string>
     <string name="welcome_footer_left">Dukungan resmi Mojang, Modrinth, dan CurseForge API</string>
     <string name="welcome_footer_right">ARM64 &amp; ARMv7 · JNI Launch Host</string>
 
-    <string name="mc_wordmark">MINECRAFT</string>
+    <string name="xora_brand_upper">XORA</string>
+    <string name="xora_brand_sub">Launcher</string>
+    <string name="xora_version_tag">Xora v1.0</string>
+    <string name="xora_setup_title">Siapkan Xora</string>
+    <string name="xora_setup_body">Sebelum main pertama kali, Xora perlu menyiapkan komponen ini supaya Minecraft berjalan lancar.</string>
+    <string name="xora_setup_ready_hint">10 komponen siap dipasang</string>
+    <string name="xora_setup_install_all">Pasang semua</string>
+    <string name="xora_setup_enter">Masuk ke Xora</string>
+
+    <string name="xora_account_title">Akun</string>
+    <string name="xora_char_title">Karakter</string>
+    <string name="xora_tasks_title">Menu tugas</string>
+    <string name="xora_import_skin">Import skin</string>
+    <string name="xora_apply">Apply</string>
+    <string name="xora_add_account">+ Tambahkan akun</string>
+    <string name="xora_no_tasks">Belum ada unduhan. Tekan Play untuk mulai.</string>
+
+    <string name="mc_wordmark">XORA</string>
     <string name="mc_play">Play</string>
     <string name="mc_install">Install</string>
     <string name="mc_back">Kembali</string>

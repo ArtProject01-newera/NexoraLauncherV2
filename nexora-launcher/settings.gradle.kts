@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NexoraLauncher"
+rootProject.name = "XoraLauncher"
 include(":app")

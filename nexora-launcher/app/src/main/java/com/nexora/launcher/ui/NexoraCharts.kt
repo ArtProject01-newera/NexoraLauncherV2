@@ -13,7 +13,7 @@ import android.view.View
 
 /**
  * Lightweight native Canvas chart rendering the Today bar chart or 7-day
- * Statistik polyline chart from HomeDashboard.tsx with zero third-party chart deps.
+ * Statistik polyline chart matching the Xora Launcher amber prototype.
  */
 class NexoraBarChartView @JvmOverloads constructor(
     context: Context,
@@ -21,12 +21,12 @@ class NexoraBarChartView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private var values: FloatArray = floatArrayOf(0.12f, 0.25f, 0.45f, 0.18f, 0.12f)
+    private var values: FloatArray = floatArrayOf(0.18f, 0.35f, 0.28f, 0.72f, 0.50f)
     private var labels: Array<String> = arrayOf("00-05", "05-10", "10-14", "14-19", "19-24")
 
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 220, 252, 231)
+        color = Color.argb(190, 255, 255, 255)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.MONOSPACE
     }
@@ -58,8 +58,8 @@ class NexoraBarChartView @JvmOverloads constructor(
             val left = i * (barW + gap)
             val top = chartH * (1f - pct)
             barRect.set(left, top, left + barW, chartH)
-            barPaint.color = Color.parseColor("#8CE99A")
-            barPaint.alpha = if (pct <= 0.13f) 76 else 242
+            barPaint.color = Color.parseColor("#FFB000")
+            barPaint.alpha = if (pct <= 0.14f) 90 else 245
             barPath.reset()
             barPath.addRoundRect(
                 barRect,
@@ -81,36 +81,36 @@ class NexoraLineChartView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private var values: FloatArray = floatArrayOf(0.1f, 0.25f, 0.15f, 0.55f, 0.35f, 0.7f, 0.45f)
+    private var values: FloatArray = floatArrayOf(0.15f, 0.30f, 0.22f, 0.60f, 0.42f, 0.80f, 0.55f)
     private var labels: Array<String> = arrayOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(40, 255, 255, 255)
+        color = Color.argb(46, 255, 255, 255)
         strokeWidth = 2f
         style = Paint.Style.STROKE
     }
     private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(26, 255, 255, 255)
+        color = Color.argb(30, 255, 255, 255)
         strokeWidth = 2f
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
     }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#8CE99A")
+        color = Color.parseColor("#FFB000")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#173429")
+        color = Color.parseColor("#131318")
         style = Paint.Style.FILL
     }
     private val dotStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#8CE99A")
+        color = Color.parseColor("#FFB000")
         style = Paint.Style.STROKE
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 220, 252, 231)
+        color = Color.argb(190, 255, 255, 255)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.MONOSPACE
     }

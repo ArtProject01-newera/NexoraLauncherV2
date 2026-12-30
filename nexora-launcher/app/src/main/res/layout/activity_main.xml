@@ -5,23 +5,140 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_mc_viewport">
 
-    <!-- Main Emerald Glass Morphing Stage (matches HomeDashboard.tsx) -->
+    <!-- Main Xora Launcher Frosted Glass Morphing Stage -->
     <FrameLayout
         android:id="@+id/mcStage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_margin="12dp"
+        android:layout_margin="10dp"
         android:background="@drawable/bg_mc_stage"
         android:clipChildren="true"
         android:clipToPadding="true">
 
-        <!-- 1. Sky & Voxel Hills Banner (morphs across home / set / ver / dash) -->
-        <com.nexora.launcher.ui.MinecraftBannerView
+        <!-- 0. Blurred Backdrop Layer -->
+        <ImageView
+            android:id="@+id/xoraBlurBg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.48"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:src="@drawable/xora_banner" />
+
+        <!-- 1. Banner Layer (Real Xora artwork + top gradient + logo wordmark) -->
+        <FrameLayout
             android:id="@+id/mcBanner"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:clipToOutline="true">
 
-        <!-- 2. Floating Frosted Glass Capsule (Play + Version Selector) -->
+            <ImageView
+                android:id="@+id/ivBannerArt"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/app_name"
+                android:scaleType="centerCrop"
+                android:src="@drawable/xora_banner" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="180dp"
+                android:layout_gravity="top"
+                android:background="@drawable/bg_xora_banner_scrim" />
+
+            <LinearLayout
+                android:id="@+id/xoraBrandHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="12dp"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:contentDescription="@string/app_name"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/xora_logo" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.16"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="2"
+                    android:shadowRadius="8"
+                    android:text="@string/xora_brand_upper"
+                    android:textColor="@color/nexora_white"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.38"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="2"
+                    android:shadowRadius="6"
+                    android:text="@string/xora_brand_sub"
+                    android:textColor="#F0FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- 2. Bottom Home Tags (Xora v1.0 & Minecraft version) -->
+        <LinearLayout
+            android:id="@+id/tagXoraVersion"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="20dp"
+            android:layout_marginBottom="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/xora_logo" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="4"
+                android:text="@string/xora_version_tag"
+                android:textColor="@color/nexora_white"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tagMcVersion"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="18dp"
+            android:shadowColor="#E6000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:text="Minecraft 1.21.4"
+            android:textColor="@color/nexora_white"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <!-- 3. Floating Frosted Glass Capsule (Play + Version Selector + Progress) -->
         <LinearLayout
             android:id="@+id/mcCapsule"
             android:layout_width="232dp"
@@ -41,7 +158,7 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:paddingStart="16dp"
-                android:paddingEnd="10dp"
+                android:paddingEnd="8dp"
                 android:visibility="gone">
 
                 <TextView
@@ -61,9 +178,41 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Ukuran ± 610 MB · Ketuk untuk ganti versi"
-                    android:textColor="@color/nexora_emerald_text_soft"
+                    android:text="Ukuran ± 620 MB"
+                    android:textColor="@color/nexora_text_primary"
                     android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/mcCapsuleDlBox"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="0.9"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvCapsuleDlLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Belum diunduh"
+                    android:textColor="@color/nexora_white"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <ProgressBar
+                    android:id="@+id/pbCapsuleDl"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="7dp"
+                    android:layout_marginTop="4dp"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/bg_progress_amber" />
             </LinearLayout>
 
             <LinearLayout
@@ -89,21 +238,48 @@
                     android:layout_marginStart="8dp"
                     android:text="@string/mc_play"
                     android:textColor="@color/nexora_white"
-                    android:textSize="16sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 3. Expanding Glass Menu / Version Picker Panel -->
+        <!-- Slim bottom progress bar below capsule -->
+        <LinearLayout
+            android:id="@+id/dlBarContainer"
+            android:layout_width="232dp"
+            android:layout_height="wrap_content"
+            android:alpha="0"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="invisible">
+
+            <ProgressBar
+                android:id="@+id/pbBottomDl"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/bg_progress_amber" />
+
+            <TextView
+                android:id="@+id/tvBottomDlLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="@color/nexora_white"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- 4. Expanding Glass Menu / Version Picker Panel -->
         <FrameLayout
             android:id="@+id/mcPanel"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
             android:alpha="0"
             android:background="@drawable/bg_mc_glass_panel"
             android:visibility="invisible">
 
-            <!-- Menu Tabs list (state = set / dash) -->
             <ScrollView
                 android:id="@+id/panelMenuScroll"
                 android:layout_width="match_parent"
@@ -193,7 +369,7 @@
                         android:layout_height="1dp"
                         android:layout_marginTop="10dp"
                         android:layout_marginBottom="10dp"
-                        android:background="#26FFFFFF" />
+                        android:background="#33FFFFFF" />
 
                     <LinearLayout
                         android:id="@+id/btnPanelPlay"
@@ -229,12 +405,11 @@
                         android:layout_height="36dp"
                         android:layout_marginTop="8dp"
                         android:text="@string/mc_all_versions"
-                        android:textColor="@color/nexora_emerald_text_soft"
+                        android:textColor="@color/nexora_white"
                         android:textSize="12sp" />
                 </LinearLayout>
             </ScrollView>
 
-            <!-- Version Picker list (state = ver) -->
             <ScrollView
                 android:id="@+id/panelVersionsScroll"
                 android:layout_width="match_parent"
@@ -286,7 +461,7 @@
                         android:layout_marginStart="4dp"
                         android:layout_marginBottom="6dp"
                         android:text="Instance Terpasang"
-                        android:textColor="@color/nexora_emerald_text_muted"
+                        android:textColor="@color/xora_amber_soft"
                         android:textSize="11sp"
                         android:visibility="gone" />
 
@@ -303,7 +478,7 @@
                         android:layout_marginTop="8dp"
                         android:layout_marginBottom="6dp"
                         android:text="Versi Resmi Mojang (Release)"
-                        android:textColor="@color/nexora_emerald_text_muted"
+                        android:textColor="@color/xora_amber_soft"
                         android:textSize="11sp" />
 
                     <LinearLayout
@@ -315,7 +490,7 @@
             </ScrollView>
         </FrameLayout>
 
-        <!-- 4. Right-side Dashboard / Options Workspace (state = dash) -->
+        <!-- 5. Right-side Dashboard Workspace (state = dash) -->
         <FrameLayout
             android:id="@+id/mcDashWorkspace"
             android:layout_width="match_parent"
@@ -328,7 +503,60 @@
                 layout="@layout/layout_dash_workspace" />
         </FrameLayout>
 
-        <!-- 5. Top-right Rotating Circular Settings Gear Button -->
+        <!-- 6. Slide-in Account & Character Drawer -->
+        <include
+            android:id="@+id/accDrawer"
+            layout="@layout/layout_xora_account_drawer"
+            android:layout_width="276dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="-300dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:visibility="invisible" />
+
+        <!-- 7. Top-left Account Chip -->
+        <LinearLayout
+            android:id="@+id/chipAccount"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_mc_glass_capsule"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="18dp">
+
+            <TextView
+                android:id="@+id/tvChipAvatar"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_xora_avatar"
+                android:gravity="center"
+                android:text="P"
+                android:textColor="@color/nexora_white"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvChipUsername"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:maxEms="10"
+                android:maxLines="1"
+                android:text="Player"
+                android:textColor="@color/nexora_white"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 8. Top-right Rotating Circular Settings Gear -->
         <FrameLayout
             android:id="@+id/btnGear"
             android:layout_width="50dp"
@@ -346,30 +574,182 @@
                 android:src="@drawable/ic_gear" />
         </FrameLayout>
 
-        <!-- Floating Emerald Glass Toast -->
+        <!-- 9. Add Account Modal -->
+        <FrameLayout
+            android:id="@+id/xoraModalOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#99000000"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="320dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_xora_modal"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <TextView
+                    android:id="@+id/tvModalTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="Masuk dengan"
+                    android:textColor="@color/nexora_white"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/modalChooseGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <Button
+                        android:id="@+id/btnModalMicrosoft"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_mc_menu_btn"
+                        android:text="Microsoft"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnModalOffline"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_mc_menu_btn"
+                        android:text="Offline"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnModalEly"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_mc_menu_btn"
+                        android:text="Ely.by"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/modalOfflineGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <EditText
+                        android:id="@+id/etModalOfflineName"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:autofillHints="username"
+                        android:background="@drawable/bg_mc_input"
+                        android:hint="Nama pengguna"
+                        android:inputType="text"
+                        android:maxLength="16"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/nexora_white"
+                        android:textColorHint="#88FFFFFF"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnModalOfflineOk"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_mc_play_btn"
+                        android:text="Tambahkan"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/modalExternalGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvModalExternalBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:gravity="center"
+                        android:lineSpacingMultiplier="1.25"
+                        android:textColor="@color/nexora_text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnModalExternalOk"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_mc_play_btn"
+                        android:text="Buka Login Resmi"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnModalCancel"
+                    style="@style/Widget.Nexora.GlassAction"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_mc_menu_btn"
+                    android:text="Batal"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- 10. Siapkan Xora First-time Setup Overlay -->
+        <include
+            android:id="@+id/setupOverlay"
+            layout="@layout/layout_xora_setup"
+            android:visibility="gone" />
+
+        <!-- Floating Glass Toast -->
         <TextView
             android:id="@+id/tvToast"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="16dp"
-            android:background="@drawable/bg_mc_glass_panel"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_xora_drawer"
             android:paddingStart="18dp"
-            android:paddingTop="8dp"
+            android:paddingTop="10dp"
             android:paddingEnd="18dp"
-            android:paddingBottom="8dp"
+            android:paddingBottom="10dp"
             android:textColor="@color/nexora_white"
             android:textSize="12sp"
+            android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Full-viewport Welcome Screen Overlay (matches WelcomeScreen.tsx) -->
+    <!-- Full-viewport Welcome Screen Overlay -->
     <include
         android:id="@+id/welcomeOverlay"
         layout="@layout/layout_welcome_screen"
         android:visibility="gone" />
 
-    <!-- Full-viewport Loading Screen Overlay (matches LoadingScreen.tsx) -->
+    <!-- Full-viewport Loading Screen Overlay -->
     <include
         android:id="@+id/loadingOverlay"
         layout="@layout/layout_loading_screen"

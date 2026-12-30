@@ -31,7 +31,7 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.nexora.launcher"
+        applicationId = "com.xora.launcher"
         minSdk = 24
         targetSdk = 35
         versionCode = 100
@@ -70,7 +70,7 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter(com.android.build.OutputFile.ABI)
             if (abiFilter != null) {
-                output.outputFileName = "nexora-launcher-${variant.buildType.name}-${abiFilter}.apk"
+                output.outputFileName = "xora-launcher-${variant.buildType.name}-${abiFilter}.apk"
             }
         }
     }
@@ -202,6 +202,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.commons.compress)
+    implementation(libs.tukaani.xz)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

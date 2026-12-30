@@ -430,7 +430,7 @@ export default function App() {
           >
             <NexoraLogo size={28} />
             <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap">
-              Nexora
+              Xora
             </span>
           </button>
           <button

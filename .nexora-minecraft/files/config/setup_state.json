@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "mcVersion": "1.21.4",
+  "abi": "arm64-v8a",
+  "components": {
+    "caciocavallo17": {
+      "id": "caciocavallo17",
+      "version": "1.18-SNAPSHOT (v3_openjdk)",
+      "sourceKey": "cacio17:cacio-shared-1.18-SNAPSHOT.jar,cacio-tta-1.18-SNAPSHOT.jar",
+      "installedDir": "files/libraries/caciocavallo17/",
+      "files": [
+        {
+          "relativePath": "libraries/caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+          "sizeBytes": 101064,
+          "sha256": "5d6d432caff600a7b014206f579de9429f51ddb178ce62436296cbdc7433656f",
+          "sha1": "0bd64a70e7a4a88719ea721a313dfb9ced54b60c",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar"
+        },
+        {
+          "relativePath": "libraries/caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+          "sizeBytes": 46605,
+          "sha256": "2689a48e6dabdcb5b16999bc21b3d32611e9663bd7225bf6b8b06f1e9e55aeea",
+          "sha1": "6dea262d3e24a4e14c8203a9b49be5044bda7861",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar"
+        }
+      ],
+      "checksumVerified": false,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:08:31.730Z"
+    },
+    "launcher-core": {
+      "id": "launcher-core",
+      "version": "v3_openjdk security pack",
+      "sourceKey": "sec:java_sandbox.policy,log4j-rce-patch-1.7.xml,log4j-rce-patch-1.12.xml,log4j-rce-patch-1.21.2.xml,pro-grade.jar",
+      "installedDir": "files/libraries/launcher-core/",
+      "files": [
+        {
+          "relativePath": "libraries/launcher-core/java_sandbox.policy",
+          "sizeBytes": 667,
+          "sha256": "5ccc2fe199198977fc849c9dd15c08d7cc1bb5b0962a8d45d19afa52c3465108",
+          "sha1": "e1922ee13672b28a87055c915c824bca0b20afe3",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/security/java_sandbox.policy"
+        },
+        {
+          "relativePath": "libraries/launcher-core/log4j-rce-patch-1.7.xml",
+          "sizeBytes": 1155,
+          "sha256": "c5d65e1b2ff7b12ceb73b0064fe65e39da83042e820811db002b10d3e99229c7",
+          "sha1": "c619eb901d7dee070a42002f9459644a167e70e7",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.7.xml"
+        },
+        {
+          "relativePath": "libraries/launcher-core/log4j-rce-patch-1.12.xml",
+          "sizeBytes": 1082,
+          "sha256": "6b25fd25687d81fcac656b2f154e14f634aa021ac65dcdbd95a57e9ffe15be62",
+          "sha1": "053247da89125ab4654d89ac97858dc9244f0589",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.12.xml"
+        },
+        {
+          "relativePath": "libraries/launcher-core/log4j-rce-patch-1.21.2.xml",
+          "sizeBytes": 1239,
+          "sha256": "552176d92572b9e7ca0dc462442f1e8319e379ff009e5593226b8e83a4866ee8",
+          "sha1": "2f7c7eee4916e79f4ff009fa16b5792a168c9354",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/security/log4j-rce-patch-1.21.2.xml"
+        },
+        {
+          "relativePath": "libraries/launcher-core/pro-grade.jar",
+          "sizeBytes": 50738,
+          "sha256": "6a82fe08ebf5446c36bbb7c702ab78fe35d622cd3bafa7561ca09108af896d0e",
+          "sha1": "e91246f21a1f8a6a048c69657637e75d298a5e32",
+          "sourceUrl": "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components/security/pro-grade.jar"
+        }
+      ],
+      "checksumVerified": false,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:08:31.798Z"
+    },
+    "authlib-injector": {
+      "id": "authlib-injector",
+      "version": "v1.2.8 (build 56)",
+      "sourceKey": "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10",
+      "installedDir": "files/libraries/authlib-injector/",
+      "files": [
+        {
+          "relativePath": "libraries/authlib-injector/authlib-injector-1.2.8.jar",
+          "sizeBytes": 349681,
+          "sha256": "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10",
+          "sha1": "0e0e66d8a4f91a26f33b9c09f5cdffce4a11f0b8",
+          "sourceUrl": "https://authlib-injector.yushi.moe/artifact/56/authlib-injector-1.2.8.jar"
+        }
+      ],
+      "checksumVerified": true,
+      "elfValid": null,
+      "runtimeTestNote": null,
+      "installedAt": "2026-12-30T22:08:32.948Z"
+    }
+  },
+  "updatedAt": "2026-12-30T22:08:32.948Z"
+}

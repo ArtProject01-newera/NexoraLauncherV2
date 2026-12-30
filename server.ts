@@ -66,6 +66,7 @@ import {
 import { WebControlsStore } from './server-controls';
 import { WebLauncherUiStore, type DownloadTaskStatus } from './server-launcher-ui';
 import { WebVersionManager, type TargetAbi, type AssetScope } from './server-versions';
+import { XoraSetupManager, isValidSetupComponentId, type SetupAbi, type SetupSnapshot } from './server-setup';
 
 const execFileAsync = promisify(execFile);
 const PORT = 3000;
@@ -95,6 +96,23 @@ function broadcastVersionJobs(jobs: ReturnType<WebVersionManager['listJobs']>): 
     }
   }
 }
+
+const setupSseClients = new Set<Response>();
+function broadcastSetupSnapshot(snapshot: SetupSnapshot): void {
+  if (setupSseClients.size === 0) return;
+  const payload = `data: ${JSON.stringify(snapshot)}\n\n`;
+  for (const client of setupSseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      setupSseClients.delete(client);
+    }
+  }
+}
+
+const setupManager = new XoraSetupManager(MINECRAFT_DIR, {
+  onSnapshot: broadcastSetupSnapshot,
+});
 
 let lastJobUiSync = 0;
 const versionManager = new WebVersionManager(MINECRAFT_DIR, {
@@ -263,8 +281,8 @@ async function startServer() {
   app.get('/api/files', (_req: Request, res: Response) => {
     const files = walkProjectFiles(PROJECT_DIR, PROJECT_DIR);
     res.json({
-      projectName: 'Nexora Launcher',
-      packageName: 'com.nexora.launcher',
+      projectName: 'Xora Launcher',
+      packageName: 'com.xora.launcher',
       stage: 'Stage 1 — Foundation',
       targetAbis: ['armeabi-v7a', 'arm64-v8a'],
       files,
@@ -305,7 +323,7 @@ async function startServer() {
         compressionOptions: { level: 6 },
       });
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="nexora-launcher-stage1.zip"');
+      res.setHeader('Content-Disposition', 'attachment; filename="xora-launcher.zip"');
       res.send(buffer);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'ZIP export failed' });
@@ -2054,6 +2072,101 @@ async function startServer() {
     versionSseClients.add(res);
     req.on('close', () => {
       versionSseClients.delete(res);
+    });
+  });
+
+  // Real Xora Component Setup Endpoints (non-simulated)
+  const parseSetupAbi = (value: unknown): SetupAbi | undefined => {
+    if (value === 'armeabi-v7a' || value === 'arm64-v8a') return value;
+    return undefined;
+  };
+
+  app.get('/api/setup/status', async (req: Request, res: Response) => {
+    try {
+      const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion.trim() : undefined;
+      const abi = parseSetupAbi(req.query.abi);
+      const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+      res.json(snapshot);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memeriksa status komponen.' });
+    }
+  });
+
+  app.post('/api/setup/check', async (req: Request, res: Response) => {
+    try {
+      const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+      const abi = parseSetupAbi(req.body?.abi);
+      const snapshot = await setupManager.getSnapshot(mcVersion, abi, true);
+      broadcastSetupSnapshot(snapshot);
+      res.json(snapshot);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memeriksa ulang komponen.' });
+    }
+  });
+
+  app.post('/api/setup/install/:componentId', async (req: Request, res: Response) => {
+    const componentId = req.params.componentId;
+    if (!isValidSetupComponentId(componentId)) {
+      res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
+      return;
+    }
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.body?.abi);
+    // Start real async installation immediately and stream live progress via SSE
+    void setupManager.installComponent(componentId, mcVersion, abi).catch(() => {});
+    const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+    res.status(202).json(snapshot);
+  });
+
+  app.post('/api/setup/install-all', async (req: Request, res: Response) => {
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.body?.abi);
+    void setupManager.installAllRequired(mcVersion, abi).catch(() => {});
+    const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+    res.status(202).json(snapshot);
+  });
+
+  app.post('/api/setup/cancel/:componentId', async (req: Request, res: Response) => {
+    const componentId = req.params.componentId;
+    if (!isValidSetupComponentId(componentId)) {
+      res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
+      return;
+    }
+    const cancelled = setupManager.cancelComponent(componentId);
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.body?.abi);
+    const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+    res.json({ cancelled, ...snapshot });
+  });
+
+  app.post('/api/setup/cancel-all', async (req: Request, res: Response) => {
+    setupManager.cancelAll();
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.body?.abi);
+    const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
+    res.json(snapshot);
+  });
+
+  app.get('/api/setup/stream', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion.trim() : undefined;
+    const abi = parseSetupAbi(req.query.abi);
+    void setupManager
+      .getSnapshot(mcVersion, abi, false)
+      .then((snap) => {
+        try {
+          res.write(`data: ${JSON.stringify(snap)}\n\n`);
+        } catch {
+          // ignore closed stream
+        }
+      })
+      .catch(() => {});
+    setupSseClients.add(res);
+    req.on('close', () => {
+      setupSseClients.delete(res);
     });
   });
 

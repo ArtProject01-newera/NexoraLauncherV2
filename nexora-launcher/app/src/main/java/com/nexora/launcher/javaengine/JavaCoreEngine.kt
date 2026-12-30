@@ -13,7 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Pure Java/Kotlin core engine for NEXORA Launcher.
+ * Pure Java/Kotlin core engine for Xora Launcher.
  * Replaces the removed Rust core library completely using Android & JDK APIs.
  */
 object JavaCoreEngine {
@@ -39,6 +39,9 @@ object JavaCoreEngine {
         "api.github.com",
         "github.com",
         "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "authlib-injector.yushi.moe",
         "login.microsoftonline.com",
         "user.auth.xboxlive.com",
         "xsts.auth.xboxlive.com",
@@ -88,11 +91,17 @@ object JavaCoreEngine {
             "config",
             "accounts",
             "controls",
-            "renderers"
+            "renderers",
+            "files/runtime",
+            "files/libraries",
+            "files/assets",
+            "files/versions",
+            "files/natives",
+            "files/config"
         ).forEach { File(base, it).mkdirs() }
         File(cache, "downloads").mkdirs()
         initialized.set(true)
-        appendLog("[JAVA-ENGINE] Initialized NEXORA $ENGINE_VERSION (abi=${targetAbi()})")
+        appendLog("[JAVA-ENGINE] Initialized XORA $ENGINE_VERSION (abi=${targetAbi()})")
         return JSONObject()
             .put("ok", true)
             .put("engine", "java-native")
@@ -199,7 +208,7 @@ object JavaCoreEngine {
                 requestMethod = "GET"
                 connectTimeout = 15_000
                 readTimeout = 20_000
-                setRequestProperty("User-Agent", "NexoraLauncher/$ENGINE_VERSION (Android)")
+                setRequestProperty("User-Agent", "XoraLauncher/$ENGINE_VERSION (Android)")
             }
             try {
                 if (conn.responseCode !in 200..299) {

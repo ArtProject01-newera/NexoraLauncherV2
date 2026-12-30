@@ -7,7 +7,7 @@
     <path
         android:fillColor="#060608"
         android:pathData="M0,0h108v108h-108z" />
-    <!-- Hexagonal Nexora Crest matching web preview NexoraLogo.tsx -->
+    <!-- Hexagonal Xora Crest matching Xora Launcher identity -->
     <path
         android:pathData="M54,20L83,37V71L54,88L25,71V37L54,20Z"
         android:strokeWidth="3.5"
@@ -37,9 +37,9 @@
         </aapt:attr>
     </path>
     <path
-        android:pathData="M41,68V40L67,68V40"
+        android:pathData="M40,39L68,69M68,39L40,69"
         android:strokeColor="#F43F5E"
-        android:strokeWidth="6.5"
+        android:strokeWidth="6.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 </vector>

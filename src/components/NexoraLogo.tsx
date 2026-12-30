@@ -32,7 +32,7 @@ export function NexoraLogo({ size = 32, className = '' }: NexoraLogoProps) {
         strokeWidth="1.75"
       />
       <path
-        d="M13 27V13L27 27V13"
+        d="M13 13L27 27M27 13L13 27"
         stroke="#f43f5e"
         strokeWidth="3.2"
         strokeLinecap="round"

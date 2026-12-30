@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { NexoraLogo } from './NexoraLogo';
 import type {
   AccountsSnapshotResponse,
   ControlPreset,
@@ -24,7 +23,7 @@ interface LoadingScreenProps {
 
 export function LoadingScreen({ onComplete }: LoadingScreenProps) {
   const [progress, setProgress] = useState(8);
-  const [statusText, setStatusText] = useState('Menghubungkan ke Nexora Launcher core...');
+  const [statusText, setStatusText] = useState('Menghubungkan ke Xora Launcher core...');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,7 +75,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         if (cancelled) return;
         setProgress(76);
 
-        setStatusText('Memuat preset kontrol PojavLauncher & antrean unduhan...');
+        setStatusText('Memuat preset kontrol & antrean unduhan...');
         const [ctrlRes, dlRes] = await Promise.all([
           fetch('/api/controls/presets'),
           fetch('/api/downloads'),
@@ -98,7 +97,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         }, 280);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Gagal memuat layanan backend Nexora.');
+        setError(err instanceof Error ? err.message : 'Gagal memuat layanan backend Xora.');
         window.setTimeout(() => {
           if (!cancelled) onComplete(payload);
         }, 900);
@@ -112,38 +111,46 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
   }, [onComplete]);
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden nx-ambient-canvas px-6">
+    <div className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden bg-[#131318] px-6">
       <div
-        className="w-72 h-72 rounded-full blur-3xl opacity-25 pointer-events-none absolute"
-        style={{ background: 'radial-gradient(circle, #e11d48 0%, transparent 70%)' }}
+        className="absolute inset-0 bg-cover bg-center opacity-45 blur-xl scale-105 pointer-events-none"
+        style={{ backgroundImage: "url('/src/assets/images/xora_banner.jpg')" }}
+        aria-hidden="true"
+      />
+      <div
+        className="absolute inset-0 bg-gradient-to-b from-black/70 via-[#131318]/65 to-black/85 pointer-events-none"
         aria-hidden="true"
       />
 
       <div className="relative z-10 flex flex-col items-center text-center max-w-md w-full nx-page-enter">
-        <div className="p-4 rounded-2xl nx-glass-elevated mb-6">
-          <NexoraLogo size={54} />
+        <div className="p-4 rounded-3xl xora-glass mb-5">
+          <img
+            src="/src/assets/images/xora_logo.png"
+            alt="Logo Xora Launcher"
+            className="w-16 h-16 object-contain"
+          />
         </div>
 
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-white">
-          Nexora Launcher
+        <h1 className="font-display text-3xl sm:text-4xl font-black tracking-[0.14em] text-white drop-shadow">
+          XORA
         </h1>
-        <p className="mt-2 text-sm text-zinc-400">
-          Minecraft Java Edition · Landscape Android Engine
+        <p className="mt-1 text-xs font-bold tracking-[0.36em] text-white/85 uppercase">
+          Launcher
         </p>
 
         <div className="w-full mt-8 space-y-2.5">
-          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div className="w-full h-2 rounded-full bg-black/45 overflow-hidden border border-white/15">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-rose-700 via-rose-500 to-rose-400 transition-all duration-300 ease-out"
+              className="h-full rounded-full bg-gradient-to-r from-[#e85d00] via-[#ff8a00] to-[#ffb000] transition-all duration-300 ease-out"
               style={{ width: `${progress}%` }}
             />
           </div>
 
           <div className="flex items-center justify-between text-xs">
-            <span className={error ? 'text-rose-400' : 'text-zinc-400'}>
+            <span className={error ? 'text-amber-300' : 'text-white/80'}>
               {error || statusText}
             </span>
-            <span className="font-mono tabular-nums text-zinc-200">{progress}%</span>
+            <span className="font-mono tabular-nums text-[#ffd27a]">{progress}%</span>
           </div>
         </div>
       </div>

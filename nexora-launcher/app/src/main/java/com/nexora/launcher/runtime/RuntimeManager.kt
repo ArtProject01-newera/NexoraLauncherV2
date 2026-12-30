@@ -122,7 +122,7 @@ class RuntimeManager {
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "NexoraLauncher/${JavaCoreEngine.ENGINE_VERSION} (Android)")
+            setRequestProperty("User-Agent", "XoraLauncher/${JavaCoreEngine.ENGINE_VERSION} (Android)")
         }
 
         return try {

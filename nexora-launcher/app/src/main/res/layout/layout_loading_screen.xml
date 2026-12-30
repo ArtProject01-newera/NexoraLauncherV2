@@ -3,9 +3,23 @@
     android:id="@+id/loadingScreenRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_loading_ambient"
+    android:background="@color/xora_bg"
     android:clickable="true"
     android:focusable="true">
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.35"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:src="@drawable/xora_banner" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_loading_ambient"
+        android:alpha="0.72" />
 
     <LinearLayout
         android:id="@+id/loadingContentCard"
@@ -17,42 +31,44 @@
         android:padding="24dp">
 
         <FrameLayout
-            android:layout_width="86dp"
-            android:layout_height="86dp"
-            android:background="@drawable/bg_glass_elevated"
-            android:padding="10dp">
+            android:layout_width="88dp"
+            android:layout_height="88dp"
+            android:background="@drawable/bg_mc_glass_panel"
+            android:padding="14dp">
 
             <ImageView
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:contentDescription="@string/app_name"
-                android:src="@drawable/ic_launcher_foreground" />
+                android:scaleType="fitCenter"
+                android:src="@drawable/xora_logo" />
         </FrameLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:fontFamily="sans-serif-medium"
-            android:letterSpacing="-0.02"
-            android:text="@string/app_name"
+            android:layout_marginTop="16dp"
+            android:letterSpacing="0.18"
+            android:text="@string/xora_brand_upper"
             android:textColor="@color/nexora_white"
-            android:textSize="30sp"
+            android:textSize="32sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="@string/loading_subtitle"
+            android:layout_marginTop="2dp"
+            android:letterSpacing="0.35"
+            android:text="@string/xora_brand_sub"
             android:textColor="@color/nexora_text_secondary"
-            android:textSize="13sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <ProgressBar
             android:id="@+id/loadingProgressBar"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="6dp"
+            android:layout_height="7dp"
             android:layout_marginTop="26dp"
             android:max="100"
             android:progress="12"
@@ -82,7 +98,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:text="12%"
-                android:textColor="@color/nexora_text_primary"
+                android:textColor="@color/xora_amber_soft"
                 android:textSize="12sp"
                 android:typeface="monospace" />
         </LinearLayout>

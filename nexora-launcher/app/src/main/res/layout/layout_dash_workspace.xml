@@ -342,7 +342,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Perubahan langsung tersimpan ke konfigurasi Nexora Core."
+                        android:text="Perubahan langsung tersimpan ke konfigurasi Xora Core."
                         android:textColor="@color/nexora_emerald_text_muted"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -394,7 +394,7 @@
                         android:background="@drawable/bg_mc_input"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
-                        android:popupBackground="#10251D" />
+                        android:popupBackground="#18151C" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -420,7 +420,7 @@
                         android:background="@drawable/bg_mc_input"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
-                        android:popupBackground="#10251D" />
+                        android:popupBackground="#18151C" />
                 </LinearLayout>
             </LinearLayout>
 
