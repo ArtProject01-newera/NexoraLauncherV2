@@ -633,7 +633,7 @@ impl MinecraftManager {
         let instance_root = self.instances_dir().join(&id);
         let game_dir = instance_root.join("game");
         fs::create_dir_all(&game_dir)?;
-        for sub in ["mods", "resourcepacks", "shaderpacks", "saves"] {
+        for sub in ["mods", "resourcepacks", "shaderpacks", "saves", "config", "logs", "crash-reports"] {
             fs::create_dir_all(game_dir.join(sub))?;
         }
 

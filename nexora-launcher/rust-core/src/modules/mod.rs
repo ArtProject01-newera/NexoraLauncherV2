@@ -5,6 +5,7 @@ pub mod core_engine;
 pub mod download_manager;
 pub mod input_manager;
 pub mod java_runtime;
+pub mod launch_engine;
 pub mod log_manager;
 pub mod minecraft_manager;
 pub mod mod_manager;

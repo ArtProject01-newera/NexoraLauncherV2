@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::modules::account_manager::{
+    build_local_offline_token, is_local_offline_token, minecraft_offline_uuid,
+    validate_minecraft_username, AccountType, AuthenticationStatus, OFFLINE_ONLINE_MODE_WARNING,
+};
 use crate::modules::core_engine::NexoraError;
 use crate::modules::log_manager::{LogLevel, LogManager};
 
@@ -12,7 +16,15 @@ const MSA_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/
 const XBL_AUTH_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
 const XSTS_AUTH_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
 const MC_AUTH_URL: &str = "https://api.minecraftservices.com/authentication/login_with_xbox";
+const MC_ENTITLEMENTS_URL: &str = "https://api.minecraftservices.com/entitlements/mcstore";
 const MC_PROFILE_URL: &str = "https://api.minecraftservices.com/minecraft/profile";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AuthMode {
+    Microsoft,
+    Offline,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceCodeChallenge {
@@ -24,11 +36,31 @@ pub struct DeviceCodeChallenge {
     pub message: String,
 }
 
+/// Verified official Microsoft -> Xbox -> XSTS -> Minecraft Services session.
+/// Never constructed for Offline accounts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MinecraftSession {
     pub uuid: String,
     pub username: String,
     pub access_token: String,
+    pub account_type: AccountType,
+    pub authentication_status: AuthenticationStatus,
+    pub has_official_entitlement: bool,
+}
+
+/// Local-only identity generated for Offline accounts.
+/// Explicitly non-Microsoft; must never be sent to Microsoft, Xbox, XSTS, or Minecraft Services.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineAuthIdentity {
+    pub uuid: String,
+    pub username: String,
+    pub account_type: AccountType,
+    pub local_access_token: String,
+    pub authentication_status: AuthenticationStatus,
+    pub is_official: bool,
+    pub has_official_entitlement: bool,
+    pub can_access_online_mode_servers: bool,
+    pub warning: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,9 +92,47 @@ struct McLoginResponse {
 }
 
 #[derive(Debug, Deserialize)]
+struct McEntitlementItem {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct McEntitlementsResponse {
+    #[serde(default)]
+    items: Vec<McEntitlementItem>,
+}
+
+#[derive(Debug, Deserialize)]
 struct McProfileResponse {
     id: String,
     name: String,
+}
+
+/// Hard boundary guard ensuring local offline tokens can never be passed to official Microsoft/Xbox/XSTS/Minecraft endpoints.
+pub fn reject_offline_token_for_official_services(token: &str) -> Result<(), NexoraError> {
+    if token.trim().is_empty() || is_local_offline_token(token) {
+        return Err(NexoraError::Auth(
+            "Offline local identity tokens cannot be sent to Microsoft, Xbox Live, XSTS, or Minecraft Services.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Builds a strictly local offline authentication identity without contacting any external service.
+pub fn create_offline_auth_identity(username: &str) -> Result<OfflineAuthIdentity, NexoraError> {
+    let valid_name = validate_minecraft_username(username)?;
+    let uuid = minecraft_offline_uuid(&valid_name).to_string();
+    Ok(OfflineAuthIdentity {
+        local_access_token: build_local_offline_token(&uuid),
+        uuid,
+        username: valid_name,
+        account_type: AccountType::Offline,
+        authentication_status: AuthenticationStatus::Offline,
+        is_official: false,
+        has_official_entitlement: false,
+        can_access_online_mode_servers: false,
+        warning: OFFLINE_ONLINE_MODE_WARNING.into(),
+    })
 }
 
 pub struct AuthManager {
@@ -82,7 +152,7 @@ impl AuthManager {
     }
 
     /// Starts Microsoft OAuth2 Device Code authentication using a caller-supplied Azure App Client ID.
-    /// No hardcoded credentials are stored inside Nexora Launcher.
+    /// No hardcoded credentials or passwords are stored inside Nexora Launcher.
     pub async fn start_device_code_flow(
         &self,
         client_id: &str,
@@ -123,12 +193,19 @@ impl AuthManager {
             .map_err(|e| NexoraError::Parse(e.to_string()))
     }
 
-    /// Completes the Microsoft -> Xbox Live -> XSTS -> Minecraft Services token chain.
+    /// Completes the Microsoft -> Xbox Live -> XSTS -> Minecraft Services token chain
+    /// and verifies official Minecraft Java Edition game ownership entitlement.
     pub async fn exchange_device_code(
         &self,
         client_id: &str,
         device_code: &str,
     ) -> Result<MinecraftSession, NexoraError> {
+        if is_local_offline_token(device_code) {
+            return Err(NexoraError::Auth(
+                "Refusing to send an offline identity to Microsoft token endpoint.".into(),
+            ));
+        }
+
         let msa_res = self
             .client
             .post(MSA_TOKEN_URL)
@@ -149,6 +226,7 @@ impl AuthManager {
             .json()
             .await
             .map_err(|e| NexoraError::Parse(e.to_string()))?;
+        reject_offline_token_for_official_services(&msa_token.access_token)?;
 
         let xbl_res = self
             .client
@@ -217,6 +295,34 @@ impl AuthManager {
             .json()
             .await
             .map_err(|e| NexoraError::Parse(e.to_string()))?;
+        reject_offline_token_for_official_services(&mc_login.access_token)?;
+
+        // Explicitly verify Minecraft Java Edition entitlement before accepting the Microsoft session.
+        let ent_res = self
+            .client
+            .get(MC_ENTITLEMENTS_URL)
+            .bearer_auth(&mc_login.access_token)
+            .send()
+            .await
+            .map_err(|e| NexoraError::Network(e.to_string()))?;
+        if !ent_res.status().is_success() {
+            return Err(NexoraError::Auth(
+                "Unable to verify Minecraft Java Edition entitlement.".into(),
+            ));
+        }
+        let entitlements: McEntitlementsResponse = ent_res
+            .json()
+            .await
+            .map_err(|e| NexoraError::Parse(e.to_string()))?;
+        let owns_mc_java = entitlements
+            .items
+            .iter()
+            .any(|item| item.name == "product_minecraft" || item.name == "game_minecraft");
+        if !owns_mc_java {
+            return Err(NexoraError::Auth(
+                "EntitlementMissing: This Microsoft account does not own Minecraft Java Edition.".into(),
+            ));
+        }
 
         let profile_res = self
             .client
@@ -239,6 +345,32 @@ impl AuthManager {
             uuid: profile.id,
             username: profile.name,
             access_token: mc_login.access_token,
+            account_type: AccountType::Microsoft,
+            authentication_status: AuthenticationStatus::Authenticated,
+            has_official_entitlement: true,
         })
+    }
+
+    /// Guards official Minecraft Services profile calls from ever accepting an offline token.
+    pub async fn fetch_official_profile(&self, access_token: &str) -> Result<(String, String), NexoraError> {
+        reject_offline_token_for_official_services(access_token)?;
+        let res = self
+            .client
+            .get(MC_PROFILE_URL)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| NexoraError::Network(e.to_string()))?;
+        if !res.status().is_success() {
+            return Err(NexoraError::Auth(format!(
+                "Minecraft profile fetch failed: HTTP {}",
+                res.status()
+            )));
+        }
+        let profile: McProfileResponse = res
+            .json()
+            .await
+            .map_err(|e| NexoraError::Parse(e.to_string()))?;
+        Ok((profile.id, profile.name))
     }
 }

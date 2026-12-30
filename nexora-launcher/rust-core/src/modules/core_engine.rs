@@ -11,6 +11,7 @@ use crate::modules::config_manager::ConfigManager;
 use crate::modules::download_manager::DownloadManager;
 use crate::modules::input_manager::InputManager;
 use crate::modules::java_runtime::JavaRuntimeManager;
+use crate::modules::launch_engine::LaunchEngine;
 use crate::modules::log_manager::LogManager;
 use crate::modules::minecraft_manager::MinecraftManager;
 use crate::modules::mod_manager::ModManager;
@@ -101,6 +102,7 @@ pub struct LauncherPaths {
     pub base_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub runtime_dir: PathBuf,
+    pub renderers_dir: PathBuf,
     pub minecraft_dir: PathBuf,
     pub versions_dir: PathBuf,
     pub libraries_dir: PathBuf,
@@ -121,6 +123,7 @@ impl LauncherPaths {
     pub fn from_roots(base_dir: PathBuf, cache_dir: PathBuf) -> Result<Self, NexoraError> {
         let paths = Self {
             runtime_dir: base_dir.join("runtime"),
+            renderers_dir: base_dir.join("renderers"),
             minecraft_dir: base_dir.join("minecraft"),
             versions_dir: base_dir.join("minecraft").join("versions"),
             libraries_dir: base_dir.join("minecraft").join("libraries"),
@@ -143,6 +146,7 @@ impl LauncherPaths {
             &paths.base_dir,
             &paths.cache_dir,
             &paths.runtime_dir,
+            &paths.renderers_dir,
             &paths.minecraft_dir,
             &paths.versions_dir,
             &paths.libraries_dir,
@@ -191,6 +195,7 @@ pub struct CoreEngine {
     pub shader_manager: Arc<ShaderManager>,
     pub modpack_manager: Arc<ModpackManager>,
     pub input_manager: Arc<InputManager>,
+    pub launch_engine: Arc<LaunchEngine>,
 }
 
 impl CoreEngine {
@@ -228,16 +233,22 @@ impl CoreEngine {
             paths.minecraft_dir.clone(),
             abi_info.clone(),
         ));
-        let account_manager = Arc::new(AccountManager::new(
-            paths.accounts_dir.join("accounts.json"),
+        let account_manager = Arc::new(AccountManager::new_separated(
+            paths.accounts_dir.join("offline_accounts.json"),
+            paths.accounts_dir.join("microsoft_accounts.json"),
+            paths.accounts_dir.join("active_account.json"),
         )?);
         let auth_manager = Arc::new(AuthManager::new(log_manager.clone())?);
-        let renderer_manager = Arc::new(RendererManager::new(abi_info.clone()));
+        let renderer_manager = Arc::new(RendererManager::new_with_dir(
+            abi_info.clone(),
+            paths.renderers_dir.clone(),
+        ));
         let mod_manager = Arc::new(ModManager::new(paths.mods_dir.clone()));
         let resourcepack_manager = Arc::new(ResourcePackManager::new(paths.resourcepacks_dir.clone()));
         let shader_manager = Arc::new(ShaderManager::new(paths.shaderpacks_dir.clone()));
         let modpack_manager = Arc::new(ModpackManager::new(paths.modpacks_dir.clone()));
         let input_manager = Arc::new(InputManager::new(paths.controls_dir.join("default_profile.json"))?);
+        let launch_engine = Arc::new(LaunchEngine::new(abi_info.clone()));
 
         Ok(Self {
             abi_info,
@@ -256,6 +267,7 @@ impl CoreEngine {
             shader_manager,
             modpack_manager,
             input_manager,
+            launch_engine,
         })
     }
 
@@ -281,6 +293,7 @@ impl CoreEngine {
                 "input_manager",
                 "config_manager",
                 "log_manager",
+                "launch_engine",
             ],
         }
     }

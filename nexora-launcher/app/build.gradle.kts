@@ -34,8 +34,8 @@ android {
         applicationId = "com.nexora.launcher"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-stage1"
+        versionCode = 100
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -80,18 +80,39 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("NEXORA_KEYSTORE_PATH")
+        val ksPass = System.getenv("NEXORA_KEYSTORE_PASSWORD")
+        val keyAliasEnv = System.getenv("NEXORA_KEY_ALIAS")
+        val keyPass = System.getenv("NEXORA_KEY_PASSWORD")
+        if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = keyAliasEnv
+                keyPassword = keyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isDebuggable = true
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
             buildConfigField("boolean", "NEXORA_DEBUG", "true")
+            buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
         }
         release {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("boolean", "NEXORA_DEBUG", "false")
+            buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -156,6 +177,13 @@ val verifyAbiIsolation by tasks.registering(Exec::class) {
     description = "Verifies packaged debug APKs contain strictly matching ABI native libraries"
     workingDir = file("..")
     commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/debug")
+}
+
+val verifyReleaseAbiIsolation by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Verifies packaged release APKs contain strictly matching ABI native libraries and emits SHA-256 checksums"
+    workingDir = file("..")
+    commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/release")
 }
 
 tasks.named("preBuild") {

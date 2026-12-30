@@ -99,4 +99,161 @@ object NativeBridge {
     ): String
     @JvmStatic external fun nativeDeleteInstance(instanceId: String): String
     @JvmStatic external fun nativeBuildVersionLaunchPlan(versionId: String): String
+
+    // Stage 4: Separated Offline & Microsoft Account Manager (libnexora_core.so)
+    @JvmStatic external fun nativeListOfflineAccounts(): String
+    @JvmStatic external fun nativeListMicrosoftAccounts(): String
+    @JvmStatic external fun nativeGetActiveAccount(): String
+    @JvmStatic external fun nativeEditOfflineAccount(currentUuid: String, newUsername: String): String
+    @JvmStatic external fun nativeSwitchAccount(uuid: String): String
+    @JvmStatic external fun nativeCheckLaunchPermission(uuid: String, requiresOfficialEntitlement: Boolean): String
+    @JvmStatic external fun nativeCheckServerAccess(uuid: String, serverOnlineMode: Boolean): String
+    @JvmStatic external fun nativeStartMicrosoftDeviceCode(clientId: String): String
+    @JvmStatic external fun nativeCompleteMicrosoftAuth(clientId: String, deviceCode: String): String
+
+    // Stage 5: Multi Graphics Renderer Engine (libnexora_core.so + libnexora_renderer.so)
+    @JvmStatic external fun nativeListRendererCatalog(): String
+    @JvmStatic external fun nativeInstallRendererArchive(
+        rendererId: String,
+        archivePath: String,
+        version: String,
+        sourceUrl: String
+    ): String
+    @JvmStatic external fun nativeVerifyRenderer(rendererId: String): String
+    @JvmStatic external fun nativeRemoveRenderer(rendererId: String): String
+    @JvmStatic external fun nativeMarkRendererLoaded(rendererId: String, loaded: Boolean): Boolean
+    @JvmStatic external fun nativeAutoDetectRenderer(
+        gpuCapsJson: String,
+        mcVersion: String,
+        installedOnly: Boolean
+    ): String
+    @JvmStatic external fun nativeSelectRenderer(
+        rendererId: String,
+        gpuCapsJson: String,
+        mcVersion: String,
+        setAsDefault: Boolean
+    ): String
+    @JvmStatic external fun nativeLoadRendererBackend(backendId: String, soPath: String): String
+    @JvmStatic external fun nativeUnloadRendererBackend()
+    @JvmStatic external fun nativeSwapBuffers(): Boolean
+    @JvmStatic external fun nativeTestRenderFrame(): String
+
+    // Stage 6: Real Minecraft Java Launch Engine (libnexora_core.so + libnexora_renderer.so)
+    @JvmStatic external fun nativeBuildLaunchPreflight(requestJson: String): String
+    @JvmStatic external fun nativeResolveLwjglProfile(versionId: String): String
+    @JvmStatic external fun nativeRecordLaunchState(
+        stateName: String,
+        instanceId: String,
+        versionId: String,
+        mainClass: String,
+        exitCode: Int,
+        crashReason: String
+    ): Boolean
+    @JvmStatic external fun nativeGetLaunchProcessStatus(): String
+    @JvmStatic external fun nativeGetLaunchLogs(limit: Int): String
+    @JvmStatic external fun nativeAppendLaunchLog(line: String): Boolean
+    @JvmStatic external fun nativeScanLatestCrashReport(gameDir: String): String
+    @JvmStatic external fun nativeLaunchMinecraft(
+        instanceId: String,
+        versionId: String,
+        libjvmPath: String,
+        javaHome: String,
+        ldLibraryPath: String,
+        gameDir: String,
+        mainClass: String,
+        classpath: String,
+        nativesDir: String,
+        lwjglLibname: String,
+        openalLibname: String,
+        jvmArgs: Array<String>,
+        gameArgs: Array<String>,
+        envKeys: Array<String>,
+        envVals: Array<String>,
+        width: Int,
+        height: Int
+    ): String
+    @JvmStatic external fun nativeStopMinecraft(): Boolean
+    @JvmStatic external fun nativeForceStopMinecraft(): Boolean
+    @JvmStatic external fun nativeGetProcessStatus(): String
+    @JvmStatic external fun nativeReadProcessLogs(sinceLine: Long): String
+    @JvmStatic external fun nativeSendInputKey(glfwKeycode: Int, action: Int, mods: Int): Boolean
+    @JvmStatic external fun nativeSendInputPointer(
+        eventType: Int,
+        code: Int,
+        action: Int,
+        x: Double,
+        y: Double
+    ): Boolean
+
+    // Stage 7: Per-Instance Mod Manager (libnexora_core.so)
+    @JvmStatic external fun nativeScanInstanceMods(instanceGameDir: String): String
+    @JvmStatic external fun nativeImportModJar(instanceGameDir: String, sourceJarPath: String): String
+    @JvmStatic external fun nativeSetInstanceModEnabled(
+        instanceGameDir: String,
+        fileName: String,
+        enabled: Boolean
+    ): String
+    @JvmStatic external fun nativeRemoveInstanceMod(instanceGameDir: String, fileName: String): Boolean
+    @JvmStatic external fun nativeAnalyzeInstanceMods(
+        instanceGameDir: String,
+        loaderType: String,
+        mcVersion: String
+    ): String
+    @JvmStatic external fun nativeBackupInstanceMods(instanceGameDir: String): String
+    @JvmStatic external fun nativeListModBackups(instanceGameDir: String): String
+    @JvmStatic external fun nativeRestoreModBackup(
+        instanceGameDir: String,
+        backupFileName: String
+    ): String
+
+    // Stage 8: Per-Instance Resource Pack & Shader Manager (libnexora_core.so)
+    @JvmStatic external fun nativeScanInstanceResourcePacks(instanceGameDir: String): String
+    @JvmStatic external fun nativeImportResourcePack(instanceGameDir: String, sourceZipPath: String): String
+    @JvmStatic external fun nativeSetResourcePackEnabled(
+        instanceGameDir: String,
+        fileName: String,
+        enabled: Boolean
+    ): String
+    @JvmStatic external fun nativeSortResourcePacks(
+        instanceGameDir: String,
+        orderedFilesJson: String
+    ): String
+    @JvmStatic external fun nativeRemoveResourcePack(instanceGameDir: String, fileName: String): Boolean
+    @JvmStatic external fun nativeCheckResourcePackCompatibility(
+        instanceGameDir: String,
+        mcVersion: String
+    ): String
+    @JvmStatic external fun nativeBackupResourcePacks(instanceGameDir: String): String
+    @JvmStatic external fun nativeRestoreResourcePackBackup(
+        instanceGameDir: String,
+        backupFileName: String
+    ): String
+    @JvmStatic external fun nativeScanInstanceShaders(instanceGameDir: String): String
+    @JvmStatic external fun nativeImportShaderPack(instanceGameDir: String, sourceZipPath: String): String
+    @JvmStatic external fun nativeApplyShaderConfig(
+        instanceGameDir: String,
+        shaderFileName: String,
+        enabled: Boolean,
+        irisOverridesJson: String,
+        optifineOverridesJson: String
+    ): String
+    @JvmStatic external fun nativeReadShaderConfig(instanceGameDir: String): String
+    @JvmStatic external fun nativeRemoveShaderPack(instanceGameDir: String, fileName: String): Boolean
+
+    // Stage 9: Modpack Manager (libnexora_core.so)
+    @JvmStatic external fun nativeInspectModpackArchive(archivePath: String): String
+    @JvmStatic external fun nativeExtractModpackOverrides(
+        archivePath: String,
+        targetGameDir: String
+    ): String
+    @JvmStatic external fun nativeCanExportModpackLicense(
+        licenseId: String,
+        allowRedistribution: Boolean
+    ): Boolean
+
+    // Stage 10: Game Controls & Preset Manager (libnexora_core.so)
+    @JvmStatic external fun nativeGetInputProfile(): String
+    @JvmStatic external fun nativeSaveInputProfile(profileJson: String): String
 }
+
+

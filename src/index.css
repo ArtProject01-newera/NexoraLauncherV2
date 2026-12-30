@@ -1,26 +1,174 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-obsidian-950: #060608;
+  --color-obsidian-900: #0b0b0f;
+  --color-obsidian-850: #111117;
+  --color-obsidian-800: #17171f;
+  --color-obsidian-700: #22222d;
+
+  --color-crimson-500: #e11d48;
+  --color-crimson-600: #be123c;
+  --color-crimson-700: #9f1239;
+  --color-crimson-glow: rgba(225, 29, 72, 0.28);
+}
+
+:root {
+  --nx-bg: #060608;
+  --nx-surface: rgba(17, 17, 23, 0.72);
+  --nx-surface-solid: #0f0f15;
+  --nx-surface-elevated: rgba(24, 24, 33, 0.78);
+  --nx-border: rgba(255, 255, 255, 0.08);
+  --nx-border-crimson: rgba(225, 29, 72, 0.36);
+  --nx-glow-strength: 0.26;
+  --nx-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-glow="minimal"] {
+  --nx-glow-strength: 0.08;
+}
+
+[data-glow="normal"] {
+  --nx-glow-strength: 0.42;
 }
 
 @layer base {
-  html, body, #root {
+  html,
+  body,
+  #root {
     min-height: 100%;
-    background-color: #0b0f17;
-    color: #e2e8f0;
+    background-color: var(--nx-bg);
+    color: #f4f4f5;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    letter-spacing: 0.006em;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #334155 transparent;
+    scrollbar-color: rgba(225, 29, 72, 0.32) transparent;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(225, 29, 72, 0.75);
+    outline-offset: 2px;
+  }
+}
+
+.nx-glass {
+  background: var(--nx-surface);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  border: 1px solid var(--nx-border);
+  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.85);
+}
+
+.nx-glass-elevated {
+  background: var(--nx-surface-elevated);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 20px 50px -26px rgba(0, 0, 0, 0.9),
+    0 0 36px -20px rgba(225, 29, 72, var(--nx-glow-strength));
+}
+
+.nx-crimson-btn {
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 58%, #9f1239 100%);
+  color: #ffffff;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  box-shadow:
+    0 12px 30px -12px rgba(225, 29, 72, calc(var(--nx-glow-strength) * 2.1)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 180ms var(--nx-ease), filter 180ms var(--nx-ease), box-shadow 180ms var(--nx-ease);
+}
+
+.nx-crimson-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow:
+    0 16px 38px -12px rgba(225, 29, 72, calc(var(--nx-glow-strength) * 2.6)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.nx-crimson-btn:active:not(:disabled) {
+  transform: translateY(0px) scale(0.985);
+}
+
+.nx-crimson-glow {
+  box-shadow: 0 0 42px -14px rgba(225, 29, 72, var(--nx-glow-strength));
+}
+
+.nx-ambient-canvas {
+  background-color: #060608;
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(225, 29, 72, 0.12), transparent 36%),
+    radial-gradient(circle at 88% 85%, rgba(159, 18, 57, 0.11), transparent 40%),
+    linear-gradient(180deg, rgba(11, 11, 15, 0.94) 0%, #060608 100%);
+}
+
+@keyframes nx-fluent-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.nx-page-enter {
+  animation: nx-fluent-enter 220ms var(--nx-ease) both;
+}
+
+@keyframes nx-bar-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.nx-indeterminate {
+  animation: nx-bar-slide 1.35s var(--nx-ease) infinite;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Smooth harmonization for reused module views inside obsidian-crimson glassmorphism */
+.nx-module-scope :is(input, select, textarea) {
+  background-color: rgba(11, 11, 16, 0.82);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.nx-module-scope :is(input, select, textarea):focus {
+  border-color: rgba(225, 29, 72, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-page-enter,
+  .nx-indeterminate {
+    animation: none;
+  }
+  .nx-crimson-btn {
+    transition: none;
+  }
 }

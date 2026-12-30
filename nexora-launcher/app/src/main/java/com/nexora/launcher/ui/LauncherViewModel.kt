@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexora.launcher.bridge.NativeBridge
+import com.nexora.launcher.launch.GameLaunchManager
 import com.nexora.launcher.runtime.RuntimeManager
 import com.nexora.launcher.storage.ContentTarget
 import com.nexora.launcher.storage.StorageManager
@@ -41,6 +42,7 @@ data class LauncherUiState(
 class LauncherViewModel : ViewModel() {
     private val runtimeManager = RuntimeManager()
     private val versionManager = VersionManager()
+    private val launchManager = GameLaunchManager()
     private val _state = MutableStateFlow(LauncherUiState())
     val state: StateFlow<LauncherUiState> = _state.asStateFlow()
 
@@ -105,6 +107,52 @@ class LauncherViewModel : ViewModel() {
     fun deleteInstance(instanceId: String) {
         runNativeTask("Deleting instance '$instanceId'...") {
             versionManager.deleteInstance(instanceId)
+        }
+    }
+
+    fun inspectLaunchPreflight(
+        instanceId: String,
+        requiresOfficialEntitlement: Boolean = false
+    ) {
+        runNativeTask("Running real launch preflight for instance '$instanceId'...") {
+            launchManager.buildPreflight(
+                instanceId = instanceId,
+                runtimeId = _state.value.selectedRuntimeId,
+                requiresOfficialEntitlement = requiresOfficialEntitlement
+            )
+        }
+    }
+
+    fun launchMinecraftInstance(
+        instanceId: String,
+        requiresOfficialEntitlement: Boolean = false
+    ) {
+        runNativeTask("Starting real Minecraft Java JVM for instance '$instanceId'...") {
+            launchManager.launchInstance(
+                instanceId = instanceId,
+                runtimeId = _state.value.selectedRuntimeId,
+                requiresOfficialEntitlement = requiresOfficialEntitlement
+            )
+        }
+    }
+
+    fun stopMinecraftInstance() {
+        runNativeTask("Sending graceful System.exit(0) stop request...") {
+            """{"stopRequested":${launchManager.stopGracefully()}}"""
+        }
+    }
+
+    fun forceStopMinecraftInstance() {
+        runNativeTask("Force-stopping Minecraft process...") {
+            """{"forceStopped":${launchManager.forceStop()}}"""
+        }
+    }
+
+    fun pollMinecraftProcess() {
+        runNativeTask("Polling JVM process status and stdout/stderr pipes...") {
+            val status = launchManager.getStatus()
+            val logs = launchManager.pollNewLogs()
+            "--- Process Status ---\n$status\n\n--- Process Logs ---\n$logs"
         }
     }
 
@@ -218,14 +266,48 @@ class LauncherViewModel : ViewModel() {
     }
 
     fun refreshAccounts() {
-        runNativeTask("Loading accounts...") {
-            NativeBridge.nativeListAccounts()
+        runNativeTask("Loading separated Offline & Microsoft accounts...") {
+            val offline = NativeBridge.nativeListOfflineAccounts()
+            val microsoft = NativeBridge.nativeListMicrosoftAccounts()
+            val active = NativeBridge.nativeGetActiveAccount()
+            "--- Active Account ---\n$active\n\n--- Microsoft Accounts (microsoft_accounts.json) ---\n$microsoft\n\n--- Offline Accounts (offline_accounts.json) ---\n$offline"
         }
     }
 
     fun addOfflineAccount(username: String) {
-        runNativeTask("Adding offline account '$username'...") {
+        runNativeTask("Creating offline profile '$username' (local-only, no entitlement)...") {
             NativeBridge.nativeAddOfflineAccount(username)
+        }
+    }
+
+    fun editOfflineAccount(currentUuid: String, newUsername: String) {
+        runNativeTask("Renaming offline profile to '$newUsername'...") {
+            NativeBridge.nativeEditOfflineAccount(currentUuid, newUsername)
+        }
+    }
+
+    fun switchAccount(uuid: String) {
+        runNativeTask("Switching active account...") {
+            NativeBridge.nativeSwitchAccount(uuid)
+        }
+    }
+
+    fun removeAccount(uuid: String) {
+        runNativeTask("Removing account...") {
+            val removed = NativeBridge.nativeRemoveAccount(uuid)
+            """{"removed":$removed,"uuid":"$uuid"}"""
+        }
+    }
+
+    fun checkOfflineServerAccess(uuid: String, serverOnlineMode: Boolean) {
+        runNativeTask("Checking server access policy...") {
+            NativeBridge.nativeCheckServerAccess(uuid, serverOnlineMode)
+        }
+    }
+
+    fun startMicrosoftLogin(clientId: String) {
+        runNativeTask("Starting Microsoft OAuth2 Device Code login...") {
+            NativeBridge.nativeStartMicrosoftDeviceCode(clientId)
         }
     }
 

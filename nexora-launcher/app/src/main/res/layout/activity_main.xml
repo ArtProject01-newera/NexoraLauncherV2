@@ -140,6 +140,95 @@
                 android:text="@string/action_refresh" />
         </LinearLayout>
 
+        <LinearLayout
+            android:id="@+id/accountPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <!-- Microsoft Account Card (Official) -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@color/nexora_surface"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/account_microsoft_title"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="OAuth2 Device Code + Entitlement Check"
+                    android:textColor="@color/nexora_text_secondary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnLoginMicrosoft"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="@string/account_login_microsoft" />
+            </LinearLayout>
+
+            <!-- Offline Account Card (Local Profile) -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:background="@color/nexora_surface"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/account_offline_title"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/etOfflineUsername"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="6dp"
+                    android:autofillHints="username"
+                    android:hint="@string/account_username_hint"
+                    android:inputType="text"
+                    android:maxLength="16"
+                    android:textColor="@color/nexora_text_primary"
+                    android:textColorHint="@color/nexora_text_muted"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnAddOffline"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/account_continue_offline" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/account_offline_warning"
+                    android:textColor="@color/nexora_warning"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="0dp"

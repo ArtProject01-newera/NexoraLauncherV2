@@ -93,6 +93,15 @@ class MainActivity : AppCompatActivity() {
                 storageManager = app.storageManager
             )
         }
+
+        binding.btnLoginMicrosoft.setOnClickListener {
+            viewModel.startMicrosoftLogin(clientId = "")
+        }
+
+        binding.btnAddOffline.setOnClickListener {
+            val username = binding.etOfflineUsername.text?.toString()?.trim().orEmpty()
+            viewModel.addOfflineAccount(username)
+        }
     }
 
     private fun observeState() {
@@ -102,6 +111,8 @@ class MainActivity : AppCompatActivity() {
                 binding.tvStatus.text = state.statusText
                 binding.tvOutput.text = state.outputText
                 binding.progressBar.visibility = if (state.isBusy) View.VISIBLE else View.GONE
+                binding.accountPanel.visibility =
+                    if (state.activeSection == LauncherSection.ACCOUNTS) View.VISIBLE else View.GONE
             }
         }
     }
