@@ -20,7 +20,6 @@ data class JavaRuntimeSpec(
 
 /**
  * Pure Kotlin/Java Runtime Manager for Android OpenJDK (Java 8, 17, 21, 25).
- * Replaces Rust-coupled runtime resolution for the primary Java Engine.
  */
 class JavaRuntimeManager(private val runtimeRootDir: File) {
 

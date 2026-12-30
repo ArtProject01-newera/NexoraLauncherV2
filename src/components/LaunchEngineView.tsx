@@ -44,7 +44,7 @@ const RENDERER_OPTIONS = [
 ];
 
 const SOURCE_SHORTCUTS = [
-  { label: 'launch_engine.rs', path: 'rust-core/src/modules/launch_engine.rs' },
+  { label: 'JavaGameLaunchManager.kt', path: 'app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt' },
   { label: 'nexora_jvm_host.cpp', path: 'native-graphics/src/nexora_jvm_host.cpp' },
   { label: 'GameLaunchManager.kt', path: 'app/src/main/java/com/nexora/launcher/launch/GameLaunchManager.kt' },
   { label: 'InputBridge.kt', path: 'app/src/main/java/com/nexora/launcher/input/InputBridge.kt' },
@@ -280,7 +280,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
               Real JVM Launch Engine — Tidak Ada Simulasi Minecraft
             </h2>
             <p className="text-xs text-slate-400 max-w-3xl">
-              Kode Android/Rust/C++ asli di bawah memanggil <span className="font-mono text-slate-200">dlopen(libjvm.so)</span>,{' '}
+              Kode Android/Java/C++ asli di bawah memanggil <span className="font-mono text-slate-200">dlopen(libjvm.so)</span>,{' '}
               <span className="font-mono text-slate-200">JNI_CreateJavaVM</span>, dan{' '}
               <span className="font-mono text-slate-200">mainClass.main(String[])</span>. Container web Linux x64 ini tidak
               memiliki bionic runtime atau JAR Minecraft resmi, sehingga tombol launch menolak eksekusi secara jujur.

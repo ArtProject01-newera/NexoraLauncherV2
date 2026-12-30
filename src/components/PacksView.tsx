@@ -583,17 +583,17 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onOpenFile('rust-core/src/modules/resourcepack_manager.rs')}
+            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
             className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
           >
-            resourcepack_manager.rs
+            JavaContentManager.kt
           </button>
           <button
             type="button"
-            onClick={() => onOpenFile('rust-core/src/modules/shader_manager.rs')}
+            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/packs/PackShaderBridge.kt')}
             className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
           >
-            shader_manager.rs
+            PackShaderBridge.kt
           </button>
           <button
             type="button"

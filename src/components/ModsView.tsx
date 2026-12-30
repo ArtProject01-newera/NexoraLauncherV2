@@ -433,10 +433,10 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
           </select>
           <button
             type="button"
-            onClick={() => onOpenFile('rust-core/src/modules/mod_manager.rs')}
+            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
             className="px-2.5 py-1.5 text-xs font-mono text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
           >
-            mod_manager.rs
+            JavaContentManager.kt
           </button>
           <button
             type="button"

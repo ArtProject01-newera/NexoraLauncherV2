@@ -1,8 +1,6 @@
 package com.nexora.launcher.account
 
-import com.nexora.launcher.bridge.NativeBridge
-import java.security.MessageDigest
-import java.util.UUID
+import com.nexora.launcher.javaengine.JavaCoreEngine
 
 enum class AccountType {
     OFFLINE,
@@ -23,45 +21,45 @@ data class AccountLaunchCheck(
 )
 
 /**
- * Kotlin facade over Rust core's strictly separated AccountManager stores:
- * - Offline profiles live solely in `offline_accounts.json` with local identity tokens (`local-offline-<uuid>`).
- * - Microsoft account metadata lives solely in `microsoft_accounts.json` without ever storing passwords.
+ * Kotlin facade over pure JavaCoreEngine separated account stores:
+ * - Offline profiles live solely in `accounts/offline_accounts.json`.
+ * - Microsoft account metadata lives solely in `accounts/microsoft_accounts.json`.
  */
 class AccountRepository {
 
-    fun listAllAccounts(): String = NativeBridge.nativeListAccounts()
+    fun listAllAccounts(): String = JavaCoreEngine.listAllAccounts()
 
-    fun listOfflineAccounts(): String = NativeBridge.nativeListOfflineAccounts()
+    fun listOfflineAccounts(): String = JavaCoreEngine.listOfflineAccounts()
 
-    fun listMicrosoftAccounts(): String = NativeBridge.nativeListMicrosoftAccounts()
+    fun listMicrosoftAccounts(): String = JavaCoreEngine.listMicrosoftAccounts()
 
-    fun getActiveAccount(): String = NativeBridge.nativeGetActiveAccount()
+    fun getActiveAccount(): String = JavaCoreEngine.getActiveAccount()
 
     fun createOfflineAccount(username: String): String {
         val validated = validateUsername(username)
-        return NativeBridge.nativeAddOfflineAccount(validated)
+        return JavaCoreEngine.addOfflineAccount(validated)
     }
 
     fun editOfflineAccount(currentUuid: String, newUsername: String): String {
         val validated = validateUsername(newUsername)
-        return NativeBridge.nativeEditOfflineAccount(currentUuid, validated)
+        return JavaCoreEngine.editOfflineAccount(currentUuid, validated)
     }
 
-    fun switchAccount(uuid: String): String = NativeBridge.nativeSwitchAccount(uuid)
+    fun switchAccount(uuid: String): String = JavaCoreEngine.switchAccount(uuid)
 
-    fun removeAccount(uuid: String): Boolean = NativeBridge.nativeRemoveAccount(uuid)
+    fun removeAccount(uuid: String): Boolean = JavaCoreEngine.removeAccount(uuid)
 
     fun checkLaunchPermission(uuid: String, requiresOfficialEntitlement: Boolean): String =
-        NativeBridge.nativeCheckLaunchPermission(uuid, requiresOfficialEntitlement)
+        JavaCoreEngine.checkLaunchPermission(uuid, requiresOfficialEntitlement)
 
     fun checkServerAccess(uuid: String, serverOnlineMode: Boolean): String =
-        NativeBridge.nativeCheckServerAccess(uuid, serverOnlineMode)
+        JavaCoreEngine.checkServerAccess(uuid, serverOnlineMode)
 
     fun startMicrosoftDeviceCode(clientId: String): String =
-        NativeBridge.nativeStartMicrosoftDeviceCode(clientId)
+        JavaCoreEngine.startMicrosoftDeviceCode(clientId)
 
     fun completeMicrosoftAuth(clientId: String, deviceCode: String): String =
-        NativeBridge.nativeCompleteMicrosoftAuth(clientId, deviceCode)
+        JavaCoreEngine.completeMicrosoftAuth(clientId, deviceCode)
 
     companion object {
         private val MINECRAFT_USERNAME_REGEX = Regex("^[A-Za-z0-9_]{3,16}$")
@@ -80,21 +78,7 @@ class AccountRepository {
             return trimmed
         }
 
-        /**
-         * Matches Rust `minecraft_offline_uuid` and Minecraft Java Edition v3 MD5 UUID generation.
-         */
-        fun computeOfflineUuid(username: String): String {
-            val md5 = MessageDigest.getInstance("MD5")
-            val digest = md5.digest("OfflinePlayer:$username".toByteArray(Charsets.UTF_8))
-            digest[6] = ((digest[6].toInt() and 0x0f) or 0x30).toByte()
-            digest[8] = ((digest[8].toInt() and 0x3f) or 0x80).toByte()
-
-            var msb = 0L
-            var lsb = 0L
-            for (i in 0 until 8) msb = (msb shl 8) or (digest[i].toLong() and 0xff)
-            for (i in 8 until 16) lsb = (lsb shl 8) or (digest[i].toLong() and 0xff)
-            return UUID(msb, lsb).toString()
-        }
+        fun computeOfflineUuid(username: String): String = JavaCoreEngine.computeOfflineUuid(username)
 
         fun buildLocalOfflineToken(uuid: String): String = "local-offline-$uuid"
     }

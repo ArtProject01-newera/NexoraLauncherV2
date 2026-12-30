@@ -17,10 +17,7 @@ if (invalidAbis.isNotEmpty()) {
     throw GradleException("Unsupported ABI requested: $invalidAbis. Allowed: $allowedAbis")
 }
 
-// Primary engine is now the native Java Engine (Kotlin + JNI + libnexora_renderer.so).
-// Supporting Rust core library build is opt-in via -PnexoraBuildRust=true.
-val buildRustEnabled: Boolean = (project.findProperty("nexoraBuildRust") as String?)
-    ?.toBooleanStrictOrNull() ?: false
+// Pure Java Engine (Kotlin/Java + Android APIs + JNI libnexora_renderer.so for OpenGL ES & JVM host).
 
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1000,
@@ -165,15 +162,6 @@ android {
     }
 }
 
-val buildRustCore by tasks.registering(Exec::class) {
-    group = "nexora"
-    description = "Cross-compiles rust-core into ABI-isolated libnexora_core.so using cargo-ndk"
-    enabled = buildRustEnabled
-    workingDir = file("..")
-    val abiArg = requestedAbis.joinToString(",")
-    commandLine("bash", "scripts/build-rust-android.sh", abiArg)
-}
-
 val verifyAbiIsolation by tasks.registering(Exec::class) {
     group = "verification"
     description = "Verifies packaged debug APKs contain strictly matching ABI native libraries"
@@ -186,12 +174,6 @@ val verifyReleaseAbiIsolation by tasks.registering(Exec::class) {
     description = "Verifies packaged release APKs contain strictly matching ABI native libraries and emits SHA-256 checksums"
     workingDir = file("..")
     commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/release")
-}
-
-tasks.named("preBuild") {
-    if (buildRustEnabled) {
-        dependsOn(buildRustCore)
-    }
 }
 
 dependencies {

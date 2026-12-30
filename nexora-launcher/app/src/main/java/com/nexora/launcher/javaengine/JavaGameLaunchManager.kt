@@ -137,20 +137,21 @@ class JavaGameLaunchManager(
             checks.put(checkItem("Minecraft libraries & natives", "pass", "${classpathEntries.size} classpath entries ready."))
         }
 
-        // Account check (optional fallback to NativeBridge account lookup when available)
+        // Account check using pure JavaCoreEngine separated account store
         var playerName = "Player"
         var playerUuid = "00000000-0000-3000-8000-000000000000"
         var userType = "legacy"
         var accessToken = "0"
-        if (NativeBridge.isReady()) {
+        if (JavaCoreEngine.isInitialized()) {
             runCatching {
-                val activeJson = JSONObject(NativeBridge.nativeGetActiveAccount())
-                val accObj = activeJson.optJSONObject("data")
-                if (accObj != null) {
+                val activeRaw = JavaCoreEngine.getActiveAccount()
+                if (activeRaw.isNotBlank() && activeRaw != "null") {
+                    val accObj = JSONObject(activeRaw)
                     playerName = accObj.optString("username", playerName)
                     playerUuid = accObj.optString("uuid", playerUuid)
-                    val isMs = accObj.optString("account_type").equals("MICROSOFT", ignoreCase = true)
+                    val isMs = accObj.optString("accountType").equals("MICROSOFT", ignoreCase = true)
                     userType = if (isMs) "msa" else "legacy"
+                    accessToken = accObj.optString("accessToken", accessToken)
                     if (requiresOfficialEntitlement && !isMs) {
                         blocking.put("Authentication Error: Official Microsoft account required for this launch mode.")
                         checks.put(checkItem("Player account", "fail", "Offline profile cannot join online-mode servers."))

@@ -91,10 +91,10 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
           <div className="flex items-center gap-3 text-xs">
             <button
               type="button"
-              onClick={() => onOpenFile('rust-core/src/modules/java_runtime.rs')}
+              onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaRuntimeManager.kt')}
               className="text-emerald-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              java_runtime.rs
+              JavaRuntimeManager.kt
             </button>
             <span className="text-slate-700" aria-hidden="true">·</span>
             <button
@@ -161,7 +161,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
         <div>
           <h2 className="text-lg font-semibold text-slate-100">Compatibility &amp; JVM Launch Spec Resolver</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Mirrors the exact selection, ABI guardrails, JAVA_HOME, LD_LIBRARY_PATH, and heap limits enforced by Rust java_runtime.rs.
+            Mirrors the exact selection, ABI guardrails, JAVA_HOME, LD_LIBRARY_PATH, and heap limits enforced by JavaRuntimeManager.kt.
           </p>
         </div>
 

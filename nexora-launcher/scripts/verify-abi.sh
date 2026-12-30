@@ -49,10 +49,6 @@ for APK in "$APK_DIR"/*.apk; do
         exit 1
     fi
 
-    if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libnexora_core.so$"; then
-        echo "INFO: $NAME does not bundle optional Rust helper lib/$EXPECTED_ABI/libnexora_core.so (Java Engine primary mode)."
-    fi
-
     if ! echo "$ENTRIES" | grep -q "^lib/$EXPECTED_ABI/libc++_shared.so$"; then
         echo "WARNING: $NAME does not contain libc++_shared.so (verify static vs shared STL packaging)."
     fi

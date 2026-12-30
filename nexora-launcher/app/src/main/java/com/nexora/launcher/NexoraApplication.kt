@@ -1,7 +1,7 @@
 package com.nexora.launcher
 
 import android.app.Application
-import com.nexora.launcher.bridge.NativeBridge
+import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.storage.StorageManager
 
 class NexoraApplication : Application() {
@@ -16,18 +16,14 @@ class NexoraApplication : Application() {
         storageManager = StorageManager(this)
         storageManager.ensureLayout()
 
-        if (NativeBridge.isReady()) {
-            engineInitResponse = NativeBridge.nativeInitEngine(
-                baseDir = storageManager.baseDir.absolutePath,
-                cacheDir = storageManager.cacheDir.absolutePath
-            )
-        }
+        engineInitResponse = JavaCoreEngine.init(
+            base = storageManager.baseDir,
+            cache = storageManager.cacheDir
+        )
     }
 
     override fun onTerminate() {
-        if (NativeBridge.isReady()) {
-            NativeBridge.nativeShutdownEngine()
-        }
+        JavaCoreEngine.shutdown()
         super.onTerminate()
     }
 }

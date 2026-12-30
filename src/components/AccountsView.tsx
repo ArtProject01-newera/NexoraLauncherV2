@@ -392,17 +392,17 @@ export function AccountsView({ onOpenFile }: AccountsViewProps) {
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenFile('rust-core/src/modules/account_manager.rs')}
+              onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaCoreEngine.kt')}
               className="hover:text-emerald-300 transition-colors font-mono cursor-pointer whitespace-nowrap"
             >
-              account_manager.rs
+              JavaCoreEngine.kt
             </button>
             <button
               type="button"
-              onClick={() => onOpenFile('rust-core/src/modules/auth_manager.rs')}
+              onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/account/AccountRepository.kt')}
               className="hover:text-emerald-300 transition-colors font-mono cursor-pointer whitespace-nowrap"
             >
-              auth_manager.rs
+              AccountRepository.kt
             </button>
             <button
               type="button"

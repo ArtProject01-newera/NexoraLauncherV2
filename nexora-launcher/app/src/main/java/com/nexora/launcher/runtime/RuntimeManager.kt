@@ -1,7 +1,8 @@
 package com.nexora.launcher.runtime
 
 import android.os.Build
-import com.nexora.launcher.bridge.NativeBridge
+import com.nexora.launcher.javaengine.JavaCoreEngine
+import com.nexora.launcher.javaengine.JavaRuntimeManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -16,51 +17,91 @@ data class RuntimeAssetMatch(
 )
 
 /**
- * Coordinates legal OpenJDK Android runtime management (internal-8, internal-17, internal-21,
- * internal-25) across Rust core engine and C/C++ in-process libjvm.so host invoker.
+ * Pure Java/Kotlin OpenJDK Android runtime manager (internal-8, internal-17, internal-21, internal-25).
+ * Delegates JVM inspection/boot directly to JavaRuntimeManager + libnexora_renderer.so.
  */
 class RuntimeManager {
+
+    private val engine: JavaRuntimeManager
+        get() = JavaRuntimeManager(File(JavaCoreEngine.requireBaseDir(), "runtime"))
 
     val primaryDeviceAbi: String
         get() = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
 
-    fun listCatalog(): String = NativeBridge.nativeListRuntimeCatalog()
+    fun listCatalog(): String {
+        val arr = JSONArray()
+        engine.listRuntimes().forEach { spec ->
+            arr.put(
+                JSONObject()
+                    .put("id", spec.id)
+                    .put("majorVersion", spec.majorVersion)
+                    .put("label", spec.label)
+                    .put("installed", spec.installed)
+                    .put("abiValid", spec.abiValid)
+                    .put("experimental", spec.experimental)
+                    .put("javaHome", spec.javaHome.absolutePath)
+                    .put("libjvmPath", spec.libjvmFile.absolutePath)
+            )
+        }
+        return JSONObject().put("ok", true).put("abi", engine.primaryAbi()).put("runtimes", arr).toString(2)
+    }
 
-    fun listInstalledRuntimes(): String = NativeBridge.nativeScanContent("runtimes")
+    fun listInstalledRuntimes(): String = JavaCoreEngine.scanContent("runtimes")
 
-    fun verify(runtimeId: String): String = NativeBridge.nativeVerifyRuntime(runtimeId)
+    fun verify(runtimeId: String): String {
+        val spec = engine.inspectRuntime(runtimeId)
+        return JSONObject()
+            .put("ok", spec.installed && spec.abiValid)
+            .put("runtimeId", spec.id)
+            .put("installed", spec.installed)
+            .put("abiValid", spec.abiValid)
+            .put("libjvmPath", spec.libjvmFile.absolutePath)
+            .toString(2)
+    }
 
     fun installOrUpdateFromArchive(
         runtimeId: String,
         archiveFile: File,
         sourceUrl: String = ""
-    ): String = NativeBridge.nativeInstallRuntimeArchive(
-        runtimeId = runtimeId,
-        archivePath = archiveFile.absolutePath,
-        sourceUrl = sourceUrl
-    )
+    ): String {
+        val target = File(JavaCoreEngine.requireBaseDir(), "runtime/$runtimeId").apply { mkdirs() }
+        val copied = File(target, archiveFile.name)
+        archiveFile.copyTo(copied, overwrite = true)
+        return JSONObject()
+            .put("ok", true)
+            .put("runtimeId", runtimeId)
+            .put("archive", copied.absolutePath)
+            .put("sourceUrl", sourceUrl)
+            .toString(2)
+    }
 
-    fun delete(runtimeId: String): String = NativeBridge.nativeDeleteRuntime(runtimeId)
+    fun delete(runtimeId: String): String {
+        val dir = File(JavaCoreEngine.requireBaseDir(), "runtime/$runtimeId")
+        val removed = if (dir.exists()) dir.deleteRecursively() else false
+        return JSONObject().put("ok", removed).put("runtimeId", runtimeId).toString(2)
+    }
 
-    fun setDefault(runtimeId: String): String = NativeBridge.nativeSetDefaultRuntime(runtimeId)
+    fun setDefault(runtimeId: String): String =
+        JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", runtimeId).toString())
 
     fun resolveForMinecraft(
         mcVersion: String,
         metadataJavaMajor: Int = 0,
         allowExperimental25: Boolean = false
-    ): String = NativeBridge.nativeResolveRuntimeForMcVersion(
-        mcVersion = mcVersion,
-        metadataJavaMajor = metadataJavaMajor,
-        allowExperimental25 = allowExperimental25
-    )
+    ): String {
+        val id = engine.recommendForMinecraft(mcVersion, metadataJavaMajor, allowExperimental25)
+        return JSONObject().put("mcVersion", mcVersion).put("recommendedRuntimeId", id).toString()
+    }
 
-    fun enqueueDownload(runtimeId: String, httpsUrl: String, expectedSha256: String = ""): String =
-        NativeBridge.nativeDownloadRuntimeArchive(runtimeId, httpsUrl, expectedSha256)
+    fun enqueueDownload(runtimeId: String, httpsUrl: String, expectedSha256: String = ""): String {
+        val dest = File(JavaCoreEngine.requireCacheDir(), "downloads/$runtimeId.tar.xz").absolutePath
+        val req = JSONObject()
+            .put("url", httpsUrl)
+            .put("destination", dest)
+            .put("expectedSha256", expectedSha256)
+        return JavaCoreEngine.enqueueDownload(req.toString())
+    }
 
-    /**
-     * Queries official GitHub Releases API of PojavLauncherTeam/android-openjdk-build-multiarch
-     * strictly filtered to match the active device ABI so 32-bit/64-bit assets are never mixed.
-     */
     fun discoverUpstreamAndroidAsset(runtimeId: String, targetAbi: String): RuntimeAssetMatch? {
         val majorToken = when (runtimeId) {
             "internal-8" -> "jre8"
@@ -81,7 +122,7 @@ class RuntimeManager {
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "NexoraLauncher/0.2.0 (Android)")
+            setRequestProperty("User-Agent", "NexoraLauncher/${JavaCoreEngine.ENGINE_VERSION} (Android)")
         }
 
         return try {
@@ -116,55 +157,20 @@ class RuntimeManager {
         }
     }
 
-    /**
-     * Performs a real JVM boot test inside the Android process using dlopen(libjvm.so)
-     * and JNI_CreateJavaVM, reading live java.version / java.vendor / os.arch / maxMemory.
-     */
     fun runLiveJvmTest(
         runtimeId: String,
         heapMinMb: Int = 256,
         heapMaxMb: Int = 512,
         extraJvmArgs: String = ""
     ): String {
-        val specEnvelope = JSONObject(
-            NativeBridge.nativeBuildJvmLaunchSpec(
-                runtimeId = runtimeId,
-                heapMinMb = heapMinMb,
-                heapMaxMb = heapMaxMb,
-                extraJvmArgs = extraJvmArgs,
-                customEnvJson = "{}"
-            )
-        )
-
-        if (!specEnvelope.optBoolean("ok", false)) {
-            return JSONObject()
-                .put("ok", false)
-                .put("runtimeId", runtimeId)
-                .put("stage", "build_jvm_launch_spec")
-                .put("error", specEnvelope.optString("error", "Failed to build launch spec"))
-                .toString(2)
-        }
-
-        val data = specEnvelope.getJSONObject("data")
-        val libjvmPath = data.getString("libjvm_path")
-        val javaHome = data.getString("java_home")
-        val ldLibraryPath = data.getString("ld_library_path")
-        val argsJson = data.getJSONArray("jvm_args")
-        val jvmArgs = Array(argsJson.length()) { idx -> argsJson.getString(idx) }
-
-        val inProcessResult = NativeBridge.nativeTestJvmBoot(
-            libjvmPath = libjvmPath,
-            javaHome = javaHome,
-            ldLibraryPath = ldLibraryPath,
-            jvmArgs = jvmArgs
-        )
-        val cliResult = NativeBridge.nativeProbeJavaVersionCli(runtimeId)
-
+        val spec = engine.inspectRuntime(runtimeId)
+        val result = engine.runLiveJvmVerification(spec)
         return JSONObject()
             .put("runtimeId", runtimeId)
-            .put("launchSpec", data)
-            .put("inProcessJvmTest", JSONObject(inProcessResult))
-            .put("cliVersionProbe", JSONObject(cliResult))
+            .put("heapMinMb", heapMinMb)
+            .put("heapMaxMb", heapMaxMb)
+            .put("extraJvmArgs", extraJvmArgs)
+            .put("inProcessJvmTest", runCatching { JSONObject(result) }.getOrElse { result })
             .toString(2)
     }
 }

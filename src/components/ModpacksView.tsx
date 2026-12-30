@@ -305,10 +305,10 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onOpenFile('rust-core/src/modules/modpack_manager.rs')}
+            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
             className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
           >
-            modpack_manager.rs
+            JavaContentManager.kt
           </button>
           <input
             ref={fileInputRef}

@@ -1,4 +1,4 @@
-export type FileLayer = 'android' | 'rust' | 'native' | 'build' | 'docs';
+export type FileLayer = 'android' | 'native' | 'build' | 'docs';
 
 export interface ProjectFileEntry {
   path: string;

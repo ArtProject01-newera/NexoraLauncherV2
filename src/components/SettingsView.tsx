@@ -233,7 +233,7 @@ export function SettingsView({ settings, onSave, onNavigate }: SettingsViewProps
           Inspeksi Proyek Android &amp; Verifikasi
         </h2>
         <p className="text-xs text-zinc-400">
-          Akses kode sumber Kotlin/Rust/C++, arsitektur sistem, serta laporan verifikasi proyek.
+          Akses kode sumber Kotlin/Java/C++, arsitektur sistem, serta laporan verifikasi proyek.
         </p>
         <div className="flex flex-wrap gap-3">
           <button

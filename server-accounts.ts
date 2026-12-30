@@ -102,7 +102,7 @@ export function validateMinecraftUsername(raw: unknown): { ok: true; value: stri
 
 /**
  * Computes the exact deterministic version-3 MD5 UUID used by Minecraft Java Edition
- * and Nexora's Rust core (`OfflinePlayer:<username>`).
+ * and Nexora's JavaCoreEngine (`OfflinePlayer:<username>`).
  */
 export function computeOfflineUuid(username: string): string {
   const bytes = crypto.createHash('md5').update(`OfflinePlayer:${username}`, 'utf8').digest();

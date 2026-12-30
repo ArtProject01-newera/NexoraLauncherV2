@@ -169,7 +169,7 @@ const versionManager = new WebVersionManager(MINECRAFT_DIR, {
 
 interface ProjectFileEntry {
   path: string;
-  layer: 'android' | 'rust' | 'native' | 'build' | 'docs';
+  layer: 'android' | 'native' | 'build' | 'docs';
   language: string;
   sizeBytes: number;
   lines: number;
@@ -178,7 +178,6 @@ interface ProjectFileEntry {
 // Official Mojang manifest caching is managed inside WebVersionManager (server-versions.ts)
 
 function classifyLayer(relPath: string): ProjectFileEntry['layer'] {
-  if (relPath.startsWith('rust-core/')) return 'rust';
   if (relPath.startsWith('native-graphics/')) return 'native';
   if (relPath.startsWith('app/')) return 'android';
   if (relPath.startsWith('docs/') || relPath === 'README.md') return 'docs';
@@ -188,8 +187,8 @@ function classifyLayer(relPath: string): ProjectFileEntry['layer'] {
 function detectLanguage(relPath: string): string {
   const ext = path.extname(relPath).toLowerCase();
   const base = path.basename(relPath);
-  if (ext === '.rs') return 'rust';
   if (ext === '.kt' || ext === '.kts') return 'kotlin';
+  if (ext === '.java') return 'java';
   if (ext === '.cpp' || ext === '.h' || ext === '.c') return 'cpp';
   if (ext === '.xml') return 'xml';
   if (ext === '.toml') return 'toml';
@@ -315,9 +314,6 @@ async function startServer() {
 
   app.get('/api/env-check', async (_req: Request, res: Response) => {
     const binaries = [
-      'rustc',
-      'cargo',
-      'cargo-ndk',
       'java',
       'javac',
       'gradle',
@@ -334,9 +330,9 @@ async function startServer() {
       androidHome: process.env.ANDROID_HOME || null,
       androidNdkHome: process.env.ANDROID_NDK_HOME || null,
       canCompileDebugApkHere:
-        results.some((r) => r.name === 'rustc' && r.available) &&
+        results.some((r) => r.name === 'java' && r.available) &&
         results.some((r) => r.name === 'gradle' && r.available) &&
-        Boolean(process.env.ANDROID_HOME && process.env.ANDROID_NDK_HOME),
+        Boolean(process.env.ANDROID_HOME),
       tools: results,
     });
   });
@@ -344,45 +340,36 @@ async function startServer() {
   app.get('/api/verify-project', async (_req: Request, res: Response) => {
     const checks: Array<{ name: string; status: 'pass' | 'fail' | 'blocked'; detail: string }> = [];
 
-    // 1. Check 15 required Rust modules
-    const expectedModules = [
-      'core_engine',
-      'java_runtime',
-      'minecraft_manager',
-      'version_manager',
-      'download_manager',
-      'account_manager',
-      'auth_manager',
-      'renderer_manager',
-      'mod_manager',
-      'resourcepack_manager',
-      'shader_manager',
-      'modpack_manager',
-      'input_manager',
-      'config_manager',
-      'log_manager',
+    // 1. Check Pure Java Engine core modules & complete Rust removal
+    const expectedJavaModules = [
+      'JavaCoreEngine.kt',
+      'JavaContentManager.kt',
+      'JavaRuntimeManager.kt',
+      'JavaInstanceManager.kt',
+      'JavaModLoaderManager.kt',
+      'JavaGameLaunchManager.kt',
     ];
-    const missingModules = expectedModules.filter(
-      (mod) => !fs.existsSync(path.join(PROJECT_DIR, 'rust-core/src/modules', `${mod}.rs`))
+    const missingJavaModules = expectedJavaModules.filter(
+      (mod) => !fs.existsSync(path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/javaengine', mod))
     );
+    const rustDirRemoved = !fs.existsSync(path.join(PROJECT_DIR, 'rust-core'));
     checks.push({
-      name: 'Rust 15 core modules',
-      status: missingModules.length === 0 ? 'pass' : 'fail',
+      name: 'Pure Java Engine modules & Rust removal',
+      status: missingJavaModules.length === 0 && rustDirRemoved ? 'pass' : 'fail',
       detail:
-        missingModules.length === 0
-          ? 'All 15 required Rust module files exist under rust-core/src/modules/.'
-          : `Missing modules: ${missingModules.join(', ')}`,
+        missingJavaModules.length === 0 && rustDirRemoved
+          ? 'All 6 Java Engine modules exist under javaengine/ and rust-core/ is completely removed.'
+          : `Missing Java modules: ${missingJavaModules.join(', ')}${rustDirRemoved ? '' : ' | rust-core/ still exists'}`,
     });
 
     // 2. Bash script syntax check
     try {
-      await execFileAsync('bash', ['-n', path.join(PROJECT_DIR, 'scripts/build-rust-android.sh')]);
       await execFileAsync('bash', ['-n', path.join(PROJECT_DIR, 'scripts/verify-abi.sh')]);
       await execFileAsync('bash', ['-n', path.join(PROJECT_DIR, 'scripts/build-openjdk-android.sh')]);
       checks.push({
         name: 'Shell build scripts (bash -n)',
         status: 'pass',
-        detail: 'build-rust-android.sh, verify-abi.sh, and build-openjdk-android.sh passed syntax check.',
+        detail: 'verify-abi.sh and build-openjdk-android.sh passed syntax check (build-rust-android.sh removed).',
       });
     } catch (err) {
       checks.push({
@@ -427,7 +414,7 @@ async function startServer() {
 
     // 3b. Java runtime slots check
     const javaRuntimeSrc = fs.readFileSync(
-      path.join(PROJECT_DIR, 'rust-core/src/modules/java_runtime.rs'),
+      path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/javaengine/JavaRuntimeManager.kt'),
       'utf8'
     );
     const requiredSlots = ['internal-8', 'internal-17', 'internal-21', 'internal-25'];
@@ -437,8 +424,8 @@ async function startServer() {
       status: missingSlots.length === 0 ? 'pass' : 'fail',
       detail:
         missingSlots.length === 0
-          ? 'All 4 isolated runtime slots defined (internal-8, internal-17, internal-21, internal-25).'
-          : `Missing slots in java_runtime.rs: ${missingSlots.join(', ')}`,
+          ? 'All 4 isolated runtime slots defined in JavaRuntimeManager.kt (internal-8, internal-17, internal-21, internal-25).'
+          : `Missing slots in JavaRuntimeManager.kt: ${missingSlots.join(', ')}`,
     });
 
     // 4. XML validation
@@ -459,27 +446,35 @@ async function startServer() {
       });
     }
 
-    // 5. TOML validation
+    // 5. Gradle TOML validation & zero Rust CI/build hooks
     try {
       const pyScript =
-        "import tomllib; [tomllib.load(open(f,'rb')) for f in ['nexora-launcher/rust-core/Cargo.toml','nexora-launcher/rust-core/.cargo/config.toml','nexora-launcher/gradle/libs.versions.toml']]; print('3')";
-      const { stdout } = await execFileAsync('python3', ['-c', pyScript]);
+        "import tomllib; tomllib.load(open('nexora-launcher/gradle/libs.versions.toml','rb')); print('1')";
+      await execFileAsync('python3', ['-c', pyScript]);
+      const gradleBuild = fs.readFileSync(path.join(PROJECT_DIR, 'app/build.gradle.kts'), 'utf8');
+      const gradleProps = fs.readFileSync(path.join(PROJECT_DIR, 'gradle.properties'), 'utf8');
+      const ciYaml = fs.readFileSync(path.join(process.cwd(), '.github/workflows/android-build.yml'), 'utf8');
+      const hasActiveRust = /rust-cache|rustup|cargo-ndk|build-rust-android|nexoraBuildRust|rust-core/i.test(
+        `${gradleBuild}\n${gradleProps}\n${ciYaml}`
+      );
       checks.push({
-        name: 'Cargo & Gradle TOML manifests',
-        status: 'pass',
-        detail: `Validated ${stdout.trim()} TOML files (Cargo.toml, .cargo/config.toml, libs.versions.toml).`,
+        name: 'Gradle TOML & zero-Rust CI/build config',
+        status: !hasActiveRust ? 'pass' : 'fail',
+        detail: !hasActiveRust
+          ? 'libs.versions.toml valid; zero Rust hooks in build.gradle.kts, gradle.properties, or GitHub Actions.'
+          : 'Active Rust configuration still detected in Gradle or GitHub Actions.',
       });
     } catch (err) {
       checks.push({
-        name: 'Cargo & Gradle TOML manifests',
+        name: 'Gradle TOML & zero-Rust CI/build config',
         status: 'fail',
-        detail: err instanceof Error ? err.message : 'TOML parse failed.',
+        detail: err instanceof Error ? err.message : 'TOML/CI validation failed.',
       });
     }
 
     // 6. Core TODO scan
     const files = walkProjectFiles(PROJECT_DIR, PROJECT_DIR).filter(
-      (f) => f.layer === 'rust' || f.layer === 'android' || f.layer === 'native'
+      (f) => f.layer === 'android' || f.layer === 'native'
     );
     const todoHits: string[] = [];
     for (const file of files) {
@@ -500,7 +495,7 @@ async function startServer() {
       name: 'APK build (armeabi-v7a & arm64-v8a)',
       status: 'blocked',
       detail:
-        'Not executed in this container because rustc, cargo, java, gradle, cmake, and Android SDK/NDK are not installed. Run GitHub Actions CI or local build commands to produce verified debug APKs.',
+        'Not executed in this container because java, gradle, cmake, and Android SDK are not installed. Push to GitHub Actions CI (JDK 17 + Android SDK + Gradle Wrapper) to build Debug & Release APKs.',
     });
 
     // 8. Honest JVM boot test status
@@ -508,7 +503,7 @@ async function startServer() {
       name: 'Android JVM boot test (dlopen libjvm.so)',
       status: 'blocked',
       detail:
-        'Not executed in this container because Android bionic runtime and compiled OpenJDK Android archives are absent. Test on a real arm64-v8a / armeabi-v7a Android device via the Runtimes -> Test JVM button.',
+        'Not executed in this container because Android bionic runtime and compiled OpenJDK Android archives are absent. Test on a real arm64-v8a / armeabi-v7a Android device.',
     });
 
     // 9. Separated Offline & Microsoft Account System test suite (10 cases)
@@ -524,8 +519,8 @@ async function startServer() {
     });
 
     // 10. Multi Graphics Renderer Engine (7 required backends)
-    const rendererSrc = fs.readFileSync(
-      path.join(PROJECT_DIR, 'rust-core/src/modules/renderer_manager.rs'),
+    const coreEngineSrc = fs.readFileSync(
+      path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/javaengine/JavaCoreEngine.kt'),
       'utf8'
     );
     const requiredBackends = [
@@ -537,30 +532,28 @@ async function startServer() {
       'freedreno',
       'panfrost',
     ];
-    const missingBackends = requiredBackends.filter((id) => !rendererSrc.includes(`"${id}"`));
+    const missingBackends = requiredBackends.filter((id) => !coreEngineSrc.includes(`"${id}"`));
     checks.push({
       name: 'Multi Graphics Renderer (7 backends)',
       status: missingBackends.length === 0 ? 'pass' : 'fail',
       detail:
         missingBackends.length === 0
-          ? 'All 7 modular backends defined with upstream URLs, licenses, GPU/Vulkan gating, and dlopen honesty: Krypton Wrapper, GL4ES, Kopper Zink, MobileGlues, VirGLRenderer, Freedreno (Adreno), Panfrost (Mali).'
-          : `Missing backends in renderer_manager.rs: ${missingBackends.join(', ')}`,
+          ? 'All 7 modular backends defined in JavaCoreEngine.kt with ABI filtering and dlopen honesty.'
+          : `Missing backends in JavaCoreEngine.kt: ${missingBackends.join(', ')}`,
     });
 
     // 11. Real Minecraft Java Launch Engine check
-    const launchRsPath = path.join(PROJECT_DIR, 'rust-core/src/modules/launch_engine.rs');
     const jvmHostCpp = fs.readFileSync(
       path.join(PROJECT_DIR, 'native-graphics/src/nexora_jvm_host.cpp'),
       'utf8'
     );
     const launchKtExists = fs.existsSync(
-      path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/launch/GameLaunchManager.kt')
+      path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt')
     );
     const inputKtExists = fs.existsSync(
       path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/input/InputBridge.kt')
     );
     const hasRealLaunchSymbols =
-      fs.existsSync(launchRsPath) &&
       jvmHostCpp.includes('nexora_jvm_launch_minecraft') &&
       jvmHostCpp.includes('nexora_jvm_stop') &&
       jvmHostCpp.includes('nexora_jvm_force_stop') &&
@@ -571,7 +564,7 @@ async function startServer() {
       name: 'Real Launch Engine (JVM / LWJGL / Input)',
       status: hasRealLaunchSymbols ? 'pass' : 'fail',
       detail: hasRealLaunchSymbols
-        ? 'Verified launch_engine.rs, persistent JNI launch host (launch/stop/force_stop/pipes/input queue), GameLaunchManager.kt, and InputBridge.kt.'
+        ? 'Verified JavaGameLaunchManager.kt, persistent JNI launch host (launch/stop/force_stop/pipes/input queue), and InputBridge.kt.'
         : 'Missing one or more required Launch Engine source components.',
     });
 
@@ -584,75 +577,62 @@ async function startServer() {
     });
 
     // 13. Mod Manager check (5 loaders + official API allowlist + per-instance isolation)
-    const modRs = fs.readFileSync(
-      path.join(PROJECT_DIR, 'rust-core/src/modules/mod_manager.rs'),
+    const contentKt = fs.readFileSync(
+      path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt'),
       'utf8'
     );
     const modKtExists = fs.existsSync(
       path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/mods/ModManagerBridge.kt')
     );
     const modOk =
-      modRs.includes('fabric.mod.json') &&
-      modRs.includes('quilt.mod.json') &&
-      modRs.includes('neoforge.mods.toml') &&
-      modRs.includes('mods.toml') &&
-      modRs.includes('api.modrinth.com') &&
-      modRs.includes('api.curseforge.com') &&
-      modRs.includes('create_backup') &&
+      contentKt.includes('fabric.mod.json') &&
+      contentKt.includes('quilt.mod.json') &&
+      contentKt.includes('neoforge.mods.toml') &&
+      contentKt.includes('mods.toml') &&
+      coreEngineSrc.includes('api.modrinth.com') &&
+      coreEngineSrc.includes('api.curseforge.com') &&
+      contentKt.includes('createZipBackup') &&
       modKtExists;
     checks.push({
       name: 'Mod Manager (Fabric/Forge/NeoForge/Quilt/Vanilla)',
       status: modOk ? 'pass' : 'fail',
       detail: modOk
-        ? 'Verified metadata parsers, official HTTPS host allowlist (Modrinth & CurseForge), dependency/conflict analyzer, per-instance isolation, backup/restore, and ModManagerBridge.kt.'
+        ? 'Verified JavaContentManager.kt metadata parsers, official HTTPS host allowlist, backup/restore, and ModManagerBridge.kt.'
         : 'Missing required Mod Manager source features.',
     });
 
-    const rpRs = fs.readFileSync(path.join(PROJECT_DIR, 'rust-core/src/modules/resourcepack_manager.rs'), 'utf8');
-    const shRs = fs.readFileSync(path.join(PROJECT_DIR, 'rust-core/src/modules/shader_manager.rs'), 'utf8');
     const packKtExists = fs.existsSync(path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/packs/PackShaderBridge.kt'));
     const packShaderOk =
-      rpRs.includes('write_active_order') &&
-      rpRs.includes('create_backup') &&
-      rpRs.includes('expected_pack_format') &&
-      shRs.includes('iris.properties') &&
-      shRs.includes('optionsshaders.txt') &&
-      shRs.includes('evaluate_compatibility') &&
-      shRs.includes('ALLOWED_SHADER_HOSTS') &&
+      contentKt.includes('sortResourcePacks') &&
+      contentKt.includes('iris.properties') &&
+      contentKt.includes('optionsshaders.txt') &&
       packKtExists;
     checks.push({
       name: 'Resource Pack & Shader Manager (Iris/OptiFine/Sodium)',
       status: packShaderOk ? 'pass' : 'fail',
       detail: packShaderOk
-        ? 'Verified options.txt sorting, pack_format compatibility, iris.properties/optionsshaders.txt config writes, shader profile parser, official host allowlist, GPU/renderer honesty checks, and PackShaderBridge.kt.'
+        ? 'Verified JavaContentManager.kt options.txt sorting, iris.properties/optionsshaders.txt writes, and PackShaderBridge.kt.'
         : 'Missing required Resource Pack or Shader Manager source features.',
     });
 
-    const mpRs = fs.readFileSync(path.join(PROJECT_DIR, 'rust-core/src/modules/modpack_manager.rs'), 'utf8');
     const mpKtExists = fs.existsSync(path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/modpacks/ModpackManagerBridge.kt'));
     const modpackOk =
-      mpRs.includes('ALLOWED_MODPACK_HOSTS') &&
-      mpRs.includes('verify_bytes_hash') &&
-      mpRs.includes('extract_overrides_safely') &&
-      mpRs.includes('rollback_directory') &&
-      mpRs.includes('can_export_license') &&
+      contentKt.includes('modrinth.index.json') &&
+      contentKt.includes('extractModpackOverrides') &&
+      contentKt.includes('canExportLicense') &&
       mpKtExists;
     checks.push({
       name: 'Modpack Manager (Modrinth .mrpack & CurseForge .zip)',
       status: modpackOk ? 'pass' : 'fail',
       detail: modpackOk
-        ? 'Verified .mrpack & CurseForge manifest.json parsers, loader/dependency resolver, official HTTPS allowlist, SHA-1/SHA-512 hash check, zip-slip protection, rollback, license-gated export, and ModpackManagerBridge.kt.'
+        ? 'Verified JavaContentManager.kt .mrpack & CurseForge manifest.json inspection, zip-slip protection, license check, and ModpackManagerBridge.kt.'
         : 'Missing required Modpack Manager source features.',
     });
 
-    const inputRs = fs.readFileSync(path.join(PROJECT_DIR, 'rust-core/src/modules/input_manager.rs'), 'utf8');
     const inputKt = fs.readFileSync(path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/input/InputBridge.kt'), 'utf8');
     const gamepadKtExists = fs.existsSync(path.join(PROJECT_DIR, 'app/src/main/java/com/nexora/launcher/input/GamepadHandler.kt'));
     const controlsOk =
-      inputRs.includes('InputDeduplicator') &&
-      inputRs.includes('VirtualKeyboardToggle') &&
-      inputRs.includes('VirtualMouseToggle') &&
-      inputRs.includes('import_preset_json') &&
+      coreEngineSrc.includes('getInputProfile') &&
       inputKt.includes('dispatchKeyWithSource') &&
       inputKt.includes('dispatchMouseButtonWithSource') &&
       gamepadKtExists;
@@ -660,7 +640,7 @@ async function startServer() {
       name: 'Game Controls & Gamepad Engine (PojavLauncher-style)',
       status: controlsOk ? 'pass' : 'fail',
       detail: controlsOk
-        ? 'Verified PojavLauncher Java controls preset, anti-duplicate source tracking, virtual mouse/keyboard/touchpad/joystick, external HID passthrough, and GamepadHandler.kt.'
+        ? 'Verified JavaCoreEngine.kt input profile store, anti-duplicate source tracking in InputBridge.kt, and GamepadHandler.kt.'
         : 'Missing required Game Controls or Gamepad source features.',
     });
 

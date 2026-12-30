@@ -335,10 +335,10 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onOpenFile('rust-core/src/modules/input_manager.rs')}
+            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/input/InputBridge.kt')}
             className="text-xs text-slate-400 hover:text-emerald-300 px-1.5 cursor-pointer"
           >
-            input_manager.rs
+            InputBridge.kt
           </button>
           <button
             type="button"

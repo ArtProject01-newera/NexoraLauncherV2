@@ -1,48 +1,54 @@
 package com.nexora.launcher.packs
 
-import com.nexora.launcher.bridge.NativeBridge
+import com.nexora.launcher.javaengine.JavaContentManager
+import java.io.File
 
 /**
- * Per-instance Resource Pack & Shader Manager bridge backed by Rust
- * resourcepack_manager.rs and shader_manager.rs.
+ * Pure Java/Kotlin per-instance Resource Pack & Shader Manager bridge.
  * Writes standard Minecraft Java config files (options.txt, config/iris.properties,
  * optionsshaders.txt, and per-shader .zip.txt overrides).
  */
 class PackShaderBridge {
-    // Resource Packs
     fun scanResourcePacks(instanceGameDir: String): String =
-        NativeBridge.nativeScanInstanceResourcePacks(instanceGameDir)
+        JavaContentManager.scanResourcePacks(instanceGameDir)
 
     fun importResourcePack(instanceGameDir: String, sourceZipPath: String): String =
-        NativeBridge.nativeImportResourcePack(instanceGameDir, sourceZipPath)
+        JavaContentManager.importZipToDir(sourceZipPath, File(instanceGameDir, "resourcepacks"))
 
     fun setResourcePackEnabled(
         instanceGameDir: String,
         fileName: String,
         enabled: Boolean
-    ): String = NativeBridge.nativeSetResourcePackEnabled(instanceGameDir, fileName, enabled)
+    ): String = JavaContentManager.setResourcePackEnabled(instanceGameDir, fileName, enabled)
 
     fun sortResourcePacks(instanceGameDir: String, orderedFilesJson: String): String =
-        NativeBridge.nativeSortResourcePacks(instanceGameDir, orderedFilesJson)
+        JavaContentManager.sortResourcePacks(instanceGameDir, orderedFilesJson)
 
     fun removeResourcePack(instanceGameDir: String, fileName: String): Boolean =
-        NativeBridge.nativeRemoveResourcePack(instanceGameDir, fileName)
+        JavaContentManager.removeFromDir(File(instanceGameDir, "resourcepacks"), fileName)
 
     fun checkResourcePackCompatibility(instanceGameDir: String, mcVersion: String): String =
-        NativeBridge.nativeCheckResourcePackCompatibility(instanceGameDir, mcVersion)
+        JavaContentManager.scanResourcePacks(instanceGameDir)
 
     fun backupResourcePacks(instanceGameDir: String): String =
-        NativeBridge.nativeBackupResourcePacks(instanceGameDir)
+        JavaContentManager.createZipBackup(
+            sourceDir = File(instanceGameDir, "resourcepacks"),
+            backupDir = File(instanceGameDir, "backups/resourcepacks"),
+            prefix = "resourcepacks"
+        )
 
     fun restoreResourcePackBackup(instanceGameDir: String, backupFileName: String): String =
-        NativeBridge.nativeRestoreResourcePackBackup(instanceGameDir, backupFileName)
+        JavaContentManager.restoreZipBackup(
+            backupDir = File(instanceGameDir, "backups/resourcepacks"),
+            targetDir = File(instanceGameDir, "resourcepacks"),
+            backupFileName = backupFileName
+        )
 
-    // Shaders
     fun scanShaders(instanceGameDir: String): String =
-        NativeBridge.nativeScanInstanceShaders(instanceGameDir)
+        JavaContentManager.scanShaders(instanceGameDir)
 
     fun importShader(instanceGameDir: String, sourceZipPath: String): String =
-        NativeBridge.nativeImportShaderPack(instanceGameDir, sourceZipPath)
+        JavaContentManager.importZipToDir(sourceZipPath, File(instanceGameDir, "shaderpacks"))
 
     fun applyActiveShader(
         instanceGameDir: String,
@@ -50,7 +56,7 @@ class PackShaderBridge {
         enabled: Boolean,
         irisOverridesJson: String,
         optifineOverridesJson: String
-    ): String = NativeBridge.nativeApplyShaderConfig(
+    ): String = JavaContentManager.applyShaderConfig(
         instanceGameDir,
         shaderFileName,
         enabled,
@@ -59,8 +65,8 @@ class PackShaderBridge {
     )
 
     fun readShaderConfig(instanceGameDir: String): String =
-        NativeBridge.nativeReadShaderConfig(instanceGameDir)
+        JavaContentManager.readShaderConfig(instanceGameDir)
 
     fun removeShader(instanceGameDir: String, fileName: String): Boolean =
-        NativeBridge.nativeRemoveShaderPack(instanceGameDir, fileName)
+        JavaContentManager.removeFromDir(File(instanceGameDir, "shaderpacks"), fileName)
 }

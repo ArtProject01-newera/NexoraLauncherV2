@@ -185,10 +185,10 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 shrink-0 font-mono">
             <button
               type="button"
-              onClick={() => onOpenFile('rust-core/src/modules/renderer_manager.rs')}
+              onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/renderer/RendererManager.kt')}
               className="hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
             >
-              renderer_manager.rs
+              RendererManager.kt
             </button>
             <button
               type="button"

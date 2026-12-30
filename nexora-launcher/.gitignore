@@ -2,7 +2,6 @@
 build/
 app/build/
 app/src/main/jniLibs/
-rust-core/target/
 local.properties
 *.iml
 .idea/

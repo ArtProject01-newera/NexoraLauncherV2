@@ -1,18 +1,27 @@
 package com.nexora.launcher.launch
 
 import com.nexora.launcher.bridge.NativeBridge
-import org.json.JSONArray
+import com.nexora.launcher.javaengine.JavaCoreEngine
+import com.nexora.launcher.javaengine.JavaGameLaunchManager
+import com.nexora.launcher.javaengine.JavaInstanceManager
+import com.nexora.launcher.javaengine.JavaRuntimeManager
 import org.json.JSONObject
+import java.io.File
 
 /**
- * Backward-compatible launcher bridge wrapper.
- * Primary Minecraft Java Engine launch orchestration now lives in
- * `com.nexora.launcher.javaengine.JavaGameLaunchManager`, which executes
- * Mojang version JSON + official mod loader resolution directly in Kotlin/Java
- * and invokes libnexora_renderer.so (dlopen(libjvm.so) + JNI_CreateJavaVM + mainClass.main).
+ * Pure Java/Kotlin GameLaunchManager delegating directly to JavaGameLaunchManager
+ * and the C++ libnexora_renderer.so JVM host.
  */
 class GameLaunchManager {
-    private var lastLogCursor: Long = 0L
+    private val engine: JavaGameLaunchManager
+        get() {
+            val base = JavaCoreEngine.requireBaseDir()
+            return JavaGameLaunchManager(
+                minecraftRoot = File(base, "minecraft"),
+                runtimeManager = JavaRuntimeManager(File(base, "runtime")),
+                instanceManager = JavaInstanceManager(File(base, "instances"))
+            )
+        }
 
     fun buildPreflight(
         instanceId: String,
@@ -24,19 +33,17 @@ class GameLaunchManager {
         extraJvmArgs: String = "",
         requiresOfficialEntitlement: Boolean = false,
         allowExperimentalJava25: Boolean = false
-    ): String {
-        val req = JSONObject()
-            .put("instance_id", instanceId)
-            .put("account_uuid", accountUuid ?: JSONObject.NULL)
-            .put("renderer_id", rendererId ?: JSONObject.NULL)
-            .put("runtime_id", runtimeId ?: JSONObject.NULL)
-            .put("width", width)
-            .put("height", height)
-            .put("extra_jvm_args", extraJvmArgs)
-            .put("requires_official_entitlement", requiresOfficialEntitlement)
-            .put("allow_experimental_java25", allowExperimentalJava25)
-        return NativeBridge.nativeBuildLaunchPreflight(req.toString())
-    }
+    ): String = engine.buildPreflight(
+        instanceId = instanceId,
+        accountUuid = accountUuid,
+        rendererId = rendererId,
+        runtimeId = runtimeId,
+        width = width,
+        height = height,
+        extraJvmArgs = extraJvmArgs,
+        requiresOfficialEntitlement = requiresOfficialEntitlement,
+        allowExperimentalJava25 = allowExperimentalJava25
+    )
 
     fun launchInstance(
         instanceId: String,
@@ -48,74 +55,17 @@ class GameLaunchManager {
         extraJvmArgs: String = "",
         requiresOfficialEntitlement: Boolean = false,
         allowExperimentalJava25: Boolean = false
-    ): String {
-        val preflightRaw = buildPreflight(
-            instanceId = instanceId,
-            accountUuid = accountUuid,
-            rendererId = rendererId,
-            runtimeId = runtimeId,
-            width = width,
-            height = height,
-            extraJvmArgs = extraJvmArgs,
-            requiresOfficialEntitlement = requiresOfficialEntitlement,
-            allowExperimentalJava25 = allowExperimentalJava25
-        )
-        val root = JSONObject(preflightRaw)
-        if (!root.optBoolean("ok", false)) {
-            return preflightRaw
-        }
-        val report = root.getJSONObject("data")
-        if (!report.optBoolean("ready_to_launch", false)) {
-            val reasons = report.optJSONArray("blocking_reasons") ?: JSONArray()
-            NativeBridge.nativeAppendLaunchLog("[PREFLIGHT-BLOCKED] $reasons")
-            return preflightRaw
-        }
-
-        val cfg = report.getJSONObject("config")
-        val lwjgl = cfg.getJSONObject("lwjgl")
-        val jvmArgs = jsonArrayToStrings(cfg.getJSONArray("jvm_args"))
-        val gameArgs = jsonArrayToStrings(cfg.getJSONArray("game_args"))
-
-        val envObj = cfg.getJSONObject("env_vars")
-        val envKeys = mutableListOf<String>()
-        val envVals = mutableListOf<String>()
-        val keysIter = envObj.keys()
-        while (keysIter.hasNext()) {
-            val k = keysIter.next()
-            envKeys.add(k)
-            envVals.add(envObj.optString(k, ""))
-        }
-
-        lastLogCursor = 0L
-        NativeBridge.nativeRecordLaunchState(
-            stateName = "preparing",
-            instanceId = cfg.getString("instance_id"),
-            versionId = cfg.getString("version_id"),
-            mainClass = cfg.getString("main_class"),
-            exitCode = Int.MIN_VALUE,
-            crashReason = ""
-        )
-
-        return NativeBridge.nativeLaunchMinecraft(
-            instanceId = cfg.getString("instance_id"),
-            versionId = cfg.getString("version_id"),
-            libjvmPath = cfg.getString("libjvm_path"),
-            javaHome = cfg.getString("java_home"),
-            ldLibraryPath = cfg.getString("ld_library_path"),
-            gameDir = cfg.getString("game_dir"),
-            mainClass = cfg.getString("main_class"),
-            classpath = cfg.getString("classpath"),
-            nativesDir = cfg.getString("natives_dir"),
-            lwjglLibname = lwjgl.getString("opengl_library"),
-            openalLibname = lwjgl.getString("openal_library"),
-            jvmArgs = jvmArgs,
-            gameArgs = gameArgs,
-            envKeys = envKeys.toTypedArray(),
-            envVals = envVals.toTypedArray(),
-            width = cfg.getInt("resolution_width"),
-            height = cfg.getInt("resolution_height")
-        )
-    }
+    ): String = engine.launchInstance(
+        instanceId = instanceId,
+        accountUuid = accountUuid,
+        rendererId = rendererId,
+        runtimeId = runtimeId,
+        width = width,
+        height = height,
+        extraJvmArgs = extraJvmArgs,
+        requiresOfficialEntitlement = requiresOfficialEntitlement,
+        allowExperimentalJava25 = allowExperimentalJava25
+    )
 
     fun stopGracefully(): Boolean = NativeBridge.nativeStopMinecraft()
 
@@ -123,24 +73,18 @@ class GameLaunchManager {
 
     fun getStatus(): String = NativeBridge.nativeGetProcessStatus()
 
-    fun pollNewLogs(): String {
-        val raw = NativeBridge.nativeReadProcessLogs(lastLogCursor)
-        runCatching {
-            val obj = JSONObject(raw)
-            lastLogCursor = obj.optLong("nextLine", lastLogCursor)
-            val chunk = obj.optString("logs", "")
-            if (chunk.isNotEmpty()) {
-                chunk.lines().filter { it.isNotBlank() }.forEach { line ->
-                    NativeBridge.nativeAppendLaunchLog(line)
-                }
-            }
-        }
-        return raw
+    fun pollNewLogs(): String = engine.pollNewLogs()
+
+    fun scanLatestCrashReport(gameDir: String): String {
+        val dir = File(gameDir, "crash-reports")
+        val latest = dir.listFiles { f -> f.isFile && f.extension == "txt" }
+            ?.maxByOrNull { it.lastModified() }
+            ?: return JSONObject().put("ok", false).put("found", false).toString()
+        return JSONObject()
+            .put("ok", true)
+            .put("found", true)
+            .put("fileName", latest.name)
+            .put("content", latest.readText(Charsets.UTF_8).take(8192))
+            .toString()
     }
-
-    fun scanLatestCrashReport(gameDir: String): String =
-        NativeBridge.nativeScanLatestCrashReport(gameDir)
-
-    private fun jsonArrayToStrings(arr: JSONArray): Array<String> =
-        Array(arr.length()) { idx -> arr.optString(idx, "") }
 }

@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexora.launcher.bridge.NativeBridge
+import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.launch.GameLaunchManager
 import com.nexora.launcher.runtime.RuntimeManager
 import com.nexora.launcher.storage.ContentTarget
@@ -30,8 +31,8 @@ data class LauncherUiState(
     val activeSection: LauncherSection = LauncherSection.VERSIONS,
     val nativeReady: Boolean = false,
     val deviceAbis: String = Build.SUPPORTED_ABIS.joinToString(", "),
-    val engineAbi: String = "unavailable",
-    val engineVersion: String = "unavailable",
+    val engineAbi: String = JavaCoreEngine.targetAbi(),
+    val engineVersion: String = JavaCoreEngine.ENGINE_VERSION,
     val statusText: String = "",
     val outputText: String = "",
     val isBusy: Boolean = false,
@@ -47,21 +48,21 @@ class LauncherViewModel : ViewModel() {
     val state: StateFlow<LauncherUiState> = _state.asStateFlow()
 
     fun bootstrap(initResponse: String) {
-        val ready = NativeBridge.isReady()
-        val abi = if (ready) NativeBridge.nativeGetTargetAbi() else "native_missing"
-        val version = if (ready) NativeBridge.nativeGetEngineVersion() else "unavailable"
-        val initialOutput = if (ready) {
-            initResponse.ifBlank { "{\"status\":\"ready\"}" }
+        val rendererReady = NativeBridge.isJavaEngineReady()
+        val abi = JavaCoreEngine.targetAbi()
+        val version = JavaCoreEngine.ENGINE_VERSION
+        val status = if (rendererReady) {
+            "Java Engine Natif active ($abi)"
         } else {
-            "Native libraries not loaded: ${NativeBridge.loadError ?: "unknown error"}"
+            "Java Engine active (EGL renderer bridge pending: ${NativeBridge.loadError ?: "unknown"})"
         }
 
         _state.value = _state.value.copy(
-            nativeReady = ready,
+            nativeReady = rendererReady,
             engineAbi = abi,
             engineVersion = version,
-            statusText = if (ready) "Rust & C++ native bridge active ($abi)" else "Native bridge unavailable",
-            outputText = initialOutput
+            statusText = status,
+            outputText = initResponse.ifBlank { "{\"status\":\"ready\",\"engine\":\"java-native\"}" }
         )
     }
 
@@ -79,33 +80,33 @@ class LauncherViewModel : ViewModel() {
     }
 
     fun loadVersionManagerSnapshot(forceRefresh: Boolean = false) {
-        runNativeTask("Loading official Mojang Version Manager snapshot...") {
+        runEngineTask("Loading official Mojang Version Manager snapshot...") {
             versionManager.getSnapshot(forceRefresh)
         }
     }
 
     fun installMinecraftVersion(versionId: String) {
-        runNativeTask("Queueing official Mojang install for Minecraft $versionId...") {
+        runEngineTask("Preparing official Mojang install for Minecraft $versionId...") {
             versionManager.installVersion(versionId)
         }
     }
 
     fun verifyOrRepairMinecraftVersion(versionId: String, repair: Boolean) {
         val action = if (repair) "Verifying & repairing" else "Verifying SHA-1 integrity of"
-        runNativeTask("$action Minecraft $versionId...") {
+        runEngineTask("$action Minecraft $versionId...") {
             if (repair) versionManager.repairVersion(versionId) else versionManager.verifyVersion(versionId)
         }
     }
 
     fun createInstance(name: String, versionId: String, runtimeId: String = "") {
-        runNativeTask("Creating instance '$name' for Minecraft $versionId...") {
+        runEngineTask("Creating isolated instance '$name' for Minecraft $versionId...") {
             val maxRam = if (_state.value.engineAbi == "armeabi-v7a") 1024 else 2048
             versionManager.createInstance(name, versionId, runtimeId, maxRam)
         }
     }
 
     fun deleteInstance(instanceId: String) {
-        runNativeTask("Deleting instance '$instanceId'...") {
+        runEngineTask("Deleting instance '$instanceId'...") {
             versionManager.deleteInstance(instanceId)
         }
     }
@@ -114,7 +115,7 @@ class LauncherViewModel : ViewModel() {
         instanceId: String,
         requiresOfficialEntitlement: Boolean = false
     ) {
-        runNativeTask("Running real launch preflight for instance '$instanceId'...") {
+        runEngineTask("Running launch preflight for instance '$instanceId'...") {
             launchManager.buildPreflight(
                 instanceId = instanceId,
                 runtimeId = _state.value.selectedRuntimeId,
@@ -127,7 +128,7 @@ class LauncherViewModel : ViewModel() {
         instanceId: String,
         requiresOfficialEntitlement: Boolean = false
     ) {
-        runNativeTask("Starting real Minecraft Java JVM for instance '$instanceId'...") {
+        runEngineTask("Starting Minecraft Java JVM for instance '$instanceId'...") {
             launchManager.launchInstance(
                 instanceId = instanceId,
                 runtimeId = _state.value.selectedRuntimeId,
@@ -137,19 +138,19 @@ class LauncherViewModel : ViewModel() {
     }
 
     fun stopMinecraftInstance() {
-        runNativeTask("Sending graceful System.exit(0) stop request...") {
+        runEngineTask("Sending graceful stop request...") {
             """{"stopRequested":${launchManager.stopGracefully()}}"""
         }
     }
 
     fun forceStopMinecraftInstance() {
-        runNativeTask("Force-stopping Minecraft process...") {
+        runEngineTask("Force-stopping Minecraft process...") {
             """{"forceStopped":${launchManager.forceStop()}}"""
         }
     }
 
     fun pollMinecraftProcess() {
-        runNativeTask("Polling JVM process status and stdout/stderr pipes...") {
+        runEngineTask("Polling JVM process status and logs...") {
             val status = launchManager.getStatus()
             val logs = launchManager.pollNewLogs()
             "--- Process Status ---\n$status\n\n--- Process Logs ---\n$logs"
@@ -162,36 +163,36 @@ class LauncherViewModel : ViewModel() {
 
     fun loadRuntimeCatalog() {
         _state.value = _state.value.copy(activeContentTarget = ContentTarget.JAVA_RUNTIME)
-        runNativeTask("Loading legal OpenJDK runtime catalog & compatibility matrix...") {
+        runEngineTask("Loading Android OpenJDK runtime catalog & compatibility matrix...") {
             val catalog = runtimeManager.listCatalog()
             val installed = runtimeManager.listInstalledRuntimes()
             val rec116 = runtimeManager.resolveForMinecraft("1.16.5")
             val rec1204 = runtimeManager.resolveForMinecraft("1.20.4")
             val rec1214 = runtimeManager.resolveForMinecraft("1.21.4")
-            "--- Legal Runtime Catalog ---\n$catalog\n\n--- Installed Runtimes ---\n$installed\n\n--- Compatibility Checks ---\nMC 1.16.5: $rec116\nMC 1.20.4: $rec1204\nMC 1.21.4: $rec1214"
+            "--- Java Runtime Catalog ---\n$catalog\n\n--- Installed Runtimes ---\n$installed\n\n--- Compatibility Checks ---\nMC 1.16.5: $rec116\nMC 1.20.4: $rec1204\nMC 1.21.4: $rec1214"
         }
     }
 
     fun verifySelectedRuntime(runtimeId: String = _state.value.selectedRuntimeId) {
-        runNativeTask("Verifying runtime '$runtimeId' (ELF, JNI, libjvm.so, SHA-256)...") {
+        runEngineTask("Verifying runtime '$runtimeId' (ELF ABI & libjvm.so)...") {
             runtimeManager.verify(runtimeId)
         }
     }
 
     fun setDefaultRuntime(runtimeId: String = _state.value.selectedRuntimeId) {
-        runNativeTask("Setting '$runtimeId' as default runtime...") {
+        runEngineTask("Setting '$runtimeId' as default runtime...") {
             runtimeManager.setDefault(runtimeId)
         }
     }
 
     fun deleteSelectedRuntime(runtimeId: String = _state.value.selectedRuntimeId) {
-        runNativeTask("Deleting runtime '$runtimeId'...") {
+        runEngineTask("Deleting runtime '$runtimeId'...") {
             runtimeManager.delete(runtimeId)
         }
     }
 
     fun testSelectedRuntimeJvm(runtimeId: String = _state.value.selectedRuntimeId) {
-        runNativeTask("Booting real JVM for '$runtimeId' via dlopen(libjvm.so)...") {
+        runEngineTask("Booting real JVM for '$runtimeId' via dlopen(libjvm.so)...") {
             val maxHeap = if (_state.value.engineAbi == "armeabi-v7a") 512 else 768
             runtimeManager.runLiveJvmTest(
                 runtimeId = runtimeId,
@@ -202,22 +203,22 @@ class LauncherViewModel : ViewModel() {
     }
 
     fun loadVersions(forceRefresh: Boolean, filter: String) {
-        runNativeTask("Fetching Mojang version_manifest_v2.json ($filter)...") {
-            NativeBridge.nativeFetchVersionManifest(forceRefresh, filter)
+        runEngineTask("Fetching Mojang version_manifest_v2.json ($filter)...") {
+            JavaCoreEngine.fetchVersionManifest(forceRefresh, filter)
         }
     }
 
     fun enqueueManifestCacheDownload(url: String, storageManager: StorageManager) {
-        runNativeTask("Enqueueing HTTPS download task...") {
+        runEngineTask("Enqueueing HTTPS download task...") {
             val dest = "${storageManager.cacheDir.absolutePath}/downloads/manual_artifact.json"
-            val req = """{"url":"$url","destination":"$dest","max_retries":3,"use_cache":true}"""
-            NativeBridge.nativeEnqueueDownload(req)
+            val req = """{"url":"$url","destination":"$dest"}"""
+            JavaCoreEngine.enqueueDownload(req)
         }
     }
 
     fun refreshDownloads() {
-        runNativeTask("Reading download queue...") {
-            NativeBridge.nativeGetDownloadQueue()
+        runEngineTask("Reading download queue...") {
+            JavaCoreEngine.getDownloadQueue()
         }
     }
 
@@ -230,8 +231,8 @@ class LauncherViewModel : ViewModel() {
             else -> ContentTarget.JAVA_RUNTIME
         }
         _state.value = _state.value.copy(activeContentTarget = target)
-        runNativeTask("Scanning $category in scoped storage...") {
-            NativeBridge.nativeScanContent(category)
+        runEngineTask("Scanning $category in scoped storage...") {
+            JavaCoreEngine.scanContent(category)
         }
     }
 
@@ -258,73 +259,70 @@ class LauncherViewModel : ViewModel() {
     }
 
     fun probeGraphics() {
-        runNativeTask("Probing Android EGL / OpenGL ES capabilities...") {
-            val caps = NativeBridge.nativeProbeGraphicsCaps()
-            val backends = NativeBridge.nativeGetRenderers()
+        runEngineTask("Probing Android EGL / OpenGL ES capabilities...") {
+            val caps = if (NativeBridge.isJavaEngineReady()) {
+                NativeBridge.nativeProbeGraphicsCaps()
+            } else {
+                """{"ok":false,"error":"libnexora_renderer.so not loaded"}"""
+            }
+            val backends = JavaCoreEngine.listRendererCatalog()
             "--- EGL / GLES Hardware Probe ---\n$caps\n\n--- Registered Renderer Backends ---\n$backends"
         }
     }
 
     fun refreshAccounts() {
-        runNativeTask("Loading separated Offline & Microsoft accounts...") {
-            val offline = NativeBridge.nativeListOfflineAccounts()
-            val microsoft = NativeBridge.nativeListMicrosoftAccounts()
-            val active = NativeBridge.nativeGetActiveAccount()
+        runEngineTask("Loading separated Offline & Microsoft accounts...") {
+            val offline = JavaCoreEngine.listOfflineAccounts()
+            val microsoft = JavaCoreEngine.listMicrosoftAccounts()
+            val active = JavaCoreEngine.getActiveAccount()
             "--- Active Account ---\n$active\n\n--- Microsoft Accounts (microsoft_accounts.json) ---\n$microsoft\n\n--- Offline Accounts (offline_accounts.json) ---\n$offline"
         }
     }
 
     fun addOfflineAccount(username: String) {
-        runNativeTask("Creating offline profile '$username' (local-only, no entitlement)...") {
-            NativeBridge.nativeAddOfflineAccount(username)
+        runEngineTask("Creating offline profile '$username'...") {
+            JavaCoreEngine.addOfflineAccount(username)
         }
     }
 
     fun editOfflineAccount(currentUuid: String, newUsername: String) {
-        runNativeTask("Renaming offline profile to '$newUsername'...") {
-            NativeBridge.nativeEditOfflineAccount(currentUuid, newUsername)
+        runEngineTask("Renaming offline profile to '$newUsername'...") {
+            JavaCoreEngine.editOfflineAccount(currentUuid, newUsername)
         }
     }
 
     fun switchAccount(uuid: String) {
-        runNativeTask("Switching active account...") {
-            NativeBridge.nativeSwitchAccount(uuid)
+        runEngineTask("Switching active account...") {
+            JavaCoreEngine.switchAccount(uuid)
         }
     }
 
     fun removeAccount(uuid: String) {
-        runNativeTask("Removing account...") {
-            val removed = NativeBridge.nativeRemoveAccount(uuid)
+        runEngineTask("Removing account...") {
+            val removed = JavaCoreEngine.removeAccount(uuid)
             """{"removed":$removed,"uuid":"$uuid"}"""
         }
     }
 
     fun checkOfflineServerAccess(uuid: String, serverOnlineMode: Boolean) {
-        runNativeTask("Checking server access policy...") {
-            NativeBridge.nativeCheckServerAccess(uuid, serverOnlineMode)
+        runEngineTask("Checking server access policy...") {
+            JavaCoreEngine.checkServerAccess(uuid, serverOnlineMode)
         }
     }
 
     fun startMicrosoftLogin(clientId: String) {
-        runNativeTask("Starting Microsoft OAuth2 Device Code login...") {
-            NativeBridge.nativeStartMicrosoftDeviceCode(clientId)
+        runEngineTask("Starting Microsoft OAuth2 Device Code login...") {
+            JavaCoreEngine.startMicrosoftDeviceCode(clientId)
         }
     }
 
     fun refreshLogs() {
-        runNativeTask("Loading recent engine logs...") {
-            NativeBridge.nativeGetRecentLogs(100)
+        runEngineTask("Loading recent Java Engine logs...") {
+            JavaCoreEngine.getRecentLogs(100)
         }
     }
 
-    private fun runNativeTask(label: String, block: () -> String) {
-        if (!NativeBridge.isReady()) {
-            _state.value = _state.value.copy(
-                statusText = "Native bridge unavailable",
-                outputText = "Native libraries failed to load: ${NativeBridge.loadError}"
-            )
-            return
-        }
+    private fun runEngineTask(label: String, block: () -> String) {
         viewModelScope.launch(Dispatchers.IO) {
             _state.value = _state.value.copy(isBusy = true, statusText = label)
             runCatching(block).onSuccess { result ->
@@ -337,7 +335,7 @@ class LauncherViewModel : ViewModel() {
                 _state.value = _state.value.copy(
                     isBusy = false,
                     statusText = "Error",
-                    outputText = err.message ?: "Native call failed"
+                    outputText = err.message ?: "Java Engine call failed"
                 )
             }
         }

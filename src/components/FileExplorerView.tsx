@@ -11,8 +11,7 @@ interface FileExplorerViewProps {
 
 const LAYER_FILTERS: Array<{ id: 'all' | FileLayer; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'rust', label: 'Rust' },
-  { id: 'android', label: 'Android' },
+  { id: 'android', label: 'Android (Java/Kotlin)' },
   { id: 'native', label: 'Native C++' },
   { id: 'build', label: 'Build & CI' },
   { id: 'docs', label: 'Docs' },

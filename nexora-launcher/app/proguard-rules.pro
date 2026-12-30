@@ -1,6 +1,6 @@
 # Nexora Java Launcher — ProGuard / R8 Release Rules
 
-# Keep JNI bridge methods and entry points intact for Rust and C++ native libraries
+# Keep JNI bridge methods and entry points intact for Java Engine and C++ renderer native bridge
 -keep class com.nexora.launcher.bridge.NativeBridge {
     native <methods>;
     public static <methods>;
