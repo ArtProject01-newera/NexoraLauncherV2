@@ -1,5 +1,6 @@
 package com.nexora.launcher.javaengine
 
+import android.util.Log
 import com.nexora.launcher.bridge.NativeBridge
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +20,10 @@ class JavaGameLaunchManager(
     private val runtimeManager: JavaRuntimeManager,
     private val instanceManager: JavaInstanceManager
 ) {
+    companion object {
+        private const val TAG = "NexoraLaunchArgs"
+    }
+
     private var lastLogCursor: Long = 0L
 
     fun buildPreflight(
@@ -65,10 +70,13 @@ class JavaGameLaunchManager(
             return failPreflight(blocking, checks)
         }
 
-        val versionMeta = runCatching { JSONObject(versionJsonFile.readText()) }.getOrNull()
+        val versionsRoot = File(minecraftRoot, "versions")
+        val versionMeta = runCatching {
+            MinecraftDownloadEngine.loadAndMergeLocalVersionJson(versionsRoot, instance.versionId)
+        }.getOrNull()
         if (versionMeta == null) {
-            blocking.put("Missing Libraries: Corrupted version JSON for ${instance.versionId}.")
-            checks.put(checkItem("Minecraft ${instance.versionId} JSON", "fail", "Unable to parse Mojang version JSON."))
+            blocking.put("Missing Libraries: Corrupted version JSON or circular inheritsFrom for ${instance.versionId}.")
+            checks.put(checkItem("Minecraft ${instance.versionId} JSON", "fail", "Unable to parse or merge Mojang version JSON."))
             return failPreflight(blocking, checks)
         }
 
@@ -280,86 +288,157 @@ class JavaGameLaunchManager(
             }
         }
 
-        // Account check using pure JavaCoreEngine separated account store
+        // Account check using pure JavaCoreEngine separated account store + Keystore vault
         var playerName = "Player"
         var playerUuid = "00000000-0000-3000-8000-000000000000"
         var userType = "legacy"
         var accessToken = "0"
         if (JavaCoreEngine.isInitialized()) {
             runCatching {
-                val activeRaw = JavaCoreEngine.getActiveAccount()
-                if (activeRaw.isNotBlank() && activeRaw != "null") {
-                    val accObj = JSONObject(activeRaw)
-                    playerName = accObj.optString("username", playerName)
-                    playerUuid = accObj.optString("uuid", playerUuid)
+                val targetRaw = if (!accountUuid.isNullOrBlank()) {
+                    JavaCoreEngine.getAccountByUuid(accountUuid)
+                } else {
+                    JavaCoreEngine.getActiveAccount()
+                }
+                if (targetRaw.isBlank() || targetRaw == "null") {
+                    val missingDetail = if (!accountUuid.isNullOrBlank()) {
+                        "Selected account UUID '$accountUuid' was not found."
+                    } else {
+                        "Select Microsoft or Offline account first."
+                    }
+                    blocking.put("Authentication Error: $missingDetail")
+                    checks.put(checkItem("Player account", "fail", missingDetail))
+                } else {
+                    val accObj = JSONObject(targetRaw)
+                    playerName = accObj.optString("username", "").trim()
+                    playerUuid = accObj.optString("uuid", "").trim()
                     val isMs = accObj.optString("accountType").equals("MICROSOFT", ignoreCase = true)
                     userType = if (isMs) "msa" else "legacy"
-                    accessToken = accObj.optString("accessToken", accessToken)
-                    if (requiresOfficialEntitlement && !isMs) {
-                        blocking.put("Authentication Error: Official Microsoft account required for this launch mode.")
-                        checks.put(checkItem("Player account", "fail", "Offline profile cannot join online-mode servers."))
+
+                    if (playerName.isBlank() || playerUuid.isBlank()) {
+                        blocking.put("Authentication Error: Stored account record is missing username or UUID.")
+                        checks.put(checkItem("Player account", "fail", "Corrupted account metadata."))
+                    } else if (isMs) {
+                        val permJson = JSONObject(JavaCoreEngine.checkLaunchPermission(playerUuid, requiresOfficialEntitlement))
+                        if (!permJson.optBoolean("allowed", false)) {
+                            val reason = permJson.optString("reason", "Microsoft authentication required.")
+                            blocking.put("Authentication Error: $reason")
+                            checks.put(checkItem("Player account ($playerName)", "fail", reason))
+                        } else {
+                            val realToken = JavaCoreEngine.getDecryptedMicrosoftToken(playerUuid)
+                            if (realToken.isNullOrBlank()) {
+                                val msg = "Microsoft access token is missing or expired in Keystore vault. Sign in again."
+                                blocking.put("Authentication Error: $msg")
+                                checks.put(checkItem("Player account ($playerName)", "fail", msg))
+                            } else {
+                                accessToken = realToken
+                                checks.put(checkItem("Player account", "pass", "$playerName (msa, verified)"))
+                            }
+                        }
                     } else {
-                        checks.put(checkItem("Player account", "pass", "$playerName ($userType)"))
+                        if (requiresOfficialEntitlement) {
+                            blocking.put("Authentication Error: Official Microsoft account required for this launch mode.")
+                            checks.put(checkItem("Player account", "fail", "Offline profile cannot join online-mode servers."))
+                        } else {
+                            accessToken = accObj.optString("accessToken", "local-offline-$playerUuid")
+                            checks.put(checkItem("Player account", "pass", "$playerName (offline)"))
+                        }
                     }
-                } else {
-                    blocking.put("Authentication Error: No active player account selected.")
-                    checks.put(checkItem("Player account", "fail", "Select Microsoft or Offline account first."))
                 }
-            }.onFailure {
-                checks.put(checkItem("Player account", "pass", "Local profile ($accountUuid)"))
+            }.onFailure { err ->
+                val msg = JavaCoreEngine.redactSensitiveToken(err.message ?: "Account verification error.")
+                blocking.put("Authentication Error: $msg")
+                checks.put(checkItem("Player account", "fail", msg))
             }
         } else {
-            checks.put(checkItem("Player account", "pass", "Account check deferred to native Android host."))
+            blocking.put("Authentication Error: JavaCoreEngine is not initialized yet.")
+            checks.put(checkItem("Player account", "fail", "Initialize JavaCoreEngine before launching."))
         }
 
         // Graphics renderer check
         val chosenRenderer = rendererId?.takeIf { it.isNotBlank() && it != "auto" }
             ?: instance.rendererId.takeIf { it != "auto" }
             ?: "gl4es"
-        val envObj = JSONObject()
-            .put("JAVA_HOME", rtSpec.javaHome.absolutePath)
-            .put("LD_LIBRARY_PATH", rtSpec.ldLibraryPath)
-            .put("NEXORA_GAME_DIR", instance.gameDir.absolutePath)
-            .put("ALSOFT_DRIVERS", "opensl")
-        if (chosenRenderer == "gl4es") {
-            envObj.put("LIBGL_ES", "2")
-        }
 
         if (!NativeBridge.isJavaEngineReady()) {
             blocking.put("Native Loading Error: libnexora_renderer.so is not loaded.")
             checks.put(checkItem("OpenGL ES renderer", "fail", "Native graphics bridge unavailable."))
         } else {
-            checks.put(checkItem("OpenGL ES renderer ($chosenRenderer)", "pass", "Ready for SurfaceView EGL binding."))
+            val renStatus = runCatching { JSONObject(NativeBridge.safeGetRendererStatus()) }.getOrNull()
+            val surfaceOk = renStatus?.optBoolean("surfaceAttached", false) ?: false
+            val ctxOk = renStatus?.optBoolean("contextActive", false) ?: false
+            val renActive = renStatus?.optBoolean("rendererActive", false) ?: false
+            val frames = renStatus?.optInt("framesPresented", 0) ?: 0
+            val detail = when {
+                renActive -> "Active EGL context + surface ($frames frames presented)."
+                surfaceOk && ctxOk -> "EGL surface & context bound (waiting for first frame swap)."
+                else -> "Native bridge ready; waiting for SurfaceView EGL attachment & first frame."
+            }
+            checks.put(checkItem("OpenGL ES renderer ($chosenRenderer)", "pass", detail))
         }
 
         val combinedExtraArgs = listOf(instance.extraJvmArgs, extraJvmArgs).filter { it.isNotBlank() }.joinToString(" ")
-        val jvmArgsArr = JSONArray()
-        runtimeManager.buildJvmArgs(rtSpec, instance.maxMemoryMb, nativesDir, combinedExtraArgs, abi).forEach {
-            jvmArgsArr.put(it)
-        }
-        if (loggingJvmArg != null) {
-            jvmArgsArr.put(loggingJvmArg)
-        }
-        loaderProfile.extraJvmArgs.forEach { jvmArgsArr.put(it) }
-
         val assetsDir = File(minecraftRoot, "assets")
-        val gameArgsArr = JSONArray()
-            .put("--username").put(playerName)
-            .put("--version").put(instance.versionId)
-            .put("--gameDir").put(instance.gameDir.absolutePath)
-            .put("--assetsDir").put(assetsDir.absolutePath)
-            .put("--assetIndex").put(assetIndexId)
-            .put("--uuid").put(playerUuid)
-            .put("--accessToken").put(accessToken)
-            .put("--userType").put(userType)
-            .put("--versionType").put(versionMeta.optString("type", "release"))
-            .put("--width").put(width.coerceAtLeast(320).toString())
-            .put("--height").put(height.coerceAtLeast(240).toString())
-        loaderProfile.extraGameArgs.forEach { gameArgsArr.put(it) }
+
+        val built = MinecraftArgumentBuilder.build(
+            LaunchArgInput(
+                versionMeta = versionMeta,
+                versionId = instance.versionId,
+                mainClass = loaderProfile.mainClass,
+                versionType = versionMeta.optString("type", "release"),
+                gameDir = instance.gameDir,
+                assetsDir = assetsDir,
+                assetIndexId = assetIndexId,
+                librariesDir = librariesDir,
+                nativesDir = nativesDir,
+                clientJar = clientJarFile,
+                classpathEntries = classpathEntries,
+                javaHome = rtSpec.javaHome,
+                javaMajor = rtSpec.majorVersion,
+                ldLibraryPath = rtSpec.ldLibraryPath,
+                abi = abi,
+                username = playerName,
+                uuid = playerUuid,
+                accessToken = accessToken,
+                userType = userType,
+                width = width,
+                height = height,
+                requestedMemoryMb = instance.maxMemoryMb,
+                loggingJvmArg = loggingJvmArg,
+                rendererId = chosenRenderer,
+                extraJvmArgsRaw = combinedExtraArgs,
+                loaderJvmArgs = loaderProfile.extraJvmArgs,
+                loaderGameArgs = loaderProfile.extraGameArgs
+            )
+        )
+
+        val jvmArgsArr = JSONArray().apply { built.jvmArgs.forEach { put(it) } }
+        val gameArgsArr = JSONArray().apply { built.gameArgs.forEach { put(it) } }
+        val envObj = JSONObject().apply { built.envVars.forEach { (k, v) -> put(k, v) } }
+        val warningsArr = JSONArray().apply { built.warnings.forEach { put(it) } }
+
+        val memInfoObj = JSONObject()
+            .put("requested_mb", built.memoryInfo.requestedMb)
+            .put("allocated_mb", built.memoryInfo.allocatedMb)
+            .put("min_mb", built.memoryInfo.minMb)
+            .put("device_total_mb", built.memoryInfo.deviceTotalMb)
+            .put("device_available_mb", built.memoryInfo.deviceAvailableMb)
+            .put("abi_cap_mb", built.memoryInfo.abiCapMb)
+            .put("clamped", built.memoryInfo.clamped)
+            .put("reason", built.memoryInfo.reason ?: JSONObject.NULL)
 
         val lwjglObj = JSONObject()
             .put("opengl_library", "libGL.so.1")
             .put("openal_library", "libopenal.so")
+
+        checks.put(
+            checkItem(
+                "Launch arguments (${built.argsFormat})",
+                "pass",
+                "JVM=${built.jvmArgs.size}, Game=${built.gameArgs.size}, RAM=${built.memoryInfo.allocatedMb}MB/${if (built.memoryInfo.deviceTotalMb > 0) "${built.memoryInfo.deviceTotalMb}MB" else "${built.memoryInfo.abiCapMb}MB cap"}" +
+                    if (built.warnings.isNotEmpty()) " (${built.warnings.size} peringatan)" else ""
+            )
+        )
 
         val config = JSONObject()
             .put("engine", "java_native")
@@ -367,19 +446,24 @@ class JavaGameLaunchManager(
             .put("instance_name", instance.name)
             .put("version_id", instance.versionId)
             .put("mod_loader", loaderProfile.loader)
+            .put("args_format", built.argsFormat)
             .put("libjvm_path", rtSpec.libjvmFile.absolutePath)
             .put("java_home", rtSpec.javaHome.absolutePath)
             .put("ld_library_path", rtSpec.ldLibraryPath)
             .put("game_dir", instance.gameDir.absolutePath)
-            .put("main_class", loaderProfile.mainClass)
-            .put("classpath", classpathEntries.joinToString(":"))
+            .put("assets_dir", assetsDir.absolutePath)
+            .put("main_class", built.mainClass)
+            .put("classpath", built.classpath)
             .put("natives_dir", nativesDir.absolutePath)
             .put("lwjgl", lwjglObj)
             .put("jvm_args", jvmArgsArr)
             .put("game_args", gameArgsArr)
             .put("env_vars", envObj)
-            .put("resolution_width", width.coerceAtLeast(320))
-            .put("resolution_height", height.coerceAtLeast(240))
+            .put("memory_info", memInfoObj)
+            .put("command_preview", built.redactedCommandPreview)
+            .put("args_warnings", warningsArr)
+            .put("resolution_width", width.coerceIn(320, 3840))
+            .put("resolution_height", height.coerceIn(240, 2160))
 
         return JSONObject()
             .put("ok", true)
@@ -420,6 +504,8 @@ class JavaGameLaunchManager(
         val root = JSONObject(preflightRaw)
         val report = root.getJSONObject("data")
         if (!report.optBoolean("ready_to_launch", false)) {
+            val reasons = report.optJSONArray("blocking_reasons")?.toString() ?: "[]"
+            Log.w(TAG, "Launch blocked for instance=$instanceId: ${MinecraftArgumentBuilder.redactText(reasons)}")
             return preflightRaw
         }
 
@@ -431,15 +517,35 @@ class JavaGameLaunchManager(
         val envObj = cfg.getJSONObject("env_vars")
         val envKeys = mutableListOf<String>()
         val envVals = mutableListOf<String>()
+        val envMap = linkedMapOf<String, String>()
         val keysIter = envObj.keys()
         while (keysIter.hasNext()) {
             val k = keysIter.next()
+            val v = envObj.optString(k, "")
             envKeys.add(k)
-            envVals.add(envObj.optString(k, ""))
+            envVals.add(v)
+            envMap[k] = v
+        }
+
+        // Safe redacted launch diagnostics log (never logs raw tokens or secrets)
+        val redactedCmd = cfg.optString("command_preview", "")
+        val redactedEnv = MinecraftArgumentBuilder.redactEnv(envMap)
+        val format = cfg.optString("args_format", "unknown")
+        Log.i(
+            TAG,
+            "Launching MC ${cfg.optString("version_id")} [format=$format, mainClass=${cfg.optString("main_class")}, jvm=${jvmArgs.size}, game=${gameArgs.size}]"
+        )
+        Log.i(TAG, "Command (redacted): $redactedCmd")
+        Log.i(TAG, "Env (redacted): $redactedEnv")
+        val warningsArr = cfg.optJSONArray("args_warnings")
+        if (warningsArr != null && warningsArr.length() > 0) {
+            for (i in 0 until warningsArr.length()) {
+                Log.w(TAG, "Arg warning: ${MinecraftArgumentBuilder.redactText(warningsArr.optString(i))}")
+            }
         }
 
         lastLogCursor = 0L
-        return NativeBridge.nativeLaunchMinecraft(
+        val launchRes = NativeBridge.safeLaunchMinecraft(
             instanceId = cfg.getString("instance_id"),
             versionId = cfg.getString("version_id"),
             libjvmPath = cfg.getString("libjvm_path"),
@@ -458,16 +564,24 @@ class JavaGameLaunchManager(
             width = cfg.getInt("resolution_width"),
             height = cfg.getInt("resolution_height")
         )
+        runCatching {
+            val parsed = JSONObject(launchRes)
+            if (!parsed.optBoolean("started", false)) {
+                val err = MinecraftArgumentBuilder.redactText(parsed.optString("error", "Unknown launch error"))
+                Log.e(TAG, "nativeLaunchMinecraft failed for ${cfg.optString("version_id")}: $err")
+            }
+        }
+        return launchRes
     }
 
-    fun stopGracefully(): Boolean = NativeBridge.nativeStopMinecraft()
+    fun stopGracefully(): Boolean = NativeBridge.safeStopMinecraft()
 
-    fun forceStop(): Boolean = NativeBridge.nativeForceStopMinecraft()
+    fun forceStop(): Boolean = NativeBridge.safeForceStopMinecraft()
 
-    fun getStatus(): String = NativeBridge.nativeGetProcessStatus()
+    fun getStatus(): String = NativeBridge.safeGetProcessStatus()
 
     fun pollNewLogs(): String {
-        val raw = NativeBridge.nativeReadProcessLogs(lastLogCursor)
+        val raw = NativeBridge.safeReadProcessLogs(lastLogCursor)
         runCatching {
             val obj = JSONObject(raw)
             lastLogCursor = obj.optLong("nextLine", lastLogCursor)

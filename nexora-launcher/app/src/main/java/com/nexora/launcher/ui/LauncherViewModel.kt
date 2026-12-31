@@ -260,11 +260,7 @@ class LauncherViewModel : ViewModel() {
 
     fun probeGraphics() {
         runEngineTask("Probing Android EGL / OpenGL ES capabilities...") {
-            val caps = if (NativeBridge.isJavaEngineReady()) {
-                NativeBridge.nativeProbeGraphicsCaps()
-            } else {
-                """{"ok":false,"error":"libnexora_renderer.so not loaded"}"""
-            }
+            val caps = NativeBridge.safeProbeGraphicsCaps()
             val backends = JavaCoreEngine.listRendererCatalog()
             "--- EGL / GLES Hardware Probe ---\n$caps\n\n--- Registered Renderer Backends ---\n$backends"
         }

@@ -10,6 +10,7 @@ enum class AccountType {
 enum class AuthenticationStatus(val label: String) {
     OFFLINE("Offline"),
     AUTHENTICATED("Authenticated"),
+    EXPIRED("Expired"),
     ENTITLEMENT_MISSING("Entitlement Missing"),
     SIGNED_OUT("Signed Out")
 }
@@ -24,6 +25,7 @@ data class AccountLaunchCheck(
  * Kotlin facade over pure JavaCoreEngine separated account stores:
  * - Offline profiles live solely in `accounts/offline_accounts.json`.
  * - Microsoft account metadata lives solely in `accounts/microsoft_accounts.json`.
+ * - Microsoft tokens are encrypted with Android KeyStore AES-256-GCM in `accounts/microsoft_token_vault.enc`.
  */
 class AccountRepository {
 
@@ -32,6 +34,8 @@ class AccountRepository {
     fun listOfflineAccounts(): String = JavaCoreEngine.listOfflineAccounts()
 
     fun listMicrosoftAccounts(): String = JavaCoreEngine.listMicrosoftAccounts()
+
+    fun getAccountByUuid(uuid: String): String = JavaCoreEngine.getAccountByUuid(uuid)
 
     fun getActiveAccount(): String = JavaCoreEngine.getActiveAccount()
 
@@ -61,6 +65,18 @@ class AccountRepository {
     fun completeMicrosoftAuth(clientId: String, deviceCode: String): String =
         JavaCoreEngine.completeMicrosoftAuth(clientId, deviceCode)
 
+    fun completeMicrosoftFullAuth(
+        msaAccessToken: String,
+        msaRefreshToken: String?,
+        expiresInSec: Long
+    ): String = JavaCoreEngine.completeMicrosoftFullAuth(msaAccessToken, msaRefreshToken, expiresInSec)
+
+    fun validateOrRefreshMicrosoftSession(uuid: String, clientId: String): String =
+        JavaCoreEngine.validateOrRefreshMicrosoftSession(uuid, clientId)
+
+    fun logoutMicrosoftAccount(uuid: String): String =
+        JavaCoreEngine.logoutMicrosoftAccount(uuid)
+
     companion object {
         private val MINECRAFT_USERNAME_REGEX = Regex("^[A-Za-z0-9_]{3,16}$")
 
@@ -81,5 +97,11 @@ class AccountRepository {
         fun computeOfflineUuid(username: String): String = JavaCoreEngine.computeOfflineUuid(username)
 
         fun buildLocalOfflineToken(uuid: String): String = "local-offline-$uuid"
+
+        fun rejectOfflineTokenForMicrosoftServices(token: String) {
+            require(!token.startsWith("local-offline-")) {
+                "Offline tokens cannot be sent to Microsoft, Xbox Live, XSTS, or Minecraft official services."
+            }
+        }
     }
 }

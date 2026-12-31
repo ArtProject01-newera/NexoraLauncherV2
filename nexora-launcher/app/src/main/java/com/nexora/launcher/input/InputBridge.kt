@@ -37,18 +37,18 @@ object InputBridge {
 
     fun dispatchKeyWithSource(glfwKeycode: Int, pressed: Boolean, mods: Int, source: String, isRepeat: Boolean = false): Boolean {
         if (isRepeat && pressed) {
-            return NativeBridge.nativeSendInputKey(glfwKeycode, ACTION_REPEAT, mods)
+            return NativeBridge.safeSendInputKey(glfwKeycode, ACTION_REPEAT, mods)
         }
         val holders = keySources.getOrPut(glfwKeycode) { ConcurrentHashMap.newKeySet() }
         return if (pressed) {
             val wasEmpty = holders.isEmpty()
             holders.add(source)
-            if (wasEmpty) NativeBridge.nativeSendInputKey(glfwKeycode, ACTION_PRESS, mods) else true
+            if (wasEmpty) NativeBridge.safeSendInputKey(glfwKeycode, ACTION_PRESS, mods) else true
         } else {
             holders.remove(source)
             if (holders.isEmpty()) {
                 keySources.remove(glfwKeycode)
-                NativeBridge.nativeSendInputKey(glfwKeycode, ACTION_RELEASE, mods)
+                NativeBridge.safeSendInputKey(glfwKeycode, ACTION_RELEASE, mods)
             } else {
                 true
             }
@@ -61,7 +61,7 @@ object InputBridge {
             val wasEmpty = holders.isEmpty()
             holders.add(source)
             if (wasEmpty) {
-                NativeBridge.nativeSendInputPointer(EVENT_MOUSE_BUTTON, glfwButton, ACTION_PRESS, x, y)
+                NativeBridge.safeSendInputPointer(EVENT_MOUSE_BUTTON, glfwButton, ACTION_PRESS, x, y)
             } else {
                 true
             }
@@ -69,7 +69,7 @@ object InputBridge {
             holders.remove(source)
             if (holders.isEmpty()) {
                 mouseSources.remove(glfwButton)
-                NativeBridge.nativeSendInputPointer(EVENT_MOUSE_BUTTON, glfwButton, ACTION_RELEASE, x, y)
+                NativeBridge.safeSendInputPointer(EVENT_MOUSE_BUTTON, glfwButton, ACTION_RELEASE, x, y)
             } else {
                 true
             }
@@ -77,11 +77,11 @@ object InputBridge {
     }
 
     fun dispatchScroll(hScroll: Double, vScroll: Double): Boolean =
-        NativeBridge.nativeSendInputPointer(EVENT_SCROLL, 0, ACTION_MOVE, hScroll, vScroll)
+        NativeBridge.safeSendInputPointer(EVENT_SCROLL, 0, ACTION_MOVE, hScroll, vScroll)
 
     fun dispatchRelativeLook(dx: Double, dy: Double): Boolean {
         val signedY = if (invertY) -dy else dy
-        return NativeBridge.nativeSendInputPointer(
+        return NativeBridge.safeSendInputPointer(
             EVENT_MOUSE_MOVE,
             0,
             ACTION_MOVE,
@@ -128,7 +128,7 @@ object InputBridge {
                 } else {
                     lastTouchX = event.getX(idx).toDouble()
                     lastTouchY = event.getY(idx).toDouble()
-                    NativeBridge.nativeSendInputPointer(EVENT_TOUCH, event.getPointerId(idx), ACTION_PRESS, lastTouchX, lastTouchY)
+                    NativeBridge.safeSendInputPointer(EVENT_TOUCH, event.getPointerId(idx), ACTION_PRESS, lastTouchX, lastTouchY)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
@@ -143,14 +143,14 @@ object InputBridge {
                 } else {
                     lastTouchX = Double.NaN
                     lastTouchY = Double.NaN
-                    NativeBridge.nativeSendInputPointer(EVENT_TOUCH, event.getPointerId(idx), ACTION_RELEASE, event.getX(idx).toDouble(), event.getY(idx).toDouble())
+                    NativeBridge.safeSendInputPointer(EVENT_TOUCH, event.getPointerId(idx), ACTION_RELEASE, event.getX(idx).toDouble(), event.getY(idx).toDouble())
                 }
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> {
                 val x = event.x.toDouble()
                 val y = event.y.toDouble()
                 if (isMouse) {
-                    NativeBridge.nativeSendInputPointer(EVENT_MOUSE_MOVE, 0, ACTION_MOVE, x, y)
+                    NativeBridge.safeSendInputPointer(EVENT_MOUSE_MOVE, 0, ACTION_MOVE, x, y)
                 } else if (!lastTouchX.isNaN() && !lastTouchY.isNaN()) {
                     val dx = x - lastTouchX
                     val dy = y - lastTouchY
@@ -160,7 +160,7 @@ object InputBridge {
                 } else {
                     lastTouchX = x
                     lastTouchY = y
-                    NativeBridge.nativeSendInputPointer(EVENT_TOUCH, event.getPointerId(0), ACTION_MOVE, x, y)
+                    NativeBridge.safeSendInputPointer(EVENT_TOUCH, event.getPointerId(0), ACTION_MOVE, x, y)
                 }
             }
             MotionEvent.ACTION_SCROLL -> {
@@ -170,6 +170,26 @@ object InputBridge {
             }
             else -> false
         }
+    }
+
+    /**
+     * Releases every currently held keyboard key and mouse button and clears
+     * touch tracking state. Must be called on onPause, onStop, surfaceDestroyed,
+     * and game shutdown so inputs never stay stuck across orientation/lifecycle changes.
+     */
+    fun releaseAll() {
+        val heldKeys = keySources.keys.toList()
+        for (glfwKey in heldKeys) {
+            keySources.remove(glfwKey)
+            NativeBridge.safeSendInputKey(glfwKey, ACTION_RELEASE, 0)
+        }
+        val heldButtons = mouseSources.keys.toList()
+        for (glfwBtn in heldButtons) {
+            mouseSources.remove(glfwBtn)
+            NativeBridge.safeSendInputPointer(EVENT_MOUSE_BUTTON, glfwBtn, ACTION_RELEASE, 0.0, 0.0)
+        }
+        lastTouchX = Double.NaN
+        lastTouchY = Double.NaN
     }
 
     private fun mapModifiers(metaState: Int): Int {

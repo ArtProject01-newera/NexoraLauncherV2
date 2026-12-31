@@ -67,10 +67,25 @@ object JavaModLoaderManager {
                         if (jar.exists()) libs.add(jar)
                     }
                 }
+                val jvmArgs = mutableListOf<String>()
                 val gameArgs = mutableListOf<String>()
+                val loaderArguments = parsed.optJSONObject("arguments")
+                if (loaderArguments != null) {
+                    val abi = JavaCoreEngine.targetAbi()
+                    loaderArguments.optJSONArray("jvm")?.let { arr ->
+                        jvmArgs.addAll(MinecraftArgumentBuilder.evaluateArgumentArray(arr, abi, emptyMap()))
+                    }
+                    loaderArguments.optJSONArray("game")?.let { arr ->
+                        gameArgs.addAll(MinecraftArgumentBuilder.evaluateArgumentArray(arr, abi, emptyMap()))
+                    }
+                }
+                val legacyLoaderArgs = parsed.optString("minecraftArguments", "").trim()
+                if (legacyLoaderArgs.isNotEmpty()) {
+                    gameArgs.addAll(MinecraftArgumentBuilder.tokenizeCommandLine(legacyLoaderArgs))
+                }
                 if (instance.modLoader == "forge" || instance.modLoader == "neoforge") {
                     val launchTarget = parsed.optString("launchTarget", "")
-                    if (launchTarget.isNotBlank()) {
+                    if (launchTarget.isNotBlank() && !gameArgs.contains("--launchTarget")) {
                         gameArgs.add("--launchTarget")
                         gameArgs.add(launchTarget)
                     }
@@ -80,7 +95,7 @@ object JavaModLoaderManager {
                     loaderVersion = instance.modLoaderVersion,
                     mainClass = mainClass,
                     extraLibraries = libs,
-                    extraJvmArgs = emptyList(),
+                    extraJvmArgs = jvmArgs,
                     extraGameArgs = gameArgs
                 )
             }

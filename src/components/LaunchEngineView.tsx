@@ -660,18 +660,50 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   <div className="font-mono text-white break-all">JAVA_HOME={cfg.javaHome}</div>
                   <div className="font-mono text-[#A5A5AE] break-all">libjvm={cfg.libjvmPath}</div>
                   <div className="font-mono text-[#A5A5AE] break-all">mainClass={cfg.mainClass}</div>
+                  <div className="font-mono text-[#A5A5AE]">
+                    format={cfg.argsFormat || 'modern'}
+                    {cfg.inheritsFromChain && cfg.inheritsFromChain.length > 0
+                      ? ` · inheritsFrom=${cfg.inheritsFromChain.join(' → ')}`
+                      : ''}
+                  </div>
                 </div>
                 <div className="rounded-md border border-white/10 bg-black/35 p-3 space-y-1">
-                  <div className="text-[11px] text-[#A5A5AE]">Akun &amp; LWJGL</div>
+                  <div className="text-[11px] text-[#A5A5AE]">Akun, Memori &amp; LWJGL</div>
                   <div className="text-white">
                     {cfg.account.username} · {cfg.account.accountType} · userType={cfg.account.userType}
                   </div>
                   <div className="font-mono text-[#A5A5AE] break-all">UUID={cfg.account.uuid}</div>
                   <div className="font-mono text-[#A5A5AE]">
+                    {cfg.memoryInfo
+                      ? `RAM=${cfg.memoryInfo.minMb}–${cfg.memoryInfo.allocatedMb}MB (cap ${cfg.memoryInfo.abiCapMb}MB)`
+                      : 'RAM=auto'}
+                    {` · cp=${cfg.classpathCount ?? cfg.classpathPreview.length}`}
+                  </div>
+                  <div className="font-mono text-[#A5A5AE]">
                     {cfg.rendererName} · {cfg.lwjgl.openalLibrary} (OpenSL ES)
                   </div>
                 </div>
               </div>
+
+              {cfg.argsWarnings && cfg.argsWarnings.length > 0 && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
+                  <div className="font-semibold text-amber-300">Peringatan Launch Arguments</div>
+                  {cfg.argsWarnings.map((w, i) => (
+                    <div key={i}>• {w}</div>
+                  ))}
+                </div>
+              )}
+
+              {cfg.commandPreview && (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-[#A5A5AE]">
+                    Command Line Lengkap (Token Autentikasi Disamarkan)
+                  </div>
+                  <pre className="rounded-md border border-emerald-500/20 bg-black/45 p-3 text-[11px] font-mono text-emerald-200/90 overflow-x-auto whitespace-pre-wrap break-all">
+                    {cfg.commandPreview}
+                  </pre>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div className="text-[11px] text-[#A5A5AE]">JVM Arguments ({cfg.jvmArgs.length})</div>

@@ -151,6 +151,83 @@ class MinecraftDownloadEngine(
                 key.contains("lang/id_id") ||
                 key.contains("sounds.json")
 
+        /**
+         * Offline recursive loader for `<versionId>.json` that merges `inheritsFrom`
+         * parent metadata (libraries, arguments.game, arguments.jvm, downloads, logging)
+         * without triggering network requests during launch preflight.
+         */
+        fun loadAndMergeLocalVersionJson(
+            versionsDir: File,
+            versionId: String,
+            visited: MutableSet<String> = mutableSetOf()
+        ): JSONObject {
+            val safeId = assertSafeVersionId(versionId)
+            if (!visited.add(safeId)) {
+                throw IllegalStateException("Rantai inheritsFrom melingkar terdeteksi pada $safeId")
+            }
+            val versionDir = resolveInside(versionsDir, safeId)
+            val jsonFile = resolveInside(versionDir, "$safeId.json")
+            require(jsonFile.exists()) { "Version JSON $safeId.json tidak ditemukan." }
+
+            val meta = JSONObject(jsonFile.readText(Charsets.UTF_8))
+            val parentId = meta.optString("inheritsFrom", "").trim()
+            if (parentId.isEmpty()) return meta
+
+            val parentDir = resolveInside(versionsDir, parentId)
+            val parentJsonFile = resolveInside(parentDir, "$parentId.json")
+            if (!parentJsonFile.exists()) {
+                return meta
+            }
+
+            val parentMeta = loadAndMergeLocalVersionJson(versionsDir, parentId, visited)
+            val merged = JSONObject(parentMeta.toString())
+            val keys = meta.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k != "libraries" && k != "arguments" && k != "downloads" && k != "logging") {
+                    merged.put(k, meta.get(k))
+                }
+            }
+
+            val childDownloads = meta.optJSONObject("downloads")
+            if (childDownloads != null && childDownloads.has("client")) {
+                merged.put("downloads", childDownloads)
+            }
+            val childLogging = meta.optJSONObject("logging")
+            if (childLogging?.optJSONObject("client")?.has("file") == true) {
+                merged.put("logging", childLogging)
+            }
+
+            val mergedLibs = JSONArray()
+            val parentLibs = parentMeta.optJSONArray("libraries") ?: JSONArray()
+            val childLibs = meta.optJSONArray("libraries") ?: JSONArray()
+            for (i in 0 until parentLibs.length()) mergedLibs.put(parentLibs.get(i))
+            for (i in 0 until childLibs.length()) mergedLibs.put(childLibs.get(i))
+            merged.put("libraries", mergedLibs)
+
+            val parentArgs = parentMeta.optJSONObject("arguments")
+            val childArgs = meta.optJSONObject("arguments")
+            if (parentArgs != null || childArgs != null) {
+                val mergedArgs = JSONObject()
+                for (section in listOf("game", "jvm")) {
+                    val arr = JSONArray()
+                    val pArr = parentArgs?.optJSONArray(section) ?: JSONArray()
+                    val cArr = childArgs?.optJSONArray(section) ?: JSONArray()
+                    for (i in 0 until pArr.length()) arr.put(pArr.get(i))
+                    for (i in 0 until cArr.length()) arr.put(cArr.get(i))
+                    mergedArgs.put(section, arr)
+                }
+                merged.put("arguments", mergedArgs)
+            }
+
+            val chain = parentMeta.optJSONArray("_inheritsFromChain") ?: JSONArray()
+            val nextChain = JSONArray()
+            nextChain.put(parentId)
+            for (i in 0 until chain.length()) nextChain.put(chain.get(i))
+            merged.put("_inheritsFromChain", nextChain)
+            return merged
+        }
+
         fun isDiskFullError(err: Throwable?): Boolean {
             var cur = err
             while (cur != null) {
@@ -469,16 +546,50 @@ class MinecraftDownloadEngine(
         val keys = meta.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            if (k != "libraries" && k != "arguments") {
+            if (k != "libraries" && k != "arguments" && k != "downloads" && k != "logging") {
                 merged.put(k, meta.get(k))
             }
         }
+
+        // Prefer child downloads/logging when populated, otherwise keep inherited parent values
+        val childDownloads = meta.optJSONObject("downloads")
+        if (childDownloads != null && childDownloads.has("client")) {
+            merged.put("downloads", childDownloads)
+        }
+        val childLogging = meta.optJSONObject("logging")
+        if (childLogging?.optJSONObject("client")?.has("file") == true) {
+            merged.put("logging", childLogging)
+        }
+
+        // Merge libraries (parent first, then child)
         val mergedLibs = JSONArray()
         val parentLibs = parentMeta.optJSONArray("libraries") ?: JSONArray()
         val childLibs = meta.optJSONArray("libraries") ?: JSONArray()
         for (i in 0 until parentLibs.length()) mergedLibs.put(parentLibs.get(i))
         for (i in 0 until childLibs.length()) mergedLibs.put(childLibs.get(i))
         merged.put("libraries", mergedLibs)
+
+        // Merge arguments.game and arguments.jvm
+        val parentArgs = parentMeta.optJSONObject("arguments")
+        val childArgs = meta.optJSONObject("arguments")
+        if (parentArgs != null || childArgs != null) {
+            val mergedArgs = JSONObject()
+            for (section in listOf("game", "jvm")) {
+                val arr = JSONArray()
+                val pArr = parentArgs?.optJSONArray(section) ?: JSONArray()
+                val cArr = childArgs?.optJSONArray(section) ?: JSONArray()
+                for (i in 0 until pArr.length()) arr.put(pArr.get(i))
+                for (i in 0 until cArr.length()) arr.put(cArr.get(i))
+                mergedArgs.put(section, arr)
+            }
+            merged.put("arguments", mergedArgs)
+        }
+
+        val chain = parentMeta.optJSONArray("_inheritsFromChain") ?: JSONArray()
+        val nextChain = JSONArray()
+        nextChain.put(parentId)
+        for (i in 0 until chain.length()) nextChain.put(chain.get(i))
+        merged.put("_inheritsFromChain", nextChain)
         return merged
     }
 

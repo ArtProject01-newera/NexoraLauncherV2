@@ -1256,23 +1256,12 @@ export function HomeDashboard({
 
   const filteredVersions = useMemo(() => {
     if (versionFilter === 'installed') {
-      const seen = new Set<string>();
-      const list: Array<{ id: string; releaseTime: string }> = [];
-      for (const inst of instances) {
-        if (!seen.has(inst.versionId)) {
-          seen.add(inst.versionId);
-          list.push({ id: inst.versionId, releaseTime: inst.updatedAt || inst.createdAt || '' });
-        }
-      }
-      for (const id of installedIds) {
-        if (!seen.has(id)) {
-          seen.add(id);
-          list.push({ id, releaseTime: '' });
-        }
-      }
-      return list;
+      return Array.from(installedIds).map((id) => {
+        const inst = instances.find((i) => i.versionId === id);
+        return { id, releaseTime: inst?.updatedAt || inst?.createdAt || '' };
+      });
     }
-    return officialReleases.slice(0, 28);
+    return officialReleases.slice(0, 40);
   }, [installedIds, instances, officialReleases, versionFilter]);
 
   return (
@@ -1685,8 +1674,7 @@ export function HomeDashboard({
                   ) : (
                     filteredVersions.map((item, idx) => {
                       const isSelected = previewVersion === item.id;
-                      const installed =
-                        installedIds.has(item.id) || instances.some((i) => i.versionId === item.id);
+                      const installed = installedIds.has(item.id);
                       return (
                         <button
                           key={item.id}

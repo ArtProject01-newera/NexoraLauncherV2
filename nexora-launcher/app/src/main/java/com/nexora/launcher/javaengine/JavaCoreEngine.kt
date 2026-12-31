@@ -1,16 +1,25 @@
 package com.nexora.launcher.javaengine
 
 import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Pure Java/Kotlin core engine for Xora Launcher.
@@ -349,36 +358,203 @@ object JavaCoreEngine {
 
     // ---- Separated Offline & Microsoft Account Stores ----
 
+    private const val MSA_VAULT_KEY_ALIAS = "nexora_msa_vault_key"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val GCM_TAG_BITS = 128
+    private const val GCM_IV_BYTES = 12
+
     private fun offlineStoreFile(): File = File(requireBaseDir(), "accounts/offline_accounts.json")
     private fun microsoftStoreFile(): File = File(requireBaseDir(), "accounts/microsoft_accounts.json")
+    private fun microsoftVaultFile(): File = File(requireBaseDir(), "accounts/microsoft_token_vault.enc")
     private fun activeAccountFile(): File = File(requireBaseDir(), "accounts/active_account.json")
 
     private fun readJsonArrayFile(file: File): JSONArray =
         if (!file.exists()) JSONArray() else runCatching { JSONArray(file.readText(Charsets.UTF_8)) }.getOrElse { JSONArray() }
 
-    fun listOfflineAccounts(): String = readJsonArrayFile(offlineStoreFile()).toString()
-    fun listMicrosoftAccounts(): String = readJsonArrayFile(microsoftStoreFile()).toString()
+    private fun readActiveUuid(): String {
+        val f = activeAccountFile()
+        if (!f.exists()) return ""
+        return runCatching { JSONObject(f.readText(Charsets.UTF_8)).optString("uuid", "") }.getOrDefault("")
+    }
+
+    private fun clearActiveAccountIfMatches(uuid: String) {
+        if (readActiveUuid() == uuid) {
+            runCatching { activeAccountFile().delete() }
+        }
+    }
+
+    fun redactSensitiveToken(text: String): String {
+        if (text.isBlank()) return text
+        return text
+            .replace(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "[REDACTED_JWT]")
+            .replace(Regex("(\"access_token\"|\"refresh_token\"|\"Token\"|\"accessToken\"|\"refreshToken\")\\s*:\\s*\"[^\"]+\""), "$1:\"[REDACTED]\"")
+            .replace(Regex("(access_token|refresh_token)=[^&\\s]+"), "$1=[REDACTED]")
+    }
+
+    private fun getOrCreateVaultKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+        ks.load(null)
+        val existing = ks.getKey(MSA_VAULT_KEY_ALIAS, null)
+        if (existing is SecretKey) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                MSA_VAULT_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun readVaultMap(): JSONObject {
+        val file = microsoftVaultFile()
+        if (!file.exists()) return JSONObject()
+        return runCatching {
+            val payload = JSONObject(file.readText(Charsets.UTF_8))
+            val iv = Base64.decode(payload.getString("iv"), Base64.NO_WRAP)
+            val ct = Base64.decode(payload.getString("data"), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateVaultKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            JSONObject(String(cipher.doFinal(ct), Charsets.UTF_8))
+        }.getOrElse {
+            appendLog("[AUTH-VAULT] Failed to decrypt Microsoft token vault; treating stored tokens as invalid.")
+            JSONObject()
+        }
+    }
+
+    private fun writeVaultMap(map: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey())
+        val iv = cipher.iv
+        require(iv.size == GCM_IV_BYTES) { "Unexpected AES-GCM IV length." }
+        val ct = cipher.doFinal(map.toString().toByteArray(Charsets.UTF_8))
+        val envelope = JSONObject()
+            .put("v", 1)
+            .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(ct, Base64.NO_WRAP))
+        atomicWrite(microsoftVaultFile(), envelope.toString())
+    }
+
+    private fun storeVaultCredentials(
+        uuid: String,
+        mcAccessToken: String,
+        msaRefreshToken: String?,
+        expiresAtMillis: Long
+    ): String {
+        val ref = "keystore-aesgcm:$uuid"
+        val map = readVaultMap()
+        val entry = JSONObject()
+            .put("mcAccessToken", mcAccessToken)
+            .put("expiresAt", expiresAtMillis)
+            .put("updatedAt", System.currentTimeMillis())
+        if (!msaRefreshToken.isNullOrBlank()) {
+            entry.put("msaRefreshToken", msaRefreshToken)
+        }
+        map.put(uuid, entry)
+        writeVaultMap(map)
+        return ref
+    }
+
+    private fun removeVaultCredentials(uuid: String) {
+        runCatching {
+            val file = microsoftVaultFile()
+            if (!file.exists()) return
+            val map = readVaultMap()
+            if (map.has(uuid)) {
+                map.remove(uuid)
+                writeVaultMap(map)
+            }
+        }
+    }
+
+    private fun getVaultEntry(uuid: String): JSONObject? {
+        if (!microsoftVaultFile().exists()) return null
+        val map = readVaultMap()
+        return map.optJSONObject(uuid)
+    }
+
+    /**
+     * Internal launch-only accessor for decrypted Microsoft access tokens.
+     * Never expose this value in UI JSON, logs, or error messages.
+     */
+    internal fun getDecryptedMicrosoftToken(uuid: String): String? {
+        val entry = getVaultEntry(uuid) ?: return null
+        val expiresAt = entry.optLong("expiresAt", 0L)
+        if (expiresAt > 0L && expiresAt <= System.currentTimeMillis()) return null
+        return entry.optString("mcAccessToken", "").takeIf { it.isNotBlank() }
+    }
+
+    private fun isMicrosoftRecordExpired(obj: JSONObject): Boolean {
+        val expiresAt = obj.optLong("expiresAt", 0L)
+        return expiresAt > 0L && expiresAt <= System.currentTimeMillis()
+    }
+
+    private fun toPublicAccountView(obj: JSONObject): JSONObject {
+        val view = JSONObject(obj.toString())
+        val isMs = view.optString("accountType").equals("MICROSOFT", ignoreCase = true)
+        if (isMs) {
+            // Never expose raw credentials or internal vault blobs to UI callers
+            view.remove("accessToken")
+            view.remove("refreshToken")
+            view.remove("msaRefreshToken")
+            view.remove("mcAccessToken")
+            val rawStatus = view.optString("authStatus", "SignedOut")
+            val expired = rawStatus.equals("Authenticated", ignoreCase = true) && isMicrosoftRecordExpired(view)
+            if (expired) {
+                view.put("authStatus", "Expired")
+                view.put("sessionExpired", true)
+                view.put("hasEntitlement", false)
+            } else {
+                view.put("sessionExpired", rawStatus.equals("Expired", ignoreCase = true))
+            }
+        } else {
+            view.put("sessionExpired", false)
+        }
+        return view
+    }
+
+    fun listOfflineAccounts(): String {
+        val arr = readJsonArrayFile(offlineStoreFile())
+        val out = JSONArray()
+        for (i in 0 until arr.length()) out.put(toPublicAccountView(arr.getJSONObject(i)))
+        return out.toString()
+    }
+
+    fun listMicrosoftAccounts(): String {
+        val arr = readJsonArrayFile(microsoftStoreFile())
+        val out = JSONArray()
+        for (i in 0 until arr.length()) out.put(toPublicAccountView(arr.getJSONObject(i)))
+        return out.toString()
+    }
 
     fun listAllAccounts(): String {
         val combined = JSONArray()
         val offline = readJsonArrayFile(offlineStoreFile())
         val ms = readJsonArrayFile(microsoftStoreFile())
-        for (i in 0 until offline.length()) combined.put(offline.getJSONObject(i))
-        for (i in 0 until ms.length()) combined.put(ms.getJSONObject(i))
+        for (i in 0 until offline.length()) combined.put(toPublicAccountView(offline.getJSONObject(i)))
+        for (i in 0 until ms.length()) combined.put(toPublicAccountView(ms.getJSONObject(i)))
+        val activeObj = runCatching { JSONObject(getActiveAccount()) }.getOrNull()
         return JSONObject()
             .put("ok", true)
             .put("accounts", combined)
-            .put("active", runCatching { JSONObject(getActiveAccount()) }.getOrNull() ?: JSONObject.NULL)
+            .put("active", activeObj ?: JSONObject.NULL)
             .toString()
     }
 
+    fun getAccountByUuid(uuid: String): String {
+        val match = findAccountByUuid(uuid.trim()) ?: return JSONObject.NULL.toString()
+        return toPublicAccountView(match).toString()
+    }
+
     fun getActiveAccount(): String {
-        val f = activeAccountFile()
-        if (!f.exists()) return JSONObject.NULL.toString()
-        val uuid = runCatching { JSONObject(f.readText(Charsets.UTF_8)).optString("uuid") }.getOrDefault("")
+        val uuid = readActiveUuid()
         if (uuid.isBlank()) return JSONObject.NULL.toString()
         val match = findAccountByUuid(uuid) ?: return JSONObject.NULL.toString()
-        return match.toString()
+        return toPublicAccountView(match).toString()
     }
 
     private fun findAccountByUuid(uuid: String): JSONObject? {
@@ -411,8 +587,12 @@ object JavaCoreEngine {
         val uuid = computeOfflineUuid(username)
         val arr = readJsonArrayFile(offlineStoreFile())
         for (i in 0 until arr.length()) {
-            if (arr.getJSONObject(i).optString("uuid") == uuid) {
-                return JSONObject().put("ok", true).put("account", arr.getJSONObject(i)).toString()
+            val existing = arr.getJSONObject(i)
+            if (existing.optString("uuid") == uuid) {
+                return JSONObject().put("ok", true).put("account", toPublicAccountView(existing)).toString()
+            }
+            if (existing.optString("username").equals(username, ignoreCase = true)) {
+                throw IllegalArgumentException("Offline username '$username' already exists (case-insensitive match with '${existing.optString("username")}').")
             }
         }
         val acct = JSONObject()
@@ -425,10 +605,10 @@ object JavaCoreEngine {
             .put("createdAt", System.currentTimeMillis())
         arr.put(acct)
         atomicWrite(offlineStoreFile(), arr.toString(2))
-        if (!activeAccountFile().exists()) {
+        if (readActiveUuid().isBlank()) {
             atomicWrite(activeAccountFile(), JSONObject().put("uuid", uuid).toString(2))
         }
-        return JSONObject().put("ok", true).put("account", acct).toString()
+        return JSONObject().put("ok", true).put("account", toPublicAccountView(acct)).toString()
     }
 
     fun editOfflineAccount(currentUuid: String, newUsernameRaw: String): String {
@@ -437,9 +617,17 @@ object JavaCoreEngine {
             "Username must be 3-16 characters (A-Z, a-z, 0-9, _)."
         }
         val arr = readJsonArrayFile(offlineStoreFile())
+        val newUuid = computeOfflineUuid(newUsername)
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("uuid") != currentUuid &&
+                (obj.optString("uuid") == newUuid || obj.optString("username").equals(newUsername, ignoreCase = true))
+            ) {
+                throw IllegalArgumentException("Offline username '$newUsername' is already used by another profile.")
+            }
+        }
         val updated = JSONArray()
         var result: JSONObject? = null
-        val newUuid = computeOfflineUuid(newUsername)
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
             if (obj.optString("uuid") == currentUuid) {
@@ -450,30 +638,52 @@ object JavaCoreEngine {
             }
             updated.put(obj)
         }
+        if (result == null) {
+            return JSONObject().put("ok", false).put("error", "Offline account not found: $currentUuid").toString()
+        }
         atomicWrite(offlineStoreFile(), updated.toString(2))
-        if (result != null && getActiveAccount().contains(currentUuid)) {
+        if (readActiveUuid() == currentUuid) {
             atomicWrite(activeAccountFile(), JSONObject().put("uuid", newUuid).toString(2))
         }
-        return JSONObject().put("ok", result != null).put("account", result ?: JSONObject.NULL).toString()
+        return JSONObject().put("ok", true).put("account", toPublicAccountView(result)).toString()
     }
 
     fun switchAccount(uuid: String): String {
         val acct = findAccountByUuid(uuid)
             ?: return JSONObject().put("ok", false).put("error", "Account not found: $uuid").toString()
         atomicWrite(activeAccountFile(), JSONObject().put("uuid", uuid).toString(2))
-        return JSONObject().put("ok", true).put("active", acct).toString()
+        return JSONObject().put("ok", true).put("active", toPublicAccountView(acct)).toString()
     }
 
     fun removeAccount(uuid: String): Boolean {
         var removed = false
-        for (file in listOf(offlineStoreFile(), microsoftStoreFile())) {
-            val arr = readJsonArrayFile(file)
-            val next = JSONArray()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                if (obj.optString("uuid") == uuid) removed = true else next.put(obj)
+        var removedMs = false
+        val offlineArr = readJsonArrayFile(offlineStoreFile())
+        val nextOffline = JSONArray()
+        for (i in 0 until offlineArr.length()) {
+            val obj = offlineArr.getJSONObject(i)
+            if (obj.optString("uuid") == uuid) removed = true else nextOffline.put(obj)
+        }
+        atomicWrite(offlineStoreFile(), nextOffline.toString(2))
+
+        val msArr = readJsonArrayFile(microsoftStoreFile())
+        val nextMs = JSONArray()
+        for (i in 0 until msArr.length()) {
+            val obj = msArr.getJSONObject(i)
+            if (obj.optString("uuid") == uuid) {
+                removed = true
+                removedMs = true
+            } else {
+                nextMs.put(obj)
             }
-            atomicWrite(file, next.toString(2))
+        }
+        atomicWrite(microsoftStoreFile(), nextMs.toString(2))
+
+        if (removedMs) {
+            removeVaultCredentials(uuid)
+        }
+        if (removed) {
+            clearActiveAccountIfMatches(uuid)
         }
         return removed
     }
@@ -481,18 +691,367 @@ object JavaCoreEngine {
     fun checkLaunchPermission(uuid: String, requiresOfficialEntitlement: Boolean): String {
         val acct = findAccountByUuid(uuid)
             ?: return JSONObject().put("allowed", false).put("reason", "Account not found").toString()
-        val isMs = acct.optString("accountType") == "MICROSOFT"
+        val acctType = acct.optString("accountType")
+        val isMs = acctType.equals("MICROSOFT", ignoreCase = true)
+        if (!isMs) {
+            val allowed = !requiresOfficialEntitlement
+            return JSONObject()
+                .put("allowed", allowed)
+                .put("accountType", acctType)
+                .put("reason", if (allowed) "OK" else "Official Minecraft Java Edition entitlement required.")
+                .toString()
+        }
+        val status = acct.optString("authStatus", "SignedOut")
+        if (status.equals("SignedOut", ignoreCase = true)) {
+            return JSONObject()
+                .put("allowed", false)
+                .put("accountType", acctType)
+                .put("reason", "Microsoft account is signed out. Sign in again before launching.")
+                .toString()
+        }
+        if (status.equals("Expired", ignoreCase = true) || isMicrosoftRecordExpired(acct)) {
+            return JSONObject()
+                .put("allowed", false)
+                .put("accountType", acctType)
+                .put("reason", "Microsoft session expired. Refresh or sign in again before launching.")
+                .toString()
+        }
         val hasEntitlement = acct.optBoolean("hasEntitlement", false)
-        val allowed = if (requiresOfficialEntitlement) isMs && hasEntitlement else true
+        val hasVaultToken = getDecryptedMicrosoftToken(uuid) != null
+        val allowed = if (requiresOfficialEntitlement) {
+            status.equals("Authenticated", ignoreCase = true) && hasEntitlement && hasVaultToken
+        } else {
+            status.equals("Authenticated", ignoreCase = true) && hasVaultToken
+        }
+        val reason = when {
+            allowed -> "OK"
+            !hasVaultToken -> "Microsoft access token is missing or unreadable in Keystore vault. Sign in again."
+            !hasEntitlement -> "Official Minecraft Java Edition entitlement not verified on this Microsoft account."
+            else -> "Microsoft account status '$status' is not permitted for launch."
+        }
         return JSONObject()
             .put("allowed", allowed)
-            .put("accountType", acct.optString("accountType"))
-            .put("reason", if (allowed) "OK" else "Official Minecraft Java Edition entitlement required.")
+            .put("accountType", acctType)
+            .put("reason", reason)
             .toString()
     }
 
     fun checkServerAccess(uuid: String, serverOnlineMode: Boolean): String =
         checkLaunchPermission(uuid, serverOnlineMode)
+
+    private fun postFormHttps(urlStr: String, body: String): Pair<Int, String> {
+        val url = assertOfficialHttps(urlStr)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun postJsonHttps(urlStr: String, payload: JSONObject, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
+        val url = assertOfficialHttps(urlStr)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun getJsonHttps(urlStr: String, bearerToken: String): Pair<Int, String> {
+        val url = assertOfficialHttps(urlStr)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $bearerToken")
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun mapXstsError(xErr: Long): String = when (xErr) {
+        2148916233L -> "Akun Microsoft ini belum memiliki profil Xbox. Silakan buat Xbox Gamertag terlebih dahulu."
+        2148916235L -> "Xbox Live tidak tersedia di wilayah akun ini."
+        2148916236L, 2148916237L -> "Akun memerlukan verifikasi usia dewasa di pengaturan Xbox."
+        2148916238L -> "Akun anak harus ditambahkan ke Microsoft Family terlebih dahulu."
+        else -> "Autentikasi XSTS gagal (kode $xErr)."
+    }
+
+    private fun upsertMicrosoftRecord(record: JSONObject) {
+        val uuid = record.getString("uuid")
+        val arr = readJsonArrayFile(microsoftStoreFile())
+        val next = JSONArray()
+        var replaced = false
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            if (item.optString("uuid") == uuid) {
+                next.put(record)
+                replaced = true
+            } else {
+                next.put(item)
+            }
+        }
+        if (!replaced) next.put(record)
+        atomicWrite(microsoftStoreFile(), next.toString(2))
+    }
+
+    private fun markMicrosoftStatus(uuid: String, status: String, clearEntitlement: Boolean = true) {
+        val arr = readJsonArrayFile(microsoftStoreFile())
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            if (item.optString("uuid") == uuid) {
+                item.put("authStatus", status)
+                if (clearEntitlement) item.put("hasEntitlement", false)
+                item.put("lastValidatedAt", System.currentTimeMillis())
+                changed = true
+            }
+        }
+        if (changed) atomicWrite(microsoftStoreFile(), arr.toString(2))
+    }
+
+    /**
+     * Completes official Microsoft -> Xbox Live -> XSTS -> Minecraft -> Entitlements -> Profile chain.
+     * Stores tokens exclusively in Android KeyStore AES-256-GCM vault (never in JSON or logs).
+     */
+    fun completeMicrosoftFullAuth(
+        msaAccessToken: String,
+        msaRefreshToken: String?,
+        expiresInSec: Long
+    ): String {
+        if (msaAccessToken.isBlank()) {
+            return JSONObject().put("ok", false).put("error", "Missing Microsoft access token.").toString()
+        }
+        return runCatching {
+            // 1. Xbox Live authenticate
+            val xblBody = JSONObject()
+                .put(
+                    "Properties",
+                    JSONObject()
+                        .put("AuthMethod", "RPS")
+                        .put("SiteName", "user.auth.xboxlive.com")
+                        .put("RpsTicket", "d=$msaAccessToken")
+                )
+                .put("RelyingParty", "http://auth.xboxlive.com")
+                .put("TokenType", "JWT")
+            val (xblCode, xblRaw) = postJsonHttps("https://user.auth.xboxlive.com/user/authenticate", xblBody)
+            if (xblCode !in 200..299) {
+                throw IllegalStateException("Xbox Live authentication failed (HTTP $xblCode).")
+            }
+            val xblJson = JSONObject(xblRaw)
+            val xblToken = xblJson.getString("Token")
+            val uhs = xblJson.getJSONObject("DisplayClaims").getJSONArray("xui").getJSONObject(0).getString("uhs")
+
+            // 2. XSTS authorize
+            val xstsBody = JSONObject()
+                .put(
+                    "Properties",
+                    JSONObject()
+                        .put("SandboxId", "RETAIL")
+                        .put("UserTokens", JSONArray().put(xblToken))
+                )
+                .put("RelyingParty", "rp://api.minecraftservices.com/")
+                .put("TokenType", "JWT")
+            val (xstsCode, xstsRaw) = postJsonHttps("https://xsts.auth.xboxlive.com/xsts/authorize", xstsBody)
+            val xstsJson = runCatching { JSONObject(xstsRaw) }.getOrElse { JSONObject() }
+            if (xstsCode !in 200..299) {
+                val xErr = xstsJson.optLong("XErr", 0L)
+                throw IllegalStateException(if (xErr != 0L) mapXstsError(xErr) else "XSTS authorization failed (HTTP $xstsCode).")
+            }
+            val xstsToken = xstsJson.getString("Token")
+
+            // 3. Minecraft login_with_xbox
+            val mcLoginBody = JSONObject().put("identityToken", "XBL3.0 x=$uhs;$xstsToken")
+            val (mcCode, mcRaw) = postJsonHttps("https://api.minecraftservices.com/authentication/login_with_xbox", mcLoginBody)
+            if (mcCode !in 200..299) {
+                throw IllegalStateException("Minecraft authentication failed (HTTP $mcCode).")
+            }
+            val mcJson = JSONObject(mcRaw)
+            val mcAccessToken = mcJson.getString("access_token")
+            val mcExpiresSec = mcJson.optLong("expires_in", expiresInSec).coerceAtLeast(60L)
+            val expiresAtMs = System.currentTimeMillis() + (mcExpiresSec * 1000L)
+
+            // 4. Verify Minecraft Java Edition entitlement
+            val (entCode, entRaw) = getJsonHttps("https://api.minecraftservices.com/entitlements/mcstore", mcAccessToken)
+            if (entCode !in 200..299) {
+                throw IllegalStateException("Minecraft entitlement verification failed (HTTP $entCode).")
+            }
+            val entItems = JSONObject(entRaw).optJSONArray("items") ?: JSONArray()
+            var hasGameOwnership = false
+            for (i in 0 until entItems.length()) {
+                val name = entItems.optJSONObject(i)?.optString("name", "").orEmpty()
+                if (name == "game_minecraft" || name == "product_minecraft") {
+                    hasGameOwnership = true
+                    break
+                }
+            }
+            if (!hasGameOwnership) {
+                throw IllegalStateException("Akun Microsoft ini belum memiliki lisensi resmi Minecraft Java Edition (EntitlementMissing).")
+            }
+
+            // 5. Fetch official Minecraft profile
+            val (profCode, profRaw) = getJsonHttps("https://api.minecraftservices.com/minecraft/profile", mcAccessToken)
+            if (profCode !in 200..299) {
+                throw IllegalStateException("Gagal mengambil profil Minecraft resmi (HTTP $profCode).")
+            }
+            val profJson = JSONObject(profRaw)
+            val rawId = profJson.getString("id").replace("-", "")
+            val formattedUuid = if (rawId.length == 32) {
+                "${rawId.substring(0, 8)}-${rawId.substring(8, 12)}-${rawId.substring(12, 16)}-${rawId.substring(16, 20)}-${rawId.substring(20, 32)}"
+            } else rawId
+            val username = profJson.getString("name")
+
+            // 6. Encrypt tokens in Android KeyStore AES-256-GCM vault
+            val vaultRef = storeVaultCredentials(formattedUuid, mcAccessToken, msaRefreshToken, expiresAtMs)
+
+            val record = JSONObject()
+                .put("uuid", formattedUuid)
+                .put("username", username)
+                .put("accountType", "MICROSOFT")
+                .put("authStatus", "Authenticated")
+                .put("hasEntitlement", true)
+                .put("tokenVaultRef", vaultRef)
+                .put("expiresAt", expiresAtMs)
+                .put("hasRefreshToken", !msaRefreshToken.isNullOrBlank())
+                .put("lastValidatedAt", System.currentTimeMillis())
+                .put("createdAt", System.currentTimeMillis())
+            upsertMicrosoftRecord(record)
+            atomicWrite(activeAccountFile(), JSONObject().put("uuid", formattedUuid).toString(2))
+            appendLog("[AUTH] Microsoft account verified and stored in Keystore vault (user=$username)")
+
+            JSONObject()
+                .put("ok", true)
+                .put("account", toPublicAccountView(record))
+                .toString()
+        }.getOrElse { err ->
+            val safeMsg = redactSensitiveToken(err.message ?: "Microsoft authentication failed.")
+            appendLog("[AUTH] Microsoft auth failed: $safeMsg")
+            JSONObject().put("ok", false).put("error", safeMsg).toString()
+        }
+    }
+
+    fun validateOrRefreshMicrosoftSession(uuid: String, clientId: String): String {
+        val acct = findAccountByUuid(uuid)
+            ?: return JSONObject().put("ok", false).put("error", "Account not found.").toString()
+        if (!acct.optString("accountType").equals("MICROSOFT", ignoreCase = true)) {
+            return JSONObject().put("ok", false).put("error", "Not a Microsoft account.").toString()
+        }
+        val entry = getVaultEntry(uuid)
+        val refreshToken = entry?.optString("msaRefreshToken", "")?.takeIf { it.isNotBlank() }
+        val mcToken = entry?.optString("mcAccessToken", "")?.takeIf { it.isNotBlank() }
+        val expiresAt = entry?.optLong("expiresAt", acct.optLong("expiresAt", 0L)) ?: 0L
+        val needsRefresh = mcToken == null || (expiresAt > 0L && expiresAt <= System.currentTimeMillis())
+
+        if (!needsRefresh && mcToken != null) {
+            val check = runCatching {
+                getJsonHttps("https://api.minecraftservices.com/entitlements/mcstore", mcToken)
+            }.getOrNull()
+            if (check != null && check.first in 200..299) {
+                markMicrosoftStatus(uuid, "Authenticated", clearEntitlement = false)
+                return JSONObject()
+                    .put("ok", true)
+                    .put("status", "Authenticated")
+                    .put("refreshed", false)
+                    .put("account", toPublicAccountView(findAccountByUuid(uuid) ?: acct))
+                    .toString()
+            }
+        }
+
+        if (refreshToken.isNullOrBlank() || clientId.isBlank()) {
+            removeVaultCredentials(uuid)
+            markMicrosoftStatus(uuid, "Expired", clearEntitlement = true)
+            return JSONObject()
+                .put("ok", false)
+                .put("status", "Expired")
+                .put("error", "Microsoft session expired and no refresh token is available. Sign in again.")
+                .toString()
+        }
+
+        val body = "grant_type=refresh_token" +
+            "&client_id=${URLEncoder.encode(clientId, "UTF-8")}" +
+            "&refresh_token=${URLEncoder.encode(refreshToken, "UTF-8")}" +
+            "&scope=${URLEncoder.encode("XboxLive.signin offline_access", "UTF-8")}"
+        val (code, raw) = runCatching {
+            postFormHttps("https://login.microsoftonline.com/consumers/oauth2/v2.0/token", body)
+        }.getOrElse {
+            return JSONObject().put("ok", false).put("error", redactSensitiveToken(it.message ?: "Refresh request failed.")).toString()
+        }
+        if (code !in 200..299) {
+            removeVaultCredentials(uuid)
+            markMicrosoftStatus(uuid, "Expired", clearEntitlement = true)
+            return JSONObject()
+                .put("ok", false)
+                .put("status", "Expired")
+                .put("error", "Microsoft refresh token rejected (HTTP $code). Sign in again.")
+                .toString()
+        }
+        val tokenJson = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        val newMsaToken = tokenJson.optString("access_token", "")
+        val newRefresh = tokenJson.optString("refresh_token", refreshToken)
+        val expiresIn = tokenJson.optLong("expires_in", 3600L)
+        return completeMicrosoftFullAuth(newMsaToken, newRefresh, expiresIn)
+    }
+
+    fun logoutMicrosoftAccount(uuid: String): String {
+        val acct = findAccountByUuid(uuid)
+            ?: return JSONObject().put("ok", false).put("error", "Account not found.").toString()
+        if (!acct.optString("accountType").equals("MICROSOFT", ignoreCase = true)) {
+            return JSONObject().put("ok", false).put("error", "Not a Microsoft account.").toString()
+        }
+        removeVaultCredentials(uuid)
+        val arr = readJsonArrayFile(microsoftStoreFile())
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            if (item.optString("uuid") == uuid) {
+                item.put("authStatus", "SignedOut")
+                item.put("hasEntitlement", false)
+                item.put("tokenVaultRef", JSONObject.NULL)
+                item.put("expiresAt", JSONObject.NULL)
+                item.put("hasRefreshToken", false)
+                item.put("lastValidatedAt", System.currentTimeMillis())
+            }
+        }
+        atomicWrite(microsoftStoreFile(), arr.toString(2))
+        clearActiveAccountIfMatches(uuid)
+        appendLog("[AUTH] Microsoft account signed out and vault credentials wiped.")
+        return JSONObject()
+            .put("ok", true)
+            .put("status", "SignedOut")
+            .put("account", toPublicAccountView(findAccountByUuid(uuid) ?: acct))
+            .toString()
+    }
 
     fun startMicrosoftDeviceCode(clientId: String): String {
         if (clientId.isBlank()) {
@@ -501,21 +1060,16 @@ object JavaCoreEngine {
                 .put("error", "Microsoft OAuth Client ID is required (configure Azure AD app registration).")
                 .toString()
         }
-        val url = assertOfficialHttps("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
-        val body = "client_id=${java.net.URLEncoder.encode(clientId, "UTF-8")}&scope=XboxLive.signin%20offline_access"
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        val body = "client_id=${URLEncoder.encode(clientId, "UTF-8")}&scope=XboxLive.signin%20offline_access"
+        val (code, raw) = runCatching {
+            postFormHttps("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode", body)
+        }.getOrElse {
+            return JSONObject().put("ok", false).put("error", redactSensitiveToken(it.message ?: "Device code request failed.")).toString()
         }
-        return try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            stream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+        return if (code in 200..299) {
+            raw
+        } else {
+            JSONObject().put("ok", false).put("error", redactSensitiveToken("Microsoft device code HTTP $code")).toString()
         }
     }
 
@@ -523,24 +1077,29 @@ object JavaCoreEngine {
         if (clientId.isBlank() || deviceCode.isBlank()) {
             return JSONObject().put("ok", false).put("error", "Missing clientId or deviceCode").toString()
         }
-        val url = assertOfficialHttps("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
         val body = "grant_type=urn:ietf:params:oauth:grant-type:device_code" +
-            "&client_id=${java.net.URLEncoder.encode(clientId, "UTF-8")}" +
-            "&device_code=${java.net.URLEncoder.encode(deviceCode, "UTF-8")}"
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            "&client_id=${URLEncoder.encode(clientId, "UTF-8")}" +
+            "&device_code=${URLEncoder.encode(deviceCode, "UTF-8")}"
+        val (code, raw) = runCatching {
+            postFormHttps("https://login.microsoftonline.com/consumers/oauth2/v2.0/token", body)
+        }.getOrElse {
+            return JSONObject().put("ok", false).put("error", redactSensitiveToken(it.message ?: "Token polling failed.")).toString()
         }
-        return try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            stream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+        val parsed = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        if (code in 200..299 && parsed.optString("access_token").isNotBlank()) {
+            return completeMicrosoftFullAuth(
+                msaAccessToken = parsed.getString("access_token"),
+                msaRefreshToken = parsed.optString("refresh_token").takeIf { it.isNotBlank() },
+                expiresInSec = parsed.optLong("expires_in", 3600L)
+            )
         }
+        val errCode = parsed.optString("error", "oauth_error")
+        return JSONObject()
+            .put("ok", false)
+            .put("pending", errCode == "authorization_pending" || errCode == "slow_down")
+            .put("error", errCode)
+            .put("error_description", redactSensitiveToken(parsed.optString("error_description", "Waiting for Microsoft authorization.")))
+            .toString()
     }
 
     // ---- Renderer Catalog (pure Java) ----

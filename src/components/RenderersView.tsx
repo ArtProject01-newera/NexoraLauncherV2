@@ -199,10 +199,10 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
             </button>
             <button
               type="button"
-              onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/renderer/RendererManager.kt')}
+              onClick={() => onOpenFile('native-graphics/src/nexora_renderer_jni.cpp')}
               className="hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
             >
-              RendererManager.kt
+              nexora_renderer_jni.cpp
             </button>
           </div>
         )}
@@ -427,7 +427,11 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                 <dt className="text-[#A5A5AE]">Compatibility Status</dt>
                 <dd className={`font-medium mt-0.5 ${statusColor(activeSettingsEval.compatibilityStatus)}`}>
                   {statusLabel(activeSettingsEval.compatibilityStatus)} ·{' '}
-                  {activeSettingsEval.libraryLoaded ? 'Loaded' : 'Library not loaded'}
+                  {activeSettingsEval.rendererActive
+                    ? 'Active (context + frame OK)'
+                    : activeSettingsEval.libraryLoaded
+                      ? 'Library loaded · Menunggu konteks & frame'
+                      : 'Library not loaded · Not active'}
                 </dd>
               </div>
               <div className="sm:col-span-2 pt-2 border-t border-white/10">
@@ -443,7 +447,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
       <div className="flex items-start gap-2.5 text-xs text-amber-200/90 leading-5">
         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
         <span>
-          <strong>Kejujuran Status Library:</strong> {snapshot?.honestNote} Zink tidak pernah dipaksa tanpa Vulkan 1.1+ &amp; ekstensi wajib, Mali/Adreno tidak disamaratakan, dan VirGL hanya aktif jika socket virtual GPU tersedia.
+          <strong>Kejujuran Status Renderer:</strong> {snapshot?.honestNote} Zink tidak pernah dipaksa tanpa Vulkan 1.1+ &amp; ekstensi wajib, kompatibilitas semua GPU tidak dijanjikan tanpa pengujian perangkat, dan VirGL hanya aktif jika socket virtual GPU tersedia.
         </span>
       </div>
 
@@ -514,7 +518,11 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                       </div>
                       <div className="text-[11px] text-[#A5A5AE]">
                         {ev.installed ? 'Terdaftar' : 'Belum terpasang'} ·{' '}
-                        {ev.libraryLoaded ? 'dlopen OK' : 'Belum dimuat'}
+                        {ev.rendererActive
+                          ? 'Aktif (context + frame)'
+                          : ev.libraryLoaded
+                            ? 'dlopen OK · Belum render frame'
+                            : 'Belum dimuat · Nonaktif'}
                       </div>
                       {ev.reasons[0] && (
                         <div className="text-[11px] text-[#A5A5AE] leading-4">{ev.reasons[0]}</div>

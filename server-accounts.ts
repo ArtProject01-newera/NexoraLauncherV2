@@ -7,6 +7,7 @@ export type AccountType = 'OFFLINE' | 'MICROSOFT';
 export type AuthenticationStatus =
   | 'Offline'
   | 'Authenticated'
+  | 'Expired'
   | 'EntitlementMissing'
   | 'SignedOut';
 
@@ -29,12 +30,15 @@ export interface MicrosoftAccountRecord {
   uuid: string;
   username: string;
   accountType: 'MICROSOFT';
-  authenticationStatus: 'Authenticated' | 'EntitlementMissing' | 'SignedOut';
+  authenticationStatus: 'Authenticated' | 'Expired' | 'EntitlementMissing' | 'SignedOut';
   isOfficial: boolean;
   hasOfficialEntitlement: boolean;
   canAccessOnlineModeServers: boolean;
   tokenVaultRef: string | null;
+  expiresAt: string | null;
+  hasRefreshToken: boolean;
   entitlementCheckedAt: string | null;
+  lastValidatedAt: string | null;
   storageBucket: 'microsoft_accounts.json';
   createdAt: string;
   updatedAt: string;
@@ -57,6 +61,10 @@ export interface AccountView {
   storageBucket: 'offline_accounts.json' | 'microsoft_accounts.json';
   accessTokenKind: 'LOCAL_NON_MICROSOFT' | 'MICROSOFT_VAULT_REF';
   accessTokenPreview: string;
+  expiresAt: string | null;
+  sessionExpired: boolean;
+  hasRefreshToken: boolean;
+  lastValidatedAt: string | null;
   warning: string | null;
   createdAt: string;
   updatedAt: string;
@@ -232,6 +240,10 @@ export class SeparatedAccountStore {
       storageBucket: 'offline_accounts.json',
       accessTokenKind: 'LOCAL_NON_MICROSOFT',
       accessTokenPreview: `${OFFLINE_LOCAL_TOKEN_PREFIX}${safe.uuid.slice(0, 8)}…`,
+      expiresAt: null,
+      sessionExpired: false,
+      hasRefreshToken: false,
+      lastValidatedAt: null,
       warning: OFFLINE_ONLINE_MODE_WARNING,
       createdAt: safe.createdAt,
       updatedAt: safe.updatedAt,
@@ -241,22 +253,48 @@ export class SeparatedAccountStore {
   private toMicrosoftView(rec: MicrosoftAccountRecord): AccountView {
     const active =
       this.active?.uuid === rec.uuid && this.active?.accountType === 'MICROSOFT';
-    const hasEntitlement = rec.hasOfficialEntitlement && rec.authenticationStatus === 'Authenticated';
+    const expiresMs = rec.expiresAt ? new Date(rec.expiresAt).getTime() : NaN;
+    const isExpired =
+      rec.authenticationStatus === 'Expired' ||
+      (rec.authenticationStatus === 'Authenticated' && Number.isFinite(expiresMs) && expiresMs <= Date.now());
+    const effectiveStatus: AuthenticationStatus =
+      rec.authenticationStatus === 'SignedOut'
+        ? 'SignedOut'
+        : isExpired
+          ? 'Expired'
+          : rec.authenticationStatus;
+    const hasEntitlement =
+      rec.hasOfficialEntitlement && effectiveStatus === 'Authenticated' && Boolean(rec.tokenVaultRef);
+    const warning =
+      effectiveStatus === 'SignedOut'
+        ? 'Akun Microsoft telah logout. Login ulang melalui OAuth Microsoft untuk mengaktifkan kembali.'
+        : effectiveStatus === 'Expired'
+          ? 'Sesi Microsoft telah kedaluwarsa. Validasi/refresh sesi atau login ulang melalui OAuth Microsoft.'
+          : hasEntitlement
+            ? null
+            : 'Akun Microsoft ini belum memiliki lisensi Minecraft Java Edition yang valid.';
     return {
       uuid: rec.uuid,
       username: rec.username,
       accountType: 'MICROSOFT',
-      authenticationStatus: rec.authenticationStatus,
+      authenticationStatus: effectiveStatus,
       isOfficial: hasEntitlement,
       hasOfficialEntitlement: hasEntitlement,
       canAccessOnlineModeServers: hasEntitlement && rec.canAccessOnlineModeServers,
       active,
       storageBucket: 'microsoft_accounts.json',
       accessTokenKind: 'MICROSOFT_VAULT_REF',
-      accessTokenPreview: rec.tokenVaultRef ? `vault://${rec.uuid.slice(0, 8)}…` : 'not-stored',
-      warning: hasEntitlement
-        ? null
-        : 'Akun Microsoft ini belum memiliki lisensi Minecraft Java Edition yang valid.',
+      accessTokenPreview:
+        rec.tokenVaultRef && effectiveStatus === 'Authenticated'
+          ? `vault://${rec.uuid.slice(0, 8)}…`
+          : effectiveStatus === 'Expired'
+            ? 'expired'
+            : 'signed-out',
+      expiresAt: rec.expiresAt || null,
+      sessionExpired: isExpired,
+      hasRefreshToken: Boolean(rec.hasRefreshToken),
+      lastValidatedAt: rec.lastValidatedAt || rec.entitlementCheckedAt || null,
+      warning,
       createdAt: rec.createdAt,
       updatedAt: rec.updatedAt,
     };
@@ -279,6 +317,7 @@ export class SeparatedAccountStore {
         passwordsStored: false,
       },
       microsoftOAuthConfigured: Boolean(process.env.NEXORA_MSA_CLIENT_ID?.trim()),
+      microsoftOAuthSecretConfigured: Boolean(process.env.NEXORA_MSA_CLIENT_SECRET?.trim()),
     };
   }
 
@@ -357,6 +396,8 @@ export class SeparatedAccountStore {
     username: string;
     hasOfficialEntitlement: boolean;
     tokenVaultRef: string | null;
+    expiresAt?: string | null;
+    hasRefreshToken?: boolean;
   }): { ok: true; account: AccountView } | { ok: false; status: number; error: string } {
     if (input.tokenVaultRef && isLocalOfflineToken(input.tokenVaultRef)) {
       return {
@@ -385,7 +426,10 @@ export class SeparatedAccountStore {
       hasOfficialEntitlement: true,
       canAccessOnlineModeServers: true,
       tokenVaultRef: input.tokenVaultRef,
+      expiresAt: input.expiresAt ?? null,
+      hasRefreshToken: Boolean(input.hasRefreshToken),
       entitlementCheckedAt: now,
+      lastValidatedAt: now,
       storageBucket: 'microsoft_accounts.json',
       createdAt: existing?.createdAt || now,
       updatedAt: now,
@@ -396,6 +440,49 @@ export class SeparatedAccountStore {
     writeJsonAtomic(this.microsoftPath, this.microsoftAccounts);
     this.saveActive({ uuid: record.uuid, accountType: 'MICROSOFT' });
     return { ok: true, account: this.toMicrosoftView(record) };
+  }
+
+  public getMicrosoftRecord(uuid: string): MicrosoftAccountRecord | null {
+    return this.microsoftAccounts.find((a) => a.uuid === uuid) || null;
+  }
+
+  public markMicrosoftExpired(uuid: string): { ok: true; account: AccountView } | { ok: false; status: number; error: string } {
+    const idx = this.microsoftAccounts.findIndex((a) => a.uuid === uuid);
+    if (idx === -1) return { ok: false, status: 404, error: 'Akun Microsoft tidak ditemukan.' };
+    const now = new Date().toISOString();
+    this.microsoftAccounts[idx] = {
+      ...this.microsoftAccounts[idx],
+      authenticationStatus: 'Expired',
+      isOfficial: false,
+      canAccessOnlineModeServers: false,
+      lastValidatedAt: now,
+      updatedAt: now,
+    };
+    writeJsonAtomic(this.microsoftPath, this.microsoftAccounts);
+    return { ok: true, account: this.toMicrosoftView(this.microsoftAccounts[idx]) };
+  }
+
+  public markMicrosoftSignedOut(uuid: string): { ok: true; account: AccountView } | { ok: false; status: number; error: string } {
+    const idx = this.microsoftAccounts.findIndex((a) => a.uuid === uuid);
+    if (idx === -1) return { ok: false, status: 404, error: 'Akun Microsoft tidak ditemukan.' };
+    const now = new Date().toISOString();
+    this.microsoftAccounts[idx] = {
+      ...this.microsoftAccounts[idx],
+      authenticationStatus: 'SignedOut',
+      isOfficial: false,
+      hasOfficialEntitlement: false,
+      canAccessOnlineModeServers: false,
+      tokenVaultRef: null,
+      expiresAt: null,
+      hasRefreshToken: false,
+      lastValidatedAt: now,
+      updatedAt: now,
+    };
+    writeJsonAtomic(this.microsoftPath, this.microsoftAccounts);
+    if (this.active?.uuid === uuid && this.active?.accountType === 'MICROSOFT') {
+      this.saveActive(null);
+    }
+    return { ok: true, account: this.toMicrosoftView(this.microsoftAccounts[idx]) };
   }
 
   public switchAccount(uuid: string): { ok: true; account: AccountView } | { ok: false; status: number; error: string } {
@@ -452,6 +539,27 @@ export class SeparatedAccountStore {
     const acc = [...snapshot.microsoftAccounts, ...snapshot.offlineAccounts].find((a) => a.uuid === uuid);
     if (!acc) return null;
 
+    if (acc.accountType === 'MICROSOFT') {
+      if (acc.authenticationStatus === 'SignedOut') {
+        return {
+          allowed: false,
+          accountUuid: acc.uuid,
+          accountType: acc.accountType,
+          reason: 'Diblokir: akun Microsoft sudah logout. Silakan login ulang melalui OAuth resmi Microsoft.',
+          warning: acc.warning,
+        };
+      }
+      if (acc.authenticationStatus === 'Expired' || acc.sessionExpired) {
+        return {
+          allowed: false,
+          accountUuid: acc.uuid,
+          accountType: acc.accountType,
+          reason: 'Diblokir: sesi token Microsoft telah kedaluwarsa. Lakukan refresh sesi atau login ulang.',
+          warning: acc.warning,
+        };
+      }
+    }
+
     if (requiresOfficialEntitlement && !acc.hasOfficialEntitlement) {
       return {
         allowed: false,
@@ -481,13 +589,18 @@ export class SeparatedAccountStore {
     if (!acc) return null;
 
     if (onlineMode && (acc.accountType === 'OFFLINE' || !acc.canAccessOnlineModeServers)) {
+      const reason =
+        acc.accountType === 'MICROSOFT' && (acc.authenticationStatus === 'Expired' || acc.sessionExpired)
+          ? 'Diblokir: sesi token Microsoft telah kedaluwarsa. Refresh sesi atau login ulang untuk masuk ke server online-mode.'
+          : acc.accountType === 'MICROSOFT' && acc.authenticationStatus === 'SignedOut'
+            ? 'Diblokir: akun Microsoft sudah logout. Login ulang untuk masuk ke server online-mode.'
+            : 'Diblokir: server online-mode memerlukan akun Minecraft Java Edition resmi yang terautentikasi melalui Microsoft.';
       return {
         allowed: false,
         accountUuid: acc.uuid,
         accountType: acc.accountType,
-        reason:
-          'Diblokir: server online-mode memerlukan akun Minecraft Java Edition resmi yang terautentikasi melalui Microsoft.',
-        warning: OFFLINE_ONLINE_MODE_WARNING,
+        reason,
+        warning: acc.accountType === 'OFFLINE' ? OFFLINE_ONLINE_MODE_WARNING : acc.warning,
       };
     }
 
@@ -683,6 +796,53 @@ export function runAccountTestSuite(): AccountTestCaseResult[] {
           : 'fail',
       detail:
         'Penyimpanan terpisah (offline_accounts.json vs microsoft_accounts.json) dan token lokal ditolak di boundary Microsoft/Xbox/XSTS.',
+    });
+
+    // 11. Token Microsoft kedaluwarsa terdeteksi dan diblokir saat launch/server online
+    const expiredUpsert = store.upsertMicrosoftAccount({
+      uuid: '22222222-3333-4444-8555-666666666666',
+      username: 'ExpiredUser',
+      hasOfficialEntitlement: true,
+      tokenVaultRef: 'vault://msa/22222222-3333-4444-8555-666666666666',
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      hasRefreshToken: false,
+    });
+    const expLaunch = expiredUpsert.ok ? store.checkLaunchPermission(expiredUpsert.account.uuid, true) : null;
+    const expServer = expiredUpsert.ok ? store.checkServerAccess(expiredUpsert.account.uuid, true) : null;
+    results.push({
+      id: 11,
+      name: 'Token Microsoft kedaluwarsa diblokir',
+      status:
+        expiredUpsert.ok &&
+        expiredUpsert.account.authenticationStatus === 'Expired' &&
+        expiredUpsert.account.sessionExpired &&
+        !expiredUpsert.account.hasOfficialEntitlement &&
+        expLaunch !== null &&
+        !expLaunch.allowed &&
+        expServer !== null &&
+        !expServer.allowed
+          ? 'pass'
+          : 'fail',
+      detail: 'Status otomatis berubah Expired saat expiresAt <= now; peluncuran dan server online-mode diblokir.',
+    });
+
+    // 12. Logout Microsoft membersihkan referensi vault & memblokir peluncuran
+    const signedOut = expiredUpsert.ok ? store.markMicrosoftSignedOut(expiredUpsert.account.uuid) : null;
+    const afterLogoutLaunch =
+      signedOut?.ok ? store.checkLaunchPermission(signedOut.account.uuid, false) : null;
+    results.push({
+      id: 12,
+      name: 'Logout Microsoft menghapus kredensial',
+      status:
+        signedOut?.ok &&
+        signedOut.account.authenticationStatus === 'SignedOut' &&
+        signedOut.account.accessTokenPreview === 'signed-out' &&
+        !signedOut.account.hasRefreshToken &&
+        afterLogoutLaunch !== null &&
+        !afterLogoutLaunch.allowed
+          ? 'pass'
+          : 'fail',
+      detail: 'Logout mengubah status ke SignedOut, menghapus tokenVaultRef/refresh flag, dan memutus sesi aktif.',
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

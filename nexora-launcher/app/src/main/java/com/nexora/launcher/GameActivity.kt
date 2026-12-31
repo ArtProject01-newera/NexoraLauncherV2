@@ -141,12 +141,36 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         enableImmersiveFullscreen()
     }
 
+    override fun onPause() {
+        InputBridge.releaseAll()
+        lastLookX = Float.NaN
+        lastLookY = Float.NaN
+        super.onPause()
+    }
+
+    override fun onStop() {
+        InputBridge.releaseAll()
+        lastLookX = Float.NaN
+        lastLookY = Float.NaN
+        super.onStop()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
         enableImmersiveFullscreen()
+        val viewW = binding.gameSurfaceView.width
+        val viewH = binding.gameSurfaceView.height
+        if (viewW > 0 && viewH > 0) {
+            surfaceWidth = viewW
+            surfaceHeight = viewH
+            if (NativeBridge.isJavaEngineReady() && surfaceAttached) {
+                NativeBridge.safeResizeSurface(surfaceWidth, surfaceHeight)
+                appendLogLine("[EGL] Configuration changed (orient=${newConfig.orientation}), resized to ${surfaceWidth}x${surfaceHeight}")
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -344,38 +368,92 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        val surface = holder.surface
         val frame = holder.surfaceFrame
-        surfaceWidth = frame.width().coerceAtLeast(320)
-        surfaceHeight = frame.height().coerceAtLeast(240)
+        val w = frame.width()
+        val h = frame.height()
+        if (surface == null || !surface.isValid) {
+            surfaceAttached = false
+            appendLogLine("[OPENGL_INIT_ERROR] SurfaceView created with null or invalid Surface.")
+            return
+        }
+        if (w <= 0 || h <= 0) {
+            // Wait for surfaceChanged to provide positive window dimensions before creating EGL surface.
+            surfaceAttached = false
+            appendLogLine("[EGL] SurfaceView created with empty bounds (${w}x${h}); waiting for surfaceChanged.")
+            return
+        }
+        surfaceWidth = w
+        surfaceHeight = h
         if (NativeBridge.isJavaEngineReady()) {
-            surfaceAttached = NativeBridge.nativeAttachSurface(
-                holder.surface,
-                surfaceWidth,
-                surfaceHeight
-            )
-            appendLogLine(
-                if (surfaceAttached) {
-                    "[EGL] SurfaceView attached (${surfaceWidth}x${surfaceHeight})"
-                } else {
-                    "[OPENGL_INIT_ERROR] NativeBridge.nativeAttachSurface returned false"
-                }
-            )
+            surfaceAttached = NativeBridge.safeAttachSurface(surface, surfaceWidth, surfaceHeight)
+            val status = runCatching { JSONObject(NativeBridge.safeGetRendererStatus()) }.getOrNull()
+            if (surfaceAttached) {
+                surfaceWidth = status?.optInt("surfaceWidth", surfaceWidth)?.takeIf { it > 0 } ?: surfaceWidth
+                surfaceHeight = status?.optInt("surfaceHeight", surfaceHeight)?.takeIf { it > 0 } ?: surfaceHeight
+                val glInfo = status?.optString("glRenderer", "").orEmpty().ifBlank { "EGL" }
+                val glVer = status?.optString("glVersion", "").orEmpty()
+                appendLogLine("[EGL] SurfaceView attached (${surfaceWidth}x${surfaceHeight}, $glInfo $glVer)")
+            } else {
+                val err = status?.optString("lastError", "").orEmpty()
+                    .ifBlank { "NativeBridge.safeAttachSurface returned false" }
+                appendLogLine("[OPENGL_INIT_ERROR] $err")
+            }
+        } else {
+            surfaceAttached = false
+            appendLogLine("[OPENGL_INIT_ERROR] Native library unavailable: ${NativeBridge.loadError ?: "unknown"}")
         }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        surfaceWidth = width.coerceAtLeast(320)
-        surfaceHeight = height.coerceAtLeast(240)
-        if (NativeBridge.isJavaEngineReady() && surfaceAttached) {
-            NativeBridge.nativeResizeSurface(surfaceWidth, surfaceHeight)
+        if (width <= 0 || height <= 0) {
+            appendLogLine("[EGL] Ignoring non-positive surfaceChanged size: ${width}x${height}")
+            return
+        }
+        surfaceWidth = width
+        surfaceHeight = height
+        if (!NativeBridge.isJavaEngineReady()) {
+            surfaceAttached = false
+            return
+        }
+        if (!surfaceAttached) {
+            val surface = holder.surface
+            if (surface != null && surface.isValid) {
+                surfaceAttached = NativeBridge.safeAttachSurface(surface, surfaceWidth, surfaceHeight)
+                val status = runCatching { JSONObject(NativeBridge.safeGetRendererStatus()) }.getOrNull()
+                if (surfaceAttached) {
+                    surfaceWidth = status?.optInt("surfaceWidth", surfaceWidth)?.takeIf { it > 0 } ?: surfaceWidth
+                    surfaceHeight = status?.optInt("surfaceHeight", surfaceHeight)?.takeIf { it > 0 } ?: surfaceHeight
+                    appendLogLine("[EGL] SurfaceView attached in surfaceChanged (${surfaceWidth}x${surfaceHeight})")
+                } else {
+                    val err = status?.optString("lastError", "").orEmpty().ifBlank { "attach failed in surfaceChanged" }
+                    appendLogLine("[OPENGL_INIT_ERROR] $err")
+                }
+            }
+            return
+        }
+        NativeBridge.safeResizeSurface(surfaceWidth, surfaceHeight)
+        val status = runCatching { JSONObject(NativeBridge.safeGetRendererStatus()) }.getOrNull()
+        val stillAttached = status?.optBoolean("surfaceAttached", false) ?: false
+        val ctxActive = status?.optBoolean("contextActive", false) ?: false
+        if (!stillAttached || !ctxActive) {
+            surfaceAttached = false
+            val err = status?.optString("lastError", "").orEmpty().ifBlank { "EGL surface/context lost on resize" }
+            appendLogLine("[OPENGL_INIT_ERROR] $err")
+        } else {
+            surfaceWidth = status?.optInt("surfaceWidth", surfaceWidth)?.takeIf { it > 0 } ?: surfaceWidth
+            surfaceHeight = status?.optInt("surfaceHeight", surfaceHeight)?.takeIf { it > 0 } ?: surfaceHeight
+            appendLogLine("[EGL] SurfaceView resized (${surfaceWidth}x${surfaceHeight})")
         }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        InputBridge.releaseAll()
+        lastLookX = Float.NaN
+        lastLookY = Float.NaN
         surfaceAttached = false
-        if (NativeBridge.isJavaEngineReady()) {
-            NativeBridge.nativeDetachSurface()
-        }
+        NativeBridge.safeDetachSurface()
+        appendLogLine("[EGL] SurfaceView destroyed and detached.")
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -468,21 +546,26 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             markStep(2, "OK")
             markStep(3, "OK")
 
-            // Step 5: verify graphics surface / OpenGL ES readiness
+            // Step 5: verify real Android Surface + EGL context readiness
             updateLoadingStatus("Waiting for EGL / OpenGL ES surface...")
             var waitCount = 0
-            while (!surfaceAttached && waitCount < 40) {
+            while (!surfaceAttached && waitCount < 60) {
                 delay(50)
                 waitCount++
             }
-            if (!surfaceAttached) {
+            val renStatus = runCatching { JSONObject(NativeBridge.safeGetRendererStatus()) }.getOrNull()
+            val nativeSurfaceOk = renStatus?.optBoolean("surfaceAttached", false) ?: false
+            val nativeContextOk = renStatus?.optBoolean("contextActive", false) ?: false
+            if (!surfaceAttached || !nativeSurfaceOk || !nativeContextOk) {
                 markStep(4, "FAIL")
-                showError(
-                    "OpenGL Initialization Error",
-                    "SurfaceView EGL window was not attached before launching JVM."
-                )
+                val errDetail = renStatus?.optString("lastError", "").orEmpty()
+                    .ifBlank { "SurfaceView EGL window or OpenGL ES context was not ready before launching JVM." }
+                appendLogLine("[OPENGL_INIT_ERROR] $errDetail")
+                showError("OpenGL Initialization Error", errDetail)
                 return@launch
             }
+            surfaceWidth = renStatus?.optInt("surfaceWidth", surfaceWidth)?.takeIf { it > 0 } ?: surfaceWidth
+            surfaceHeight = renStatus?.optInt("surfaceHeight", surfaceHeight)?.takeIf { it > 0 } ?: surfaceHeight
             markStep(4, "OK")
 
             // Step 6: Launch real Minecraft Java Main Class via libjvm.so
@@ -669,20 +752,31 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun stopAndExit() {
+        InputBridge.releaseAll()
         pollJob?.cancel()
         launchJob?.cancel()
         if (NativeBridge.isJavaEngineReady()) {
-            launchManager.stopGracefully()
-            launchManager.forceStop()
+            val stoppedGracefully = launchManager.stopGracefully()
+            if (!stoppedGracefully) {
+                launchManager.forceStop()
+            } else {
+                // Allow JVM shutdown hooks / world saves a brief window before force-terminating :game
+                Thread {
+                    runCatching { Thread.sleep(1500L) }
+                    launchManager.forceStop()
+                }.start()
+            }
         }
         finish()
     }
 
     override fun onDestroy() {
+        InputBridge.releaseAll()
         pollJob?.cancel()
         launchJob?.cancel()
-        if (surfaceAttached && NativeBridge.isJavaEngineReady()) {
-            NativeBridge.nativeDetachSurface()
+        if (surfaceAttached) {
+            surfaceAttached = false
+            NativeBridge.safeDetachSurface()
         }
         super.onDestroy()
     }

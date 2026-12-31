@@ -607,7 +607,7 @@ export class WebVersionManager {
     source: string;
     fetchedAt: string;
     latest: { release: string; snapshot: string };
-    counts: { all: number; release: number; snapshot: number; old_beta: number; old_alpha: number };
+    counts: { all: number; release: number; snapshot: number; old_beta: number; old_alpha: number; other: number };
     versions: MojangManifestEntry[];
   }> {
     const now = Date.now();
@@ -642,12 +642,14 @@ export class WebVersionManager {
       snapshot: 0,
       old_beta: 0,
       old_alpha: 0,
+      other: 0,
     };
     for (const v of payload.versions) {
       if (v.type === 'release') counts.release += 1;
       else if (v.type === 'snapshot') counts.snapshot += 1;
       else if (v.type === 'old_beta') counts.old_beta += 1;
       else if (v.type === 'old_alpha') counts.old_alpha += 1;
+      else counts.other += 1;
     }
 
     return {
@@ -680,12 +682,16 @@ export class WebVersionManager {
   private async resolveVersionMetadataWithInheritance(
     meta: MojangVersionJson,
     manifestVersions: MojangManifestEntry[],
-    visited = new Set<string>()
+    visited = new Set<string>(),
+    chain: string[] = []
   ): Promise<MojangVersionJson> {
     if (!meta.inheritsFrom) return meta;
     const parentId = assertSafeVersionId(meta.inheritsFrom);
-    if (visited.has(parentId)) return meta;
+    if (visited.has(parentId)) {
+      throw new Error(`Inheritance melingkar terdeteksi pada version JSON: ${[...visited, parentId].join(' -> ')}`);
+    }
     visited.add(parentId);
+    chain.push(parentId);
 
     const parentEntry = manifestVersions.find((v) => v.id === parentId);
     const parentDir = resolveInside(this.versionsDir, parentId);
@@ -708,8 +714,13 @@ export class WebVersionManager {
       parentMeta = JSON.parse(fs.readFileSync(parentJsonPath, 'utf8')) as MojangVersionJson;
     }
 
-    if (!parentMeta) return meta;
-    const resolvedParent = await this.resolveVersionMetadataWithInheritance(parentMeta, manifestVersions, visited);
+    if (!parentMeta) {
+      throw new Error(`Parent version JSON "${parentId}" (inheritsFrom) tidak ditemukan di lokal maupun manifest Mojang.`);
+    }
+    const resolvedParent = await this.resolveVersionMetadataWithInheritance(parentMeta, manifestVersions, visited, chain);
+
+    // Deduplicate libraries preferring child entries over inherited parent entries
+    const mergedLibs = [...(resolvedParent.libraries || []), ...(meta.libraries || [])];
 
     return {
       ...resolvedParent,
@@ -720,7 +731,7 @@ export class WebVersionManager {
       assets: meta.assets || resolvedParent.assets,
       downloads: meta.downloads?.client ? meta.downloads : resolvedParent.downloads,
       logging: meta.logging?.client?.file ? meta.logging : resolvedParent.logging,
-      libraries: [...(resolvedParent.libraries || []), ...(meta.libraries || [])],
+      libraries: mergedLibs,
       arguments: {
         game: [...(resolvedParent.arguments?.game || []), ...(meta.arguments?.game || [])],
         jvm: [...(resolvedParent.arguments?.jvm || []), ...(meta.arguments?.jvm || [])],
@@ -747,7 +758,13 @@ export class WebVersionManager {
       const fetched = await this.fetchVersionJsonFromMojang(entry);
       rawMeta = fetched.parsed;
     }
-    const meta = await this.resolveVersionMetadataWithInheritance(rawMeta, manifest.versions);
+    const inheritsFromChain: string[] = [];
+    const meta = await this.resolveVersionMetadataWithInheritance(
+      rawMeta,
+      manifest.versions,
+      new Set([safeId]),
+      inheritsFromChain
+    );
 
     const libs = meta.libraries || [];
     const seenPaths = new Set<string>();
@@ -838,6 +855,8 @@ export class WebVersionManager {
         (meta.assetIndex?.totalSize || 0) +
         (loggingFile?.size || 0),
       officialMojangOnly: true,
+      inheritsFrom: rawMeta.inheritsFrom || null,
+      inheritsFromChain,
       installed,
       activeJob,
     };
@@ -858,10 +877,45 @@ export class WebVersionManager {
   getInstalledRecord(versionId: string): InstalledVersionRecord | null {
     try {
       const safeId = assertSafeVersionId(versionId);
-      const manifestPath = resolveInside(this.versionsDir, safeId, 'install-manifest.json');
+      const versionDir = resolveInside(this.versionsDir, safeId);
+      const manifestPath = resolveInside(versionDir, 'install-manifest.json');
       if (!fs.existsSync(manifestPath)) return null;
       const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as InstalledVersionRecord;
-      return raw && raw.versionId === safeId ? raw : null;
+      if (!raw || raw.versionId !== safeId) return null;
+
+      // Cross-check real on-disk artifacts so UI always reflects true install state
+      const versionJsonExists = fs.existsSync(resolveInside(versionDir, `${safeId}.json`));
+      const clientJarPath = resolveInside(versionDir, `${safeId}.jar`);
+      const clientJarStat = fs.existsSync(clientJarPath) ? fs.statSync(clientJarPath) : null;
+      const clientJarOk = Boolean(
+        clientJarStat &&
+          clientJarStat.size > 0 &&
+          (!raw.clientJarSize || clientJarStat.size === raw.clientJarSize)
+      );
+      const idxOk = !raw.assetIndexId || fs.existsSync(resolveInside(this.assetsIndexesDir, `${raw.assetIndexId}.json`));
+      const logOk = !raw.loggingConfigId || fs.existsSync(resolveInside(this.assetsLogConfigsDir, path.basename(raw.loggingConfigId)));
+
+      let realStatus: InstallIntegrityState = raw.integrityStatus;
+      let realReady = Boolean(raw.readyToLaunch);
+      if (!versionJsonExists || !clientJarOk) {
+        realStatus = !versionJsonExists && !clientJarStat ? 'missing' : 'corrupted';
+        realReady = false;
+      } else if (!idxOk || !logOk) {
+        realStatus = 'corrupted';
+        realReady = false;
+      } else if (raw.assetScope === 'core') {
+        realStatus = 'partial';
+        realReady = false;
+      } else if (raw.corruptedFiles && raw.corruptedFiles.length > 0) {
+        realStatus = 'corrupted';
+        realReady = false;
+      }
+
+      return {
+        ...raw,
+        integrityStatus: realStatus,
+        readyToLaunch: realReady && realStatus === 'installed',
+      };
     } catch {
       return null;
     }
@@ -1959,7 +2013,7 @@ export class WebVersionManager {
     };
   }
 
-  uninstallVersion(versionId: string): { removed: boolean; versionId: string } {
+  uninstallVersion(versionId: string): { removed: boolean; versionId: string; freedBytes: number } {
     const safeId = assertSafeVersionId(versionId);
     // Cancel any running job for this version first
     for (const job of this.listJobs()) {
@@ -1968,27 +2022,52 @@ export class WebVersionManager {
       }
     }
 
+    const rec = this.getInstalledRecord(safeId);
     const versionDir = resolveInside(this.versionsDir, safeId);
     const nativeDir = resolveInside(this.nativesDir, safeId);
+    let freedBytes = 0;
+    const calcDirSize = (dir: string): number => {
+      if (!fs.existsSync(dir)) return 0;
+      let sum = 0;
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) sum += calcDirSize(full);
+          else if (entry.isFile()) {
+            try { sum += fs.statSync(full).size; } catch { /* ignore */ }
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return sum;
+    };
+
     let removed = false;
     if (fs.existsSync(versionDir)) {
+      freedBytes += calcDirSize(versionDir);
       fs.rmSync(versionDir, { recursive: true, force: true });
       removed = true;
     }
     if (fs.existsSync(nativeDir)) {
+      freedBytes += calcDirSize(nativeDir);
       fs.rmSync(nativeDir, { recursive: true, force: true });
+    }
+    if (removed && freedBytes === 0 && rec?.clientJarSize) {
+      freedBytes = rec.clientJarSize;
     }
 
     if (this.getActiveVersionId() === safeId) {
       const remaining = this.listInstalled();
-      if (remaining.length > 0) {
-        this.setActiveVersionId(remaining[0].versionId);
+      const preferred = remaining.find((r) => r.integrityStatus === 'installed') || remaining[0];
+      if (preferred) {
+        this.setActiveVersionId(preferred.versionId);
       } else if (fs.existsSync(this.activeVersionPath)) {
         fs.unlinkSync(this.activeVersionPath);
       }
     }
 
-    this.log('info', `Versi Minecraft ${safeId} dihapus dari penyimpanan lokal.`);
-    return { removed, versionId: safeId };
+    this.log('info', `Versi Minecraft ${safeId} dihapus dari penyimpanan lokal (${formatBytesHuman(freedBytes)} dibebaskan).`);
+    return { removed, versionId: safeId, freedBytes };
   }
 }

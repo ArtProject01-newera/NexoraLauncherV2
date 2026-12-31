@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  ExternalLink,
   KeyRound,
   Lock,
+  LogOut,
   Play,
   Plus,
   RefreshCw,
@@ -147,13 +149,23 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
   const [deleteTarget, setDeleteTarget] = useState<AccountView | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Microsoft OAuth device-code state
+  // Microsoft OAuth (Popup + Device Code) state
   const [msLoading, setMsLoading] = useState(false);
+  const [msPopupActive, setMsPopupActive] = useState(false);
+  const [msPolling, setMsPolling] = useState(false);
+  const [msActionUuid, setMsActionUuid] = useState<string | null>(null);
   const [msChallenge, setMsChallenge] = useState<{
+    handle?: string;
     user_code?: string;
     verification_uri?: string;
     message?: string;
+    interval?: number;
+    expires_in?: number;
   } | null>(null);
+  const popupRef = useRef<Window | null>(null);
+  const popupPollTimerRef = useRef<number | null>(null);
+  const devicePollTimerRef = useRef<number | null>(null);
+  const oauthMessageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
 
   // Permission / launch / server check state
   const [permCheck, setPermCheck] = useState<{
@@ -162,12 +174,18 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
   } | null>(null);
   const [checkingPerm, setCheckingPerm] = useState(false);
 
-  // Automated 10-case test suite state
+  // Automated 12-case test suite state
   const [testSuite, setTestSuite] = useState<AccountTestSuiteResponse | null>(null);
   const [runningTests, setRunningTests] = useState(false);
 
   // Copy feedback
   const [copiedUuid, setCopiedUuid] = useState<string | null>(null);
+  const [copiedCallback, setCopiedCallback] = useState(false);
+
+  const callbackUri = useMemo(() => {
+    if (typeof window === 'undefined') return '/auth/callback';
+    return `${window.location.origin}/auth/callback`;
+  }, []);
 
   const applySnapshot = useCallback(
     (next: AccountsSnapshotResponse) => {
@@ -190,7 +208,7 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/accounts');
+      const res = await fetch('/api/accounts', { credentials: 'include' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as AccountsSnapshotResponse;
       applySnapshot(data);
@@ -204,9 +222,33 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
     }
   }, [applySnapshot]);
 
+  const cleanupOAuthWatchers = useCallback(() => {
+    if (popupPollTimerRef.current !== null) {
+      window.clearInterval(popupPollTimerRef.current);
+      popupPollTimerRef.current = null;
+    }
+    if (oauthMessageHandlerRef.current) {
+      window.removeEventListener('message', oauthMessageHandlerRef.current);
+      oauthMessageHandlerRef.current = null;
+    }
+    setMsPopupActive(false);
+  }, []);
+
+  const stopDevicePolling = useCallback(() => {
+    if (devicePollTimerRef.current !== null) {
+      window.clearInterval(devicePollTimerRef.current);
+      devicePollTimerRef.current = null;
+    }
+    setMsPolling(false);
+  }, []);
+
   useEffect(() => {
     void loadSnapshot();
-  }, [loadSnapshot]);
+    return () => {
+      cleanupOAuthWatchers();
+      stopDevicePolling();
+    };
+  }, [loadSnapshot, cleanupOAuthWatchers, stopDevicePolling]);
 
   const usernameValidationError = useMemo(() => {
     if (!newUsername.trim()) return null;
@@ -359,12 +401,162 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
     }
   };
 
+  const handleCopyCallbackUri = async () => {
+    try {
+      await navigator.clipboard.writeText(callbackUri);
+      setCopiedCallback(true);
+      window.setTimeout(() => setCopiedCallback(false), 1500);
+      onToast?.('info', 'Callback URI disalin ke clipboard.');
+    } catch {
+      setBanner({ kind: 'info', text: `Callback URI: ${callbackUri}` });
+    }
+  };
+
+  const handleMicrosoftOAuthPopup = async () => {
+    cleanupOAuthWatchers();
+    stopDevicePolling();
+    setMsChallenge(null);
+    setMsLoading(true);
+    setBanner(null);
+
+    try {
+      const res = await fetch('/api/accounts/microsoft/oauth/url', {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        setBanner({
+          kind: 'warning',
+          text:
+            data.error ||
+            'Login with Microsoft memerlukan NEXORA_MSA_CLIENT_ID pada Settings > Secrets server.',
+        });
+        return;
+      }
+
+      const popup = window.open(data.url, 'oauth_popup', 'width=600,height=700');
+      if (!popup) {
+        setBanner({
+          kind: 'warning',
+          text: 'Popup login diblokir oleh browser. Izinkan popup atau gunakan alur Device Code di bawah.',
+        });
+        return;
+      }
+
+      popupRef.current = popup;
+      setMsPopupActive(true);
+
+      const handleMessage = (event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return;
+        if (popupRef.current && event.source !== popupRef.current) return;
+        const type = event.data?.type;
+        if (type === 'OAUTH_AUTH_SUCCESS') {
+          cleanupOAuthWatchers();
+          popupRef.current = null;
+          void loadSnapshot();
+          notify('ok', 'Akun Microsoft resmi berhasil terverifikasi dan disimpan secara aman.');
+        } else if (type === 'OAUTH_AUTH_ERROR') {
+          cleanupOAuthWatchers();
+          popupRef.current = null;
+          setBanner({
+            kind: 'error',
+            text:
+              typeof event.data?.error === 'string' && event.data.error
+                ? event.data.error
+                : 'Autentikasi Microsoft OAuth gagal atau dibatalkan.',
+          });
+        }
+      };
+
+      oauthMessageHandlerRef.current = handleMessage;
+      window.addEventListener('message', handleMessage);
+
+      popupPollTimerRef.current = window.setInterval(() => {
+        if (!popupRef.current || popupRef.current.closed) {
+          cleanupOAuthWatchers();
+          popupRef.current = null;
+          void (async () => {
+            try {
+              const statusRes = await fetch('/api/auth/status', { credentials: 'include' });
+              if (statusRes.ok) {
+                const st = await statusRes.json();
+                if (st.connected) {
+                  await loadSnapshot();
+                }
+              }
+            } catch {
+              // Silent fallback when user closes popup manually
+            }
+          })();
+        }
+      }, 500);
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memulai OAuth Microsoft.',
+      });
+    } finally {
+      setMsLoading(false);
+    }
+  };
+
+  const pollDeviceCodeOnce = useCallback(
+    async (handle: string, silentPending = false): Promise<'pending' | 'done' | 'error'> => {
+      try {
+        const res = await fetch('/api/accounts/microsoft/device-code/poll', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ handle }),
+        });
+        const data = await res.json();
+        if (res.status === 202 || data.status === 'pending') {
+          if (!silentPending) {
+            setBanner({
+              kind: 'info',
+              text: data.message || 'Menunggu persetujuan login di halaman Microsoft...',
+            });
+          }
+          return 'pending';
+        }
+        if (res.ok && data.status === 'authenticated') {
+          stopDevicePolling();
+          setMsChallenge(null);
+          applySnapshot(data.snapshot as AccountsSnapshotResponse);
+          notify(
+            'ok',
+            `Akun Microsoft '${data.account?.username || ''}' berhasil terverifikasi dan disimpan.`
+          );
+          return 'done';
+        }
+        stopDevicePolling();
+        setBanner({
+          kind: 'error',
+          text: data.error || 'Verifikasi device code Microsoft gagal.',
+        });
+        return 'error';
+      } catch (err) {
+        stopDevicePolling();
+        setBanner({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Gagal memeriksa status device code.',
+        });
+        return 'error';
+      }
+    },
+    [applySnapshot, notify, stopDevicePolling]
+  );
+
   const handleMicrosoftLogin = async () => {
+    stopDevicePolling();
     setMsLoading(true);
     setMsChallenge(null);
     setBanner(null);
     try {
-      const res = await fetch('/api/accounts/microsoft/device-code', { method: 'POST' });
+      const res = await fetch('/api/accounts/microsoft/device-code', {
+        method: 'POST',
+        credentials: 'include',
+      });
       const data = await res.json();
       if (!res.ok) {
         setBanner({
@@ -375,11 +567,27 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
         });
         return;
       }
-      setMsChallenge(data.challenge);
+      const challenge = data.challenge as {
+        handle?: string;
+        user_code?: string;
+        verification_uri?: string;
+        message?: string;
+        interval?: number;
+        expires_in?: number;
+      };
+      setMsChallenge(challenge);
       notify(
         'ok',
         'Kode perangkat Microsoft OAuth berhasil dibuat. Selesaikan verifikasi di microsoft.com/link.'
       );
+      if (challenge.handle) {
+        const handle = challenge.handle;
+        const intervalMs = Math.max(5, Number(challenge.interval) || 5) * 1000;
+        setMsPolling(true);
+        devicePollTimerRef.current = window.setInterval(() => {
+          void pollDeviceCodeOnce(handle, true);
+        }, intervalMs);
+      }
     } catch (err) {
       setBanner({
         kind: 'error',
@@ -387,6 +595,72 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
       });
     } finally {
       setMsLoading(false);
+    }
+  };
+
+  const handleValidateMicrosoft = async (uuid: string) => {
+    setMsActionUuid(uuid);
+    setPermCheck(null);
+    try {
+      const res = await fetch(`/api/accounts/microsoft/${encodeURIComponent(uuid)}/validate`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (data.snapshot) {
+        applySnapshot(data.snapshot as AccountsSnapshotResponse);
+      }
+      if (!res.ok || !data.valid) {
+        setBanner({
+          kind: 'warning',
+          text: data.error || 'Sesi Microsoft kedaluwarsa. Silakan login ulang.',
+        });
+        return;
+      }
+      notify(
+        'ok',
+        data.refreshed
+          ? 'Sesi Microsoft berhasil di-refresh melalui server resmi Microsoft.'
+          : 'Sesi Microsoft masih aktif dan valid.'
+      );
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memvalidasi sesi Microsoft.',
+      });
+    } finally {
+      setMsActionUuid(null);
+    }
+  };
+
+  const handleLogoutMicrosoft = async (acc: AccountView) => {
+    setMsActionUuid(acc.uuid);
+    setPermCheck(null);
+    try {
+      const res = await fetch(`/api/accounts/microsoft/${encodeURIComponent(acc.uuid)}/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({
+          kind: 'error',
+          text: data.error || 'Gagal logout akun Microsoft.',
+        });
+        return;
+      }
+      applySnapshot(data.snapshot as AccountsSnapshotResponse);
+      notify(
+        'info',
+        `Logout selesai untuk '${acc.username}'. Token terenkripsi dan sesi dihapus.`
+      );
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal logout akun Microsoft.',
+      });
+    } finally {
+      setMsActionUuid(null);
     }
   };
 
@@ -491,7 +765,7 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
               loading={msLoading}
               onClick={() => {
                 setActiveTab('microsoft');
-                void handleMicrosoftLogin();
+                void handleMicrosoftOAuthPopup();
               }}
             >
               Login Microsoft
@@ -511,8 +785,26 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
                   <StatusBadge tone={active.accountType === 'MICROSOFT' ? 'info' : 'active'}>
                     {active.accountType}
                   </StatusBadge>
-                  <StatusBadge tone={active.hasOfficialEntitlement ? 'ok' : 'warning'}>
-                    {active.hasOfficialEntitlement ? 'Lisensi Aktif' : 'Offline Lokal'}
+                  <StatusBadge
+                    tone={
+                      active.hasOfficialEntitlement
+                        ? 'ok'
+                        : active.authenticationStatus === 'Expired'
+                          ? 'error'
+                          : active.authenticationStatus === 'SignedOut'
+                            ? 'neutral'
+                            : 'warning'
+                    }
+                  >
+                    {active.hasOfficialEntitlement
+                      ? 'Lisensi Aktif'
+                      : active.authenticationStatus === 'Expired'
+                        ? 'Sesi Kedaluwarsa'
+                        : active.authenticationStatus === 'SignedOut'
+                          ? 'Signed Out'
+                          : active.accountType === 'MICROSOFT'
+                            ? 'Entitlement Missing'
+                            : 'Offline Lokal'}
                   </StatusBadge>
                 </div>
 
@@ -570,6 +862,42 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
               kind="warning"
               text={`Akun Offline memakai token lokal (${active.accessTokenPreview}). Server online-mode memerlukan akun Minecraft Java Edition resmi.`}
             />
+          )}
+
+          {active.accountType === 'MICROSOFT' && active.warning && (
+            <InlineNotice
+              kind={active.authenticationStatus === 'Expired' ? 'error' : 'warning'}
+              text={active.warning}
+            />
+          )}
+
+          {active.accountType === 'MICROSOFT' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-[11px] font-mono text-[#A5A5AE] tabular-nums">
+                {active.expiresAt
+                  ? `Sesi berakhir: ${new Date(active.expiresAt).toLocaleString('id-ID')}`
+                  : 'Tidak ada sesi aktif'}
+              </div>
+              <div className="flex items-center gap-2">
+                <SecondaryButton
+                  size="sm"
+                  icon={RefreshCw}
+                  loading={msActionUuid === active.uuid}
+                  onClick={() => void handleValidateMicrosoft(active.uuid)}
+                >
+                  Validasi / Refresh
+                </SecondaryButton>
+                <SecondaryButton
+                  size="sm"
+                  variant="danger"
+                  icon={LogOut}
+                  disabled={msActionUuid === active.uuid}
+                  onClick={() => void handleLogoutMicrosoft(active)}
+                >
+                  Logout
+                </SecondaryButton>
+              </div>
+            </div>
           )}
 
           <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
@@ -646,7 +974,7 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
   const renderMicrosoftCard = () => (
     <PageCard
       title="Microsoft Account"
-      subtitle="OAuth2 Device Code resmi dengan verifikasi lisensi game."
+      subtitle="OAuth2 resmi (PKCE Popup & Device Code) dengan verifikasi lisensi game."
       headerActions={
         <StatusBadge tone={snapshot?.microsoftOAuthConfigured ? 'ok' : 'warning'}>
           {snapshot?.microsoftOAuthConfigured ? 'OAuth Aktif' : 'Belum Konfig'}
@@ -654,7 +982,7 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
       }
       footer={
         <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#A5A5AE]">
-          <span>microsoft_accounts.json</span>
+          <span>microsoft_accounts.json · AES-256-GCM vault</span>
           <span className="tabular-nums">{msList.length} akun</span>
         </div>
       }
@@ -662,41 +990,99 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
       <div className="flex flex-col h-full gap-4">
         <div className="space-y-3">
           <p className="text-xs leading-relaxed text-[#A5A5AE] lg:min-h-[38px]">
-            Alur <span className="text-white font-medium">Microsoft → Xbox Live → XSTS → Minecraft</span>. Password Microsoft tidak pernah diminta atau disimpan.
+            Alur <span className="text-white font-medium">Microsoft → Xbox Live → XSTS → Minecraft</span>. Password Microsoft tidak pernah diminta atau disimpan; token dienkripsi di vault server/Keystore.
           </p>
 
           <div className="space-y-2">
-            <PrimaryButton
-              size="lg"
-              fullWidth
-              icon={KeyRound}
-              loading={msLoading}
-              onClick={() => void handleMicrosoftLogin()}
-            >
-              {msLoading ? 'Meminta Kode Microsoft…' : 'Login with Microsoft'}
-            </PrimaryButton>
-            <div className="text-[11px] text-[#A5A5AE] lg:min-h-[16px]">
-              Status server:{' '}
-              <span
-                className={
-                  snapshot?.microsoftOAuthConfigured ? 'text-emerald-300' : 'text-[#FFB000]'
-                }
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <PrimaryButton
+                size="lg"
+                fullWidth
+                icon={ExternalLink}
+                loading={msLoading || msPopupActive}
+                onClick={() => void handleMicrosoftOAuthPopup()}
               >
-                {snapshot?.microsoftOAuthConfigured
-                  ? 'NEXORA_MSA_CLIENT_ID aktif'
-                  : 'NEXORA_MSA_CLIENT_ID belum dikonfigurasi'}
+                {msPopupActive ? 'Menunggu Popup…' : 'Login OAuth (Popup)'}
+              </PrimaryButton>
+              <SecondaryButton
+                size="lg"
+                fullWidth
+                icon={KeyRound}
+                loading={msLoading && !msPopupActive}
+                onClick={() => void handleMicrosoftLogin()}
+              >
+                Device Code
+              </SecondaryButton>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A5A5AE]">
+              <span>
+                Status server:{' '}
+                <span
+                  className={
+                    snapshot?.microsoftOAuthConfigured ? 'text-emerald-300' : 'text-[#FFB000]'
+                  }
+                >
+                  {snapshot?.microsoftOAuthConfigured
+                    ? 'NEXORA_MSA_CLIENT_ID aktif'
+                    : 'NEXORA_MSA_CLIENT_ID belum dikonfigurasi'}
+                </span>
               </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyCallbackUri()}
+                className="inline-flex items-center gap-1 font-mono text-[10px] text-[#FFB000]/90 hover:text-white transition-colors cursor-pointer"
+                title={callbackUri}
+              >
+                {copiedCallback ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedCallback ? 'Callback Disalin' : 'Salin Redirect URI'}</span>
+              </button>
             </div>
           </div>
 
           {msChallenge && (
-            <div className="p-3.5 rounded-xl border border-sky-500/35 bg-sky-500/10 text-xs text-sky-100 space-y-1">
-              <div className="font-semibold text-white">Verifikasi Perangkat Microsoft</div>
+            <div className="p-3.5 rounded-xl border border-sky-500/35 bg-sky-500/10 text-xs text-sky-100 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-white">Verifikasi Perangkat Microsoft</span>
+                <StatusBadge tone={msPolling ? 'info' : 'neutral'}>
+                  {msPolling ? 'Polling Aktif' : 'Siap Dicek'}
+                </StatusBadge>
+              </div>
               <div className="font-mono text-lg font-bold tracking-wider text-sky-300">
                 {msChallenge.user_code}
               </div>
-              <div className="text-sky-200/85">
+              <div className="text-sky-200/85 leading-relaxed">
                 {msChallenge.message || msChallenge.verification_uri}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {msChallenge.handle && (
+                  <PrimaryButton
+                    size="sm"
+                    icon={RefreshCw}
+                    onClick={() => void pollDeviceCodeOnce(msChallenge.handle!, false)}
+                  >
+                    Cek Status
+                  </PrimaryButton>
+                )}
+                {msChallenge.verification_uri && (
+                  <a
+                    href={msChallenge.verification_uri}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-400/35 bg-sky-400/10 text-sky-200 hover:text-white hover:bg-sky-400/20 text-xs font-medium transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Buka Link Microsoft</span>
+                  </a>
+                )}
+                <SecondaryButton
+                  size="sm"
+                  onClick={() => {
+                    stopDevicePolling();
+                    setMsChallenge(null);
+                  }}
+                >
+                  Batalkan
+                </SecondaryButton>
               </div>
             </div>
           )}
@@ -721,53 +1107,96 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
             </div>
           ) : (
             <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
-              {msList.map((acc) => (
-                <div
-                  key={acc.uuid}
-                  className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
-                    acc.active
-                      ? 'bg-[var(--nx-accent)]/12 border-[var(--nx-accent)]/45'
-                      : 'bg-black/30 border-white/10 hover:border-white/20'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <VoxelAvatar seed={acc.username} official size="sm" />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-semibold text-white truncate">
-                          {acc.username}
-                        </span>
-                        {acc.active && <StatusBadge tone="active">Aktif</StatusBadge>}
-                      </div>
-                      <div className="text-[11px] font-mono text-[#A5A5AE] truncate mt-0.5 tabular-nums">
-                        {acc.uuid}
+              {msList.map((acc) => {
+                const statusTone =
+                  acc.authenticationStatus === 'Authenticated' && !acc.sessionExpired
+                    ? 'ok'
+                    : acc.authenticationStatus === 'Expired'
+                      ? 'error'
+                      : acc.authenticationStatus === 'SignedOut'
+                        ? 'neutral'
+                        : 'warning';
+                return (
+                  <div
+                    key={acc.uuid}
+                    className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                      acc.active
+                        ? 'bg-[var(--nx-accent)]/12 border-[var(--nx-accent)]/45'
+                        : 'bg-black/30 border-white/10 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <VoxelAvatar seed={acc.username} official={acc.isOfficial} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-semibold text-white truncate">
+                            {acc.username}
+                          </span>
+                          {acc.active && <StatusBadge tone="active">Aktif</StatusBadge>}
+                          <StatusBadge tone={statusTone}>
+                            {acc.authenticationStatus}
+                          </StatusBadge>
+                        </div>
+                        <div className="text-[11px] font-mono text-[#A5A5AE] truncate mt-0.5 tabular-nums">
+                          {acc.uuid}
+                        </div>
+                        {acc.expiresAt && (
+                          <div className="text-[10px] font-mono text-[#A5A5AE]/80 mt-0.5">
+                            Exp: {new Date(acc.expiresAt).toLocaleString('id-ID')}
+                          </div>
+                        )}
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {!acc.active && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {!acc.active && acc.authenticationStatus !== 'SignedOut' && (
+                        <SecondaryButton
+                          size="sm"
+                          icon={ArrowRightLeft}
+                          onClick={() => void handleSwitchAccount(acc.uuid)}
+                        >
+                          Pakai
+                        </SecondaryButton>
+                      )}
+                      {acc.authenticationStatus !== 'SignedOut' && (
+                        <SecondaryButton
+                          size="sm"
+                          icon={RefreshCw}
+                          loading={msActionUuid === acc.uuid}
+                          onClick={() => void handleValidateMicrosoft(acc.uuid)}
+                          title="Validasi atau refresh sesi Microsoft"
+                          aria-label={`Validasi ${acc.username}`}
+                        >
+                          <span className="sr-only">Validasi</span>
+                        </SecondaryButton>
+                      )}
+                      {acc.authenticationStatus !== 'SignedOut' && (
+                        <SecondaryButton
+                          size="sm"
+                          variant="danger"
+                          icon={LogOut}
+                          disabled={msActionUuid === acc.uuid}
+                          onClick={() => void handleLogoutMicrosoft(acc)}
+                          title="Logout akun Microsoft"
+                          aria-label={`Logout ${acc.username}`}
+                        >
+                          <span className="sr-only">Logout</span>
+                        </SecondaryButton>
+                      )}
                       <SecondaryButton
                         size="sm"
-                        icon={ArrowRightLeft}
-                        onClick={() => void handleSwitchAccount(acc.uuid)}
+                        variant="danger"
+                        icon={Trash2}
+                        onClick={() => setDeleteTarget(acc)}
+                        title="Hapus akun Microsoft"
+                        aria-label={`Hapus ${acc.username}`}
                       >
-                        Pakai
+                        <span className="sr-only">Hapus</span>
                       </SecondaryButton>
-                    )}
-                    <SecondaryButton
-                      size="sm"
-                      variant="danger"
-                      icon={Trash2}
-                      onClick={() => setDeleteTarget(acc)}
-                      title="Hapus akun Microsoft"
-                      aria-label={`Hapus ${acc.username}`}
-                    >
-                      <span className="sr-only">Hapus</span>
-                    </SecondaryButton>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1009,15 +1438,15 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
       </PageCard>
 
       <PageCard
-        title="Pengujian Keamanan & Isolasi Akun (10 Skenario)"
-        subtitle="Menjalankan 10 kasus uji autentikasi di direktori sementara terisolasi tanpa mengubah akun tersimpan."
+        title="Pengujian Keamanan & Isolasi Akun (12 Skenario)"
+        subtitle="Menjalankan 12 kasus uji autentikasi di direktori sementara terisolasi tanpa mengubah akun tersimpan."
         headerActions={
           <SecondaryButton
             icon={RefreshCw}
             loading={runningTests}
             onClick={() => void handleRunTests()}
           >
-            {runningTests ? 'Menjalankan…' : 'Jalankan 10 Uji'}
+            {runningTests ? 'Menjalankan…' : 'Jalankan 12 Uji'}
           </SecondaryButton>
         }
         padding="none"
@@ -1027,7 +1456,7 @@ export function AccountsView({ onOpenFile, onSnapshotUpdated, onToast }: Account
             compact
             icon={ShieldCheck}
             title="Belum ada hasil pengujian"
-            description='Tekan "Jalankan 10 Uji" untuk memverifikasi isolasi token, validasi UUID, dan kebijakan akses server.'
+            description='Tekan "Jalankan 12 Uji" untuk memverifikasi isolasi token, validasi UUID, kedaluwarsa sesi, logout, dan kebijakan akses server.'
           />
         ) : (
           <div>

@@ -68,6 +68,9 @@ export interface RendererEvaluation {
   installed: boolean;
   installedVersion: string | null;
   libraryLoaded: boolean;
+  contextCreated: boolean;
+  framePresented: boolean;
+  rendererActive: boolean;
   availableForLaunch: boolean;
   selected: boolean;
   isDefault: boolean;
@@ -605,16 +608,19 @@ export class WebRendererStore {
       status === 'incompatible'
         ? 'Tidak direkomendasikan — diblokir untuk GPU ini.'
         : !installed
-          ? 'Cocok secara hardware — pasang binary Android resmi saat build/di perangkat.'
+          ? 'Cocok secara profil — pasang binary Android sesuai ABI dan uji langsung di perangkat.'
           : !libraryLoaded
-            ? 'Tersedia di katalog; verifikasi dlopen() di perangkat Android sebelum dianggap aktif.'
-            : `Siap digunakan untuk Minecraft ${mcVersion}.`;
+            ? 'Tersedia di katalog; wajib verifikasi dlopen(), konteks EGL, dan frame swap di Android sebelum dianggap aktif.'
+            : `Profil cocok untuk Minecraft ${mcVersion} — tetap wajib diuji pada GPU dan driver perangkat.`;
 
     return {
       spec,
       installed,
       installedVersion: inst?.version || null,
       libraryLoaded,
+      contextCreated: false,
+      framePresented: false,
+      rendererActive: false,
       availableForLaunch: installed && libraryLoaded && gpuSupported && status !== 'incompatible',
       selected: this.state.selectedRendererId === spec.id,
       isDefault: this.state.defaultRendererId === spec.id,
@@ -757,7 +763,7 @@ export class WebRendererStore {
       evaluations,
       autoDetect,
       honestNote:
-        'Library .so renderer Android hanya dapat dimuat melalui dlopen() di perangkat Android fisik. Di web workbench ini status libraryLoaded selalu jujur bernilai false.',
+        'Library .so renderer Android hanya dapat dimuat melalui dlopen() di perangkat Android fisik. Renderer tidak pernah berstatus aktif sebelum konteks EGL/GLES berhasil dibuat dan minimal satu frame benar-benar ditampilkan, serta kompatibilitas GPU wajib diuji per perangkat/driver.',
     };
   }
 }

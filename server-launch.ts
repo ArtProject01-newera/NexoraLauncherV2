@@ -2,6 +2,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { SeparatedAccountStore } from './server-accounts';
+import {
+  buildLaunchArguments,
+  redactText,
+  type ArgsFormat,
+  type MemoryAllocationInfo,
+} from './server-launch-args';
 import type { WebRendererStore } from './server-renderers';
 import type { WebVersionManager } from './server-versions';
 
@@ -159,9 +165,15 @@ export interface LaunchPreflightPayload {
     crashReportsDir: string;
     nativesDir: string;
     classpathPreview: string[];
+    classpathCount: number;
+    argsFormat: ArgsFormat;
+    inheritsFromChain: string[];
     jvmArgs: string[];
     gameArgs: string[];
     envVars: Record<string, string>;
+    commandPreview: string;
+    argsWarnings: string[];
+    memoryInfo: MemoryAllocationInfo;
     rendererId: string;
     rendererName: string;
     rendererLibraryLoaded: boolean;
@@ -171,6 +183,8 @@ export interface LaunchPreflightPayload {
       uuid: string;
       accountType: 'OFFLINE' | 'MICROSOFT';
       userType: 'legacy' | 'msa';
+      authenticationStatus?: string;
+      sessionExpired?: boolean;
       accessTokenKind: 'LOCAL_NON_MICROSOFT' | 'MICROSOFT_VAULT_REF';
       hasOfficialEntitlement: boolean;
     };
@@ -696,7 +710,7 @@ export class WebInstanceStore {
   }
 
   private appendLog(line: string): void {
-    this.processState.logs.push(`[${new Date().toISOString()}] ${line}`);
+    this.processState.logs.push(`[${new Date().toISOString()}] ${redactText(line)}`);
     if (this.processState.logs.length > 200) {
       this.processState.logs.splice(0, this.processState.logs.length - 200);
     }
@@ -1084,61 +1098,75 @@ export class WebInstanceStore {
         ? `${javaHome}/lib:${javaHome}/lib/${archSubdir}:${javaHome}/lib/${archSubdir}/server:${javaHome}/lib/${archSubdir}/jli`
         : `${javaHome}/lib:${javaHome}/lib/server:${javaHome}/lib/jli`;
 
-    const envVars: Record<string, string> = {
-      JAVA_HOME: javaHome,
-      LD_LIBRARY_PATH: ldLibraryPath,
-      NEXORA_GAME_DIR: instance.gameDir,
-      ALSOFT_DRIVERS: lwjgl.openalDriverEnv,
-      ...(rendererEval?.spec.envVars || {}),
-    };
-
     const loggingJvmArg = loggingConfigDiskPath
       ? (loggingConfigArgTemplate || '-Dlog4j.configurationFile=${path}').replace('${path}', loggingConfigDiskPath)
       : null;
-
-    const jvmArgs = [
-      `-Xms${Math.max(256, Math.min(512, instance.maxMemoryMb))}M`,
-      `-Xmx${instance.maxMemoryMb}M`,
-      `-Djava.home=${javaHome}`,
-      `-Djava.library.path=${realNativesDir}`,
-      `-Dorg.lwjgl.librarypath=${realNativesDir}`,
-      ...(loggingJvmArg ? [loggingJvmArg] : []),
-      '-Djava.awt.headless=false',
-      ...lwjgl.jvmProperties,
-      ...(effectiveMajor >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
-      ...(effectiveMajor >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
-      ...(instance.extraJvmArgs ? instance.extraJvmArgs.split(/\s+/).filter(Boolean) : []),
-    ];
 
     const assetIndexId = installedRecord?.assetIndexId || (
       parseMcSemver(instance.versionId)?.[1]
         ? `${parseMcSemver(instance.versionId)![1] === 21 ? '19' : parseMcSemver(instance.versionId)![1] === 20 ? '17' : 'legacy'}`
         : 'legacy'
     );
-    const mainClass = installedRecord?.mainClass || 'net.minecraft.client.main.Main';
+    const mainClassFallback = installedRecord?.mainClass || 'net.minecraft.client.main.Main';
 
-    const userType = selectedAccount?.accountType === 'MICROSOFT' ? 'msa' : 'legacy';
+    const userType: 'legacy' | 'msa' = selectedAccount?.accountType === 'MICROSOFT' ? 'msa' : 'legacy';
     const tokenDisplay = selectedAccount
       ? selectedAccount.accountType === 'OFFLINE'
         ? selectedAccount.accessTokenPreview
         : '<KEYSTORE_MSA_ACCESS_TOKEN>'
       : '<NO_ACCOUNT>';
 
-    const gameArgs = selectedAccount
-      ? [
-          '--username', selectedAccount.username,
-          '--version', instance.versionId,
-          '--gameDir', instance.gameDir,
-          '--assetsDir', realAssetsRoot,
-          '--assetIndex', assetIndexId,
-          '--uuid', selectedAccount.uuid,
-          '--accessToken', tokenDisplay,
-          '--userType', userType,
-          '--versionType', installedRecord?.type || 'release',
-          '--width', String(instance.width),
-          '--height', String(instance.height),
-        ]
-      : [];
+    const librariesRoot = params.minecraftDir
+      ? path.resolve(params.minecraftDir, 'libraries')
+      : '/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/libraries';
+
+    const effectiveClasspathPreview =
+      realLibrariesPreview.length > 0
+        ? realLibrariesPreview
+        : [
+            `libraries/org/lwjgl/lwjgl/${lwjgl.lwjglVersion}/lwjgl-${lwjgl.lwjglVersion}.jar`,
+            `libraries/org/lwjgl/lwjgl-opengl/${lwjgl.lwjglVersion}/lwjgl-opengl-${lwjgl.lwjglVersion}.jar`,
+            `libraries/org/lwjgl/lwjgl-openal/${lwjgl.lwjglVersion}/lwjgl-openal-${lwjgl.lwjglVersion}.jar`,
+            `libraries/org/lwjgl/lwjgl-glfw/${lwjgl.lwjglVersion}/lwjgl-glfw-${lwjgl.lwjglVersion}.jar`,
+            `versions/${instance.versionId}/${instance.versionId}.jar`,
+          ];
+
+    const builtArgs = buildLaunchArguments({
+      minecraftDir: params.minecraftDir,
+      versionId: instance.versionId,
+      mainClassFallback,
+      versionTypeFallback: installedRecord?.type || 'release',
+      gameDir: instance.gameDir,
+      assetsDir: realAssetsRoot,
+      assetIndexId,
+      librariesDir: librariesRoot,
+      nativesDir: realNativesDir,
+      classpathEntries: effectiveClasspathPreview,
+      javaHome,
+      javaMajor: effectiveMajor,
+      ldLibraryPath,
+      abi: deviceAbi,
+      username: selectedAccount?.username || 'Player',
+      uuid: selectedAccount?.uuid || '00000000-0000-3000-8000-000000000000',
+      accessToken: tokenDisplay,
+      userType,
+      width: instance.width,
+      height: instance.height,
+      requestedMemoryMb: instance.maxMemoryMb,
+      loggingJvmArg,
+      lwjglJvmProperties: lwjgl.jvmProperties,
+      rendererEnvVars: {
+        ALSOFT_DRIVERS: lwjgl.openalDriverEnv,
+        ...(rendererEval?.spec.envVars || {}),
+      },
+      extraJvmArgsRaw: instance.extraJvmArgs || '',
+    });
+
+    const mainClass = builtArgs.mainClass;
+    const jvmArgs = builtArgs.jvmArgs;
+    const gameArgs = selectedAccount ? builtArgs.gameArgs : [];
+    const envVars = builtArgs.envVars;
+    builtArgs.warnings.forEach((w) => warnings.push(w));
 
     const finalErrorCategory: LaunchErrorCategory = primaryError || (!rendererLoaded ? 'OPENGL_INIT_ERROR' : 'JAVA_RUNTIME_ERROR');
 
@@ -1207,19 +1235,16 @@ export class WebInstanceStore {
               logsDir: instance.logsDir,
               crashReportsDir: instance.crashReportsDir,
               nativesDir: realNativesDir,
-              classpathPreview:
-                realLibrariesPreview.length > 0
-                  ? realLibrariesPreview
-                  : [
-                      `libraries/org/lwjgl/lwjgl/${lwjgl.lwjglVersion}/lwjgl-${lwjgl.lwjglVersion}.jar`,
-                      `libraries/org/lwjgl/lwjgl-opengl/${lwjgl.lwjglVersion}/lwjgl-opengl-${lwjgl.lwjglVersion}.jar`,
-                      `libraries/org/lwjgl/lwjgl-openal/${lwjgl.lwjglVersion}/lwjgl-openal-${lwjgl.lwjglVersion}.jar`,
-                      `libraries/org/lwjgl/lwjgl-glfw/${lwjgl.lwjglVersion}/lwjgl-glfw-${lwjgl.lwjglVersion}.jar`,
-                      `versions/${instance.versionId}/${instance.versionId}.jar`,
-                    ],
+              classpathPreview: effectiveClasspathPreview,
+              classpathCount: builtArgs.classpathCount,
+              argsFormat: builtArgs.argsFormat,
+              inheritsFromChain: builtArgs.inheritsFromChain,
               jvmArgs,
               gameArgs,
               envVars,
+              commandPreview: builtArgs.commandPreview,
+              argsWarnings: builtArgs.warnings,
+              memoryInfo: builtArgs.memoryInfo,
               rendererId: chosenRendererId,
               rendererName,
               rendererLibraryLoaded: rendererLoaded,
@@ -1228,6 +1253,8 @@ export class WebInstanceStore {
                 username: selectedAccount.username,
                 uuid: selectedAccount.uuid,
                 accountType: selectedAccount.accountType,
+                authenticationStatus: selectedAccount.authenticationStatus,
+                sessionExpired: Boolean(selectedAccount.sessionExpired),
                 userType,
                 accessTokenKind: selectedAccount.accessTokenKind,
                 hasOfficialEntitlement: selectedAccount.hasOfficialEntitlement,
@@ -1287,6 +1314,12 @@ export class WebInstanceStore {
       endedAt: now,
       logs: this.processState.logs,
     };
+    if (cfg?.commandPreview) {
+      this.appendLog(
+        `[CMD] format=${cfg.argsFormat} jvm=${cfg.jvmArgs.length} game=${cfg.gameArgs.length} mem=${cfg.memoryInfo.allocatedMb}MB/${cfg.memoryInfo.hostTotalMb || cfg.memoryInfo.abiCapMb}MB`
+      );
+      this.appendLog(`[CMD] ${cfg.commandPreview}`);
+    }
     this.appendLog(
       `[${errorCategory}] Launch denied for ${cfg?.versionId || params.instanceId}: ${preflight.payload.blockingReasons[0]}`
     );

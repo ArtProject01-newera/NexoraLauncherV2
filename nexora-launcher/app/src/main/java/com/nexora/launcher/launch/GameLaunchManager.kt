@@ -67,11 +67,11 @@ class GameLaunchManager {
         allowExperimentalJava25 = allowExperimentalJava25
     )
 
-    fun stopGracefully(): Boolean = NativeBridge.nativeStopMinecraft()
+    fun stopGracefully(): Boolean = NativeBridge.safeStopMinecraft()
 
-    fun forceStop(): Boolean = NativeBridge.nativeForceStopMinecraft()
+    fun forceStop(): Boolean = NativeBridge.safeForceStopMinecraft()
 
-    fun getStatus(): String = NativeBridge.nativeGetProcessStatus()
+    fun getStatus(): String = NativeBridge.safeGetProcessStatus()
 
     fun pollNewLogs(): String = engine.pollNewLogs()
 

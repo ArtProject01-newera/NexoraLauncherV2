@@ -72,10 +72,13 @@ export interface MojangManifestResponse {
     snapshot: number;
     old_beta: number;
     old_alpha: number;
+    other?: number;
+    installed?: number;
   };
   totalCount: number;
   versions: MojangVersionItem[];
   installedVersionIds?: string[];
+  installedVersions?: InstalledVersionRecord[];
   activeVersionId?: string | null;
   activeJobsCount?: number;
 }
@@ -168,6 +171,13 @@ export interface InstalledVersionRecord {
   updatedAt: string;
   minecraftArgumentsPreview: string;
   lwjglGeneration: 2 | 3;
+  nativesDir?: string;
+  loggingConfigId?: string | null;
+  loggingConfigPath?: string | null;
+  loggingConfigSha1?: string | null;
+  loggingConfigSize?: number;
+  loggingConfigArgument?: string | null;
+  readyToLaunch?: boolean;
 }
 
 export type VersionDownloadJobState =
@@ -249,6 +259,16 @@ export interface MojangVersionDetailResponse {
     sample: Array<{ name: string; size: number; sha1: string; url: string }>;
   };
   totalDownloadBytes?: number;
+  loggingConfig?: {
+    id: string;
+    sha1: string;
+    size: number;
+    url: string;
+    type: string;
+    argument: string;
+  } | null;
+  inheritsFrom?: string | null;
+  inheritsFromChain?: string[];
   officialMojangOnly: boolean;
   installed?: InstalledVersionRecord | null;
   activeJob?: VersionDownloadJob | null;
@@ -259,6 +279,7 @@ export type AccountType = 'OFFLINE' | 'MICROSOFT';
 export type AuthenticationStatus =
   | 'Offline'
   | 'Authenticated'
+  | 'Expired'
   | 'EntitlementMissing'
   | 'SignedOut';
 
@@ -274,6 +295,10 @@ export interface AccountView {
   storageBucket: 'offline_accounts.json' | 'microsoft_accounts.json';
   accessTokenKind: 'LOCAL_NON_MICROSOFT' | 'MICROSOFT_VAULT_REF';
   accessTokenPreview: string;
+  expiresAt?: string | null;
+  sessionExpired?: boolean;
+  hasRefreshToken?: boolean;
+  lastValidatedAt?: string | null;
   warning: string | null;
   createdAt: string;
   updatedAt: string;
@@ -291,6 +316,7 @@ export interface AccountsSnapshotResponse {
     passwordsStored: boolean;
   };
   microsoftOAuthConfigured: boolean;
+  microsoftOAuthSecretConfigured?: boolean;
 }
 
 export interface PermissionDecision {
@@ -374,6 +400,9 @@ export interface RendererEvaluation {
   installed: boolean;
   installedVersion: string | null;
   libraryLoaded: boolean;
+  contextCreated?: boolean;
+  framePresented?: boolean;
+  rendererActive?: boolean;
   availableForLaunch: boolean;
   selected: boolean;
   isDefault: boolean;
@@ -688,9 +717,23 @@ export interface LaunchPreflightResponse {
     crashReportsDir: string;
     nativesDir: string;
     classpathPreview: string[];
+    classpathCount?: number;
+    argsFormat?: 'modern' | 'legacy' | 'fallback';
+    inheritsFromChain?: string[];
     jvmArgs: string[];
     gameArgs: string[];
     envVars: Record<string, string>;
+    commandPreview?: string;
+    argsWarnings?: string[];
+    memoryInfo?: {
+      requestedMb: number;
+      allocatedMb: number;
+      minMb: number;
+      hostTotalMb: number;
+      abiCapMb: number;
+      clamped: boolean;
+      reason: string | null;
+    };
     rendererId: string;
     rendererName: string;
     rendererLibraryLoaded: boolean;
@@ -700,6 +743,8 @@ export interface LaunchPreflightResponse {
       uuid: string;
       accountType: AccountType;
       userType: 'legacy' | 'msa';
+      authenticationStatus?: AuthenticationStatus;
+      sessionExpired?: boolean;
       accessTokenKind: 'LOCAL_NON_MICROSOFT' | 'MICROSOFT_VAULT_REF';
       hasOfficialEntitlement: boolean;
     };

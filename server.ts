@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import cookieParser from 'cookie-parser';
 import express, { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -9,6 +11,29 @@ import {
   SeparatedAccountStore,
   runAccountTestSuite,
 } from './server-accounts';
+import {
+  EncryptedTokenVault,
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  buildMicrosoftAuthorizeUrl,
+  completeMinecraftAuthChain,
+  consumeOAuthState,
+  createOAuthState,
+  deleteOAuthSession,
+  deleteSessionsForAccount,
+  exchangeMicrosoftAuthCode,
+  getMsaClientId,
+  getMsaClientSecret,
+  getOAuthSessionUuid,
+  getRedirectUri,
+  isAllowedRequestOrigin,
+  pollMicrosoftDeviceCodeToken,
+  redactSensitiveText,
+  refreshMicrosoftOAuthToken,
+  renderOAuthCallbackHtml,
+  saveOAuthSession,
+  startMicrosoftDeviceCodeFlow,
+} from './server-microsoft-oauth';
 import { WebRendererStore } from './server-renderers';
 import { WebInstanceStore } from './server-launch';
 import {
@@ -97,6 +122,7 @@ const CONTROLS_DIR = path.resolve(ROOT_DIR, '.nexora-controls');
 const SETTINGS_DIR = path.resolve(ROOT_DIR, '.nexora-settings');
 const MINECRAFT_DIR = path.resolve(ROOT_DIR, '.nexora-minecraft');
 const accountStore = new SeparatedAccountStore(ACCOUNTS_DIR);
+const tokenVault = new EncryptedTokenVault(ACCOUNTS_DIR);
 const rendererStore = new WebRendererStore(RENDERERS_DIR);
 const instanceStore = new WebInstanceStore(INSTANCES_DIR);
 const controlsStore = new WebControlsStore(CONTROLS_DIR);
@@ -294,7 +320,10 @@ async function checkBinary(name: string): Promise<{ name: string; available: boo
 
 async function startServer() {
   const app = express();
+  // Trust upstream reverse proxy TLS termination (X-Forwarded-Proto: https) so Secure cookies are emitted.
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
+  app.use(cookieParser());
 
   app.get('/api/files', (_req: Request, res: Response) => {
     const files = walkProjectFiles(PROJECT_DIR, PROJECT_DIR);
@@ -2068,11 +2097,35 @@ async function startServer() {
     });
   });
 
+  const SESSION_COOKIE_OPTS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+
+  const STATE_COOKIE_OPTS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
   app.delete('/api/accounts/:uuid', (req: Request, res: Response) => {
-    const result = accountStore.removeAccount(req.params.uuid);
+    const targetUuid = req.params.uuid;
+    const result = accountStore.removeAccount(targetUuid);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
+    }
+    if (result.removedType === 'MICROSOFT') {
+      tokenVault.delete(targetUuid);
+      deleteSessionsForAccount(targetUuid);
+      const currentSid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      if (getOAuthSessionUuid(currentSid) === targetUuid) {
+        deleteOAuthSession(currentSid);
+        res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTS);
+      }
     }
     res.json({
       removed: true,
@@ -2111,39 +2164,394 @@ async function startServer() {
     res.status(decision.allowed ? 200 : 403).json(decision);
   });
 
-  app.post('/api/accounts/microsoft/device-code', async (_req: Request, res: Response) => {
-    const clientId = process.env.NEXORA_MSA_CLIENT_ID?.trim();
+  // 1. Official Microsoft OAuth 2.0 Authorization Code + PKCE popup URL endpoint
+  app.get('/api/accounts/microsoft/oauth/url', (_req: Request, res: Response) => {
+    const clientId = getMsaClientId();
     if (!clientId) {
       res.status(503).json({
         configured: false,
         error:
-          'Login with Microsoft menggunakan Microsoft OAuth2 Device Code resmi dan memerlukan NEXORA_MSA_CLIENT_ID pada environment server. Tidak ada password Microsoft yang disimpan atau diminta oleh Nexora.',
+          'NEXORA_MSA_CLIENT_ID belum dikonfigurasi pada Settings > Secrets server. Tidak ada token palsu yang dibuat.',
+      });
+      return;
+    }
+    const { state, nonce, codeChallenge } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...STATE_COOKIE_OPTS,
+      maxAge: 10 * 60 * 1000,
+    });
+    const url = buildMicrosoftAuthorizeUrl({
+      clientId,
+      redirectUri: getRedirectUri('/auth/callback'),
+      state,
+      codeChallenge,
+    });
+    res.json({
+      configured: true,
+      url,
+      redirectUri: getRedirectUri('/auth/callback'),
+    });
+  });
+
+  // 2. Official Microsoft OAuth callback handler (with and without trailing slash)
+  app.get(['/auth/callback', '/auth/callback/'], async (req: Request, res: Response) => {
+    const errParam = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const errDesc =
+      typeof req.query['error_description'] === 'string' ? req.query['error_description'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTS);
+
+    if (errParam) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, errDesc || errParam));
+      return;
+    }
+    const consumed = consumeOAuthState(state, stateNonce);
+    if (!code || !consumed.valid) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'Invalid or expired OAuth state'));
+      return;
+    }
+
+    const clientId = getMsaClientId();
+    if (!clientId) {
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'NEXORA_MSA_CLIENT_ID is not configured'));
+      return;
+    }
+
+    try {
+      const tokenRes = await exchangeMicrosoftAuthCode({
+        clientId,
+        clientSecret: getMsaClientSecret() || undefined,
+        code,
+        redirectUri: getRedirectUri('/auth/callback'),
+        codeVerifier: consumed.codeVerifier,
+      });
+      if (!tokenRes.ok) {
+        res.status(400).type('html').send(renderOAuthCallbackHtml(false, tokenRes.error));
+        return;
+      }
+
+      const chain = await completeMinecraftAuthChain({
+        msaAccessToken: tokenRes.accessToken,
+        msaRefreshToken: tokenRes.refreshToken,
+        msaExpiresInSec: tokenRes.expiresInSec,
+      });
+      if (!chain.ok) {
+        res.status(chain.status >= 500 ? 500 : 400).type('html').send(renderOAuthCallbackHtml(false, chain.error));
+        return;
+      }
+
+      const vaultRef = tokenVault.put(chain.identity.uuid, chain.identity.tokens);
+      const saved = accountStore.upsertMicrosoftAccount({
+        uuid: chain.identity.uuid,
+        username: chain.identity.username,
+        hasOfficialEntitlement: chain.identity.hasOfficialEntitlement,
+        tokenVaultRef: vaultRef,
+        expiresAt: chain.identity.tokens.expiresAt,
+        hasRefreshToken: Boolean(chain.identity.tokens.msaRefreshToken),
+      });
+      if (!saved.ok) {
+        tokenVault.delete(chain.identity.uuid);
+        res.status(saved.status >= 500 ? 500 : 400).type('html').send(renderOAuthCallbackHtml(false, saved.error));
+        return;
+      }
+
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveOAuthSession(sessionId, chain.identity.uuid);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_OPTS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      const safeMsg = redactSensitiveText(err instanceof Error ? err.message : 'Token exchange failed');
+      console.error('Microsoft OAuth callback error:', safeMsg);
+      // Never return 502/503/504 from /auth/callback (Nginx proxy intercepts with warmup.html).
+      res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'Microsoft authentication failed'));
+    }
+  });
+
+  app.get('/api/auth/status', (req: Request, res: Response) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const sessionUuid = getOAuthSessionUuid(sid);
+    const snap = accountStore.getSnapshot();
+    const matched = sessionUuid
+      ? snap.microsoftAccounts.find((a) => a.uuid === sessionUuid) || null
+      : null;
+    res.json({
+      connected: Boolean(matched && matched.authenticationStatus === 'Authenticated' && !matched.sessionExpired),
+      accountUuid: matched?.uuid || null,
+      authenticationStatus: matched?.authenticationStatus || null,
+      expiresAt: matched?.expiresAt || null,
+      microsoftOAuthConfigured: snap.microsoftOAuthConfigured,
+    });
+  });
+
+  // CSRF-protected cookie session logout
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const sessionUuid = getOAuthSessionUuid(sid);
+    deleteOAuthSession(sid);
+    if (sessionUuid) {
+      tokenVault.delete(sessionUuid);
+      deleteSessionsForAccount(sessionUuid);
+      accountStore.markMicrosoftSignedOut(sessionUuid);
+    }
+    res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTS);
+    res.json({ ok: true, snapshot: accountStore.getSnapshot() });
+  });
+
+  // 3. Official Microsoft OAuth 2.0 Device Code flow (start + poll)
+  app.post('/api/accounts/microsoft/device-code', async (_req: Request, res: Response) => {
+    const clientId = getMsaClientId();
+    if (!clientId) {
+      res.status(503).json({
+        configured: false,
+        error:
+          'Login with Microsoft memerlukan NEXORA_MSA_CLIENT_ID pada Settings > Secrets server. Tidak ada password Microsoft yang disimpan atau diminta oleh Nexora.',
       });
       return;
     }
     try {
-      const upstream = await fetch(
-        'https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            client_id: clientId,
-            scope: 'XboxLive.signin offline_access',
-          }),
-        }
-      );
-      const data = await upstream.json();
-      if (!upstream.ok) {
-        res.status(upstream.status).json({ error: data.error_description || 'Microsoft OAuth device code failed.' });
+      const started = await startMicrosoftDeviceCodeFlow(clientId);
+      if (!started.ok) {
+        res.status(started.status).json({ error: started.error });
         return;
       }
-      res.json({ configured: true, challenge: data });
+      res.json({
+        configured: true,
+        challenge: {
+          handle: started.handle,
+          user_code: started.user_code,
+          verification_uri: started.verification_uri,
+          message: started.message,
+          interval: started.interval,
+          expires_in: started.expires_in,
+        },
+      });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gagal menghubungi layanan Microsoft OAuth.',
+      res.status(500).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Gagal menghubungi layanan Microsoft OAuth.'),
       });
     }
+  });
+
+  app.post('/api/accounts/microsoft/device-code/poll', async (req: Request, res: Response) => {
+    const handle = typeof req.body?.handle === 'string' ? req.body.handle.trim() : '';
+    if (!handle) {
+      res.status(400).json({ error: 'Handle sesi device code wajib diisi.' });
+      return;
+    }
+    try {
+      const poll = await pollMicrosoftDeviceCodeToken(handle);
+      if (poll.state === 'pending') {
+        res.status(202).json({ status: 'pending', message: poll.message });
+        return;
+      }
+      if (poll.state === 'error') {
+        res.status(400).json({ status: 'error', error: poll.error });
+        return;
+      }
+      const chain = await completeMinecraftAuthChain({
+        msaAccessToken: poll.accessToken,
+        msaRefreshToken: poll.refreshToken,
+        msaExpiresInSec: poll.expiresInSec,
+      });
+      if (!chain.ok) {
+        res.status(chain.status).json({ status: 'error', code: chain.code, error: chain.error });
+        return;
+      }
+      const vaultRef = tokenVault.put(chain.identity.uuid, chain.identity.tokens);
+      const saved = accountStore.upsertMicrosoftAccount({
+        uuid: chain.identity.uuid,
+        username: chain.identity.username,
+        hasOfficialEntitlement: chain.identity.hasOfficialEntitlement,
+        tokenVaultRef: vaultRef,
+        expiresAt: chain.identity.tokens.expiresAt,
+        hasRefreshToken: Boolean(chain.identity.tokens.msaRefreshToken),
+      });
+      if (!saved.ok) {
+        tokenVault.delete(chain.identity.uuid);
+        res.status(saved.status).json({ status: 'error', error: saved.error });
+        return;
+      }
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveOAuthSession(sessionId, chain.identity.uuid);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_OPTS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.json({
+        status: 'authenticated',
+        account: saved.account,
+        snapshot: accountStore.getSnapshot(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: 'error',
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Gagal menyelesaikan autentikasi Microsoft.'),
+      });
+    }
+  });
+
+  // 4. Validate or refresh Microsoft session (handles expired tokens honestly)
+  app.post('/api/accounts/microsoft/:uuid/validate', async (req: Request, res: Response) => {
+    const uuid = req.params.uuid;
+    const rec = accountStore.getMicrosoftRecord(uuid);
+    if (!rec) {
+      res.status(404).json({ error: 'Akun Microsoft tidak ditemukan.' });
+      return;
+    }
+    if (rec.authenticationStatus === 'SignedOut') {
+      res.status(401).json({
+        valid: false,
+        status: 'SignedOut',
+        error: 'Akun ini sudah logout. Login ulang melalui OAuth Microsoft.',
+        snapshot: accountStore.getSnapshot(),
+      });
+      return;
+    }
+    const stored = tokenVault.get(uuid);
+    const expiresMs = stored?.expiresAt
+      ? new Date(stored.expiresAt).getTime()
+      : rec.expiresAt
+        ? new Date(rec.expiresAt).getTime()
+        : 0;
+    const isExpired = !stored || !expiresMs || expiresMs <= Date.now();
+
+    if (!isExpired) {
+      res.json({
+        valid: true,
+        refreshed: false,
+        status: 'Authenticated',
+        expiresAt: stored.expiresAt,
+        snapshot: accountStore.getSnapshot(),
+      });
+      return;
+    }
+
+    const clientId = getMsaClientId();
+    if (!stored?.msaRefreshToken || !clientId) {
+      accountStore.markMicrosoftExpired(uuid);
+      tokenVault.delete(uuid);
+      res.status(401).json({
+        valid: false,
+        refreshed: false,
+        status: 'Expired',
+        error: !stored?.msaRefreshToken
+          ? 'Sesi Microsoft telah kedaluwarsa dan tidak ada refresh token di vault. Silakan login ulang.'
+          : 'Sesi Microsoft kedaluwarsa dan NEXORA_MSA_CLIENT_ID belum dikonfigurasi untuk refresh.',
+        snapshot: accountStore.getSnapshot(),
+      });
+      return;
+    }
+
+    try {
+      const refreshed = await refreshMicrosoftOAuthToken({
+        clientId,
+        clientSecret: getMsaClientSecret() || undefined,
+        refreshToken: stored.msaRefreshToken,
+      });
+      if (!refreshed.ok) {
+        accountStore.markMicrosoftExpired(uuid);
+        tokenVault.delete(uuid);
+        res.status(401).json({
+          valid: false,
+          refreshed: false,
+          status: 'Expired',
+          error: refreshed.error,
+          snapshot: accountStore.getSnapshot(),
+        });
+        return;
+      }
+      const chain = await completeMinecraftAuthChain({
+        msaAccessToken: refreshed.accessToken,
+        msaRefreshToken: refreshed.refreshToken,
+        msaExpiresInSec: refreshed.expiresInSec,
+      });
+      if (!chain.ok) {
+        accountStore.markMicrosoftExpired(uuid);
+        tokenVault.delete(uuid);
+        res.status(chain.status).json({
+          valid: false,
+          refreshed: false,
+          status: chain.code === 'ENTITLEMENT_MISSING' ? 'EntitlementMissing' : 'Expired',
+          error: chain.error,
+          snapshot: accountStore.getSnapshot(),
+        });
+        return;
+      }
+      const vaultRef = tokenVault.put(chain.identity.uuid, chain.identity.tokens);
+      const saved = accountStore.upsertMicrosoftAccount({
+        uuid: chain.identity.uuid,
+        username: chain.identity.username,
+        hasOfficialEntitlement: chain.identity.hasOfficialEntitlement,
+        tokenVaultRef: vaultRef,
+        expiresAt: chain.identity.tokens.expiresAt,
+        hasRefreshToken: Boolean(chain.identity.tokens.msaRefreshToken),
+      });
+      if (!saved.ok) {
+        res.status(saved.status).json({ valid: false, error: saved.error, snapshot: accountStore.getSnapshot() });
+        return;
+      }
+      res.json({
+        valid: true,
+        refreshed: true,
+        status: 'Authenticated',
+        expiresAt: chain.identity.tokens.expiresAt,
+        account: saved.account,
+        snapshot: accountStore.getSnapshot(),
+      });
+    } catch (err) {
+      accountStore.markMicrosoftExpired(uuid);
+      res.status(500).json({
+        valid: false,
+        status: 'Expired',
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Gagal me-refresh sesi Microsoft.'),
+        snapshot: accountStore.getSnapshot(),
+      });
+    }
+  });
+
+  // 5. Explicit Microsoft account logout (clears encrypted vault tokens & cookie session)
+  app.post('/api/accounts/microsoft/:uuid/logout', (req: Request, res: Response) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    if (sid && !isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const uuid = req.params.uuid;
+    const out = accountStore.markMicrosoftSignedOut(uuid);
+    if (!out.ok) {
+      res.status(out.status).json({ error: out.error });
+      return;
+    }
+    tokenVault.delete(uuid);
+    deleteSessionsForAccount(uuid);
+    if (getOAuthSessionUuid(sid) === uuid) {
+      deleteOAuthSession(sid);
+      res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTS);
+    }
+    res.json({
+      ok: true,
+      account: out.account,
+      snapshot: accountStore.getSnapshot(),
+    });
   });
 
   app.post('/api/accounts/run-tests', (_req: Request, res: Response) => {
@@ -2382,6 +2790,27 @@ async function startServer() {
       let filtered = manifest.versions;
       if (filter === 'installed') {
         filtered = filtered.filter((v) => installedMap.has(v.id));
+        // Include locally installed versions not present in the Mojang manifest (e.g. inherited profiles)
+        for (const rec of installedList) {
+          if (!filtered.some((v) => v.id === rec.versionId)) {
+            filtered.push({
+              id: rec.versionId,
+              type: rec.type || 'release',
+              url: '',
+              time: rec.updatedAt,
+              releaseTime: rec.releaseTime || rec.installedAt,
+              sha1: rec.manifestSha1 || '',
+            });
+          }
+        }
+      } else if (filter === 'other') {
+        filtered = filtered.filter(
+          (v) =>
+            v.type !== 'release' &&
+            v.type !== 'snapshot' &&
+            v.type !== 'old_beta' &&
+            v.type !== 'old_alpha'
+        );
       } else if (filter !== 'all') {
         filtered = filtered.filter((v) => v.type === filter);
       }
@@ -2395,10 +2824,14 @@ async function startServer() {
         source: manifest.source,
         fetchedAt: manifest.fetchedAt,
         latest: manifest.latest,
-        counts: manifest.counts,
+        counts: {
+          ...manifest.counts,
+          installed: installedList.length,
+        },
         totalCount: filtered.length,
         versions: filtered,
         installedVersionIds: installedList.map((r) => r.versionId),
+        installedVersions: installedList,
         activeVersionId,
         activeJobsCount: jobs.filter((j) => ['queued', 'downloading', 'verifying', 'installing'].includes(j.state)).length,
       });
@@ -2567,9 +3000,14 @@ async function startServer() {
 
   app.delete('/api/versions/:versionId', (req: Request, res: Response) => {
     try {
+      const affectedInstances = instanceStore
+        .list()
+        .filter((i) => i.versionId === req.params.versionId)
+        .map((i) => ({ id: i.id, name: i.name }));
       const outcome = versionManager.uninstallVersion(req.params.versionId);
       res.json({
         ...outcome,
+        affectedInstances,
         installed: versionManager.listInstalled(),
         activeVersionId: versionManager.getActiveVersionId(),
         diskUsage: versionManager.getDiskUsageSummary(),

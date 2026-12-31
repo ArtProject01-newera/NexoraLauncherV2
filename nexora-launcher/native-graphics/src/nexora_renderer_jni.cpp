@@ -22,7 +22,17 @@ std::string json_escape(const char* input) {
             case '\n': out += "\\n"; break;
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
-            default: out.push_back(*p); break;
+            default: {
+                unsigned char c = static_cast<unsigned char>(*p);
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(*p);
+                }
+                break;
+            }
         }
     }
     return out;
@@ -62,7 +72,43 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeProbeGraphicsCaps(
        << "\"backendLoaded\":" << (caps.backend_loaded ? "true" : "false") << ","
        << "\"loadedBackendId\":\"" << json_escape(caps.loaded_backend_id) << "\","
        << "\"loadedBackendLib\":\"" << json_escape(caps.loaded_backend_lib) << "\","
+       << "\"surfaceAttached\":" << (caps.surface_attached ? "true" : "false") << ","
+       << "\"contextActive\":" << (caps.context_active ? "true" : "false") << ","
+       << "\"rendererActive\":" << (caps.renderer_active ? "true" : "false") << ","
+       << "\"surfaceWidth\":" << caps.surface_width << ","
+       << "\"surfaceHeight\":" << caps.surface_height << ","
+       << "\"framesPresented\":" << caps.frames_presented << ","
        << "\"error\":\"" << json_escape(caps.error) << "\""
+       << "}";
+
+    return env->NewStringUTF(ss.str().c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexora_launcher_bridge_NativeBridge_nativeGetRendererStatus(
+    JNIEnv* env,
+    jclass /* clazz */
+) {
+    NexoraRendererStatus st{};
+    bool ok = nexora_renderer_get_status(&st);
+
+    std::ostringstream ss;
+    ss << "{"
+       << "\"ok\":" << (ok ? "true" : "false") << ","
+       << "\"abi\":\"" << json_escape(st.abi) << "\","
+       << "\"backendLoaded\":" << (st.backend_loaded ? "true" : "false") << ","
+       << "\"loadedBackendId\":\"" << json_escape(st.loaded_backend_id) << "\","
+       << "\"loadedBackendLib\":\"" << json_escape(st.loaded_backend_lib) << "\","
+       << "\"surfaceAttached\":" << (st.surface_attached ? "true" : "false") << ","
+       << "\"contextActive\":" << (st.context_active ? "true" : "false") << ","
+       << "\"rendererActive\":" << (st.renderer_active ? "true" : "false") << ","
+       << "\"surfaceWidth\":" << st.surface_width << ","
+       << "\"surfaceHeight\":" << st.surface_height << ","
+       << "\"framesPresented\":" << st.frames_presented << ","
+       << "\"glVendor\":\"" << json_escape(st.gl_vendor) << "\","
+       << "\"glRenderer\":\"" << json_escape(st.gl_renderer) << "\","
+       << "\"glVersion\":\"" << json_escape(st.gl_version) << "\","
+       << "\"lastError\":\"" << json_escape(st.last_error) << "\""
        << "}";
 
     return env->NewStringUTF(ss.str().c_str());
@@ -84,6 +130,7 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeLoadRendererBackend(
 
     std::ostringstream ss;
     ss << "{\"ok\":" << (ok ? "true" : "false")
+       << ",\"rendererActive\":false"
        << ",\"error\":\"" << json_escape(err_buf) << "\"}";
     return env->NewStringUTF(ss.str().c_str());
 }
@@ -114,6 +161,7 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeTestRenderFrame(
     std::ostringstream ss;
     ss << "{"
        << "\"ok\":" << (ok ? "true" : "false") << ","
+       << "\"usedWindowSurface\":" << (res.used_window_surface ? "true" : "false") << ","
        << "\"contextCreated\":" << (res.context_created ? "true" : "false") << ","
        << "\"surfaceBound\":" << (res.surface_bound ? "true" : "false") << ","
        << "\"fboReady\":" << (res.fbo_ready ? "true" : "false") << ","
@@ -135,13 +183,14 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeAttachSurface(
     jint height
 ) {
 #ifdef __ANDROID__
-    if (!surface) {
+    if (!surface || width <= 0 || height <= 0) {
         return JNI_FALSE;
     }
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) {
         return JNI_FALSE;
     }
+    // Ownership transfers to nexora_renderer on true; caller releases on false.
     bool attached = nexora_renderer_attach_window(window, width, height);
     if (!attached) {
         ANativeWindow_release(window);
@@ -163,7 +212,7 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeResizeSurface(
     jint width,
     jint height
 ) {
-    nexora_renderer_resize(width, height);
+    (void)nexora_renderer_resize(width, height);
 }
 
 extern "C" JNIEXPORT void JNICALL

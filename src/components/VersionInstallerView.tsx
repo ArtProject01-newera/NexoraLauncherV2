@@ -34,7 +34,8 @@ export function VersionInstallerView({
   onInstanceInstalled,
   onRefreshDownloads,
 }: VersionInstallerViewProps) {
-  const [versions, setVersions] = useState<string[]>([]);
+  const [allVersions, setAllVersions] = useState<Array<{ id: string; type: string }>>([]);
+  const [versionTypeFilter, setVersionTypeFilter] = useState<'release' | 'snapshot' | 'old_beta' | 'old_alpha' | 'all'>('release');
   const [mcVersion, setMcVersion] = useState(initialVersionId);
   const [loader, setLoader] = useState<LoaderId>('fabric');
   const [loaderVersions, setLoaderVersions] = useState<string[]>([]);
@@ -55,14 +56,21 @@ export function VersionInstallerView({
 
   useEffect(() => {
     fetch('/api/mojang-manifest?type=all')
-      .then((r) => r.json())
-      .then((data: MojangManifestResponse) => {
+      .then(async (r) => {
+        const data = (await r.json()) as MojangManifestResponse & { error?: string };
+        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
         if (Array.isArray(data.versions)) {
-          setVersions(data.versions.map((v) => v.id));
+          setAllVersions(data.versions.map((v) => ({ id: v.id, type: v.type })));
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        setErrorMessage(err instanceof Error ? err.message : 'Gagal memuat manifest resmi Mojang.');
+      });
   }, []);
+
+  const versions = allVersions
+    .filter((v) => versionTypeFilter === 'all' || v.type === versionTypeFilter)
+    .map((v) => v.id);
 
   const loadMetadata = useCallback(async () => {
     if (!mcVersion) return;
@@ -205,8 +213,26 @@ export function VersionInstallerView({
               />
             </label>
 
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-white/85">Versi Minecraft Java (Mojang Resmi)</span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-white/85">Versi Minecraft Java (Mojang Resmi)</span>
+                <div className="flex items-center gap-1">
+                  {(['release', 'snapshot', 'old_beta', 'old_alpha', 'all'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setVersionTypeFilter(t)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                        versionTypeFilter === t
+                          ? 'bg-[var(--nx-accent)]/30 text-white border border-[var(--nx-accent)]/60'
+                          : 'bg-white/5 text-[#A5A5AE] hover:text-white border border-transparent'
+                      }`}
+                    >
+                      {t === 'old_beta' ? 'Beta' : t === 'old_alpha' ? 'Alpha' : t === 'all' ? 'All' : t === 'release' ? 'Rel' : 'Snap'}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <select
                 value={mcVersion}
                 onChange={(e) => {
@@ -217,7 +243,7 @@ export function VersionInstallerView({
                 className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/10 text-sm text-white tabular-nums"
               >
                 {versions.length === 0 ? (
-                  <option value={mcVersion}>{mcVersion}</option>
+                  <option value={mcVersion}>{mcVersion} (memuat...)</option>
                 ) : (
                   versions.map((ver) => (
                     <option key={ver} value={ver}>
@@ -226,7 +252,7 @@ export function VersionInstallerView({
                   ))
                 )}
               </select>
-            </label>
+            </div>
           </div>
 
           {/* Loader selection */}
@@ -347,6 +373,32 @@ export function VersionInstallerView({
                 <dt className="text-[#A5A5AE]">Ukuran Client JAR</dt>
                 <dd className="text-white font-mono tabular-nums">
                   {detail.client ? `${(detail.client.size / (1024 * 1024)).toFixed(2)} MB` : '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                <dt className="text-[#A5A5AE]">Total Unduhan Penuh</dt>
+                <dd className="text-white font-mono tabular-nums">
+                  {detail.totalDownloadBytes ? `${(detail.totalDownloadBytes / (1024 * 1024)).toFixed(1)} MB` : '—'}
+                </dd>
+              </div>
+              {detail.loggingConfig && (
+                <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                  <dt className="text-[#A5A5AE]">Logging Config</dt>
+                  <dd className="text-white/85 font-mono truncate max-w-[180px]">{detail.loggingConfig.id}</dd>
+                </div>
+              )}
+              {detail.inheritsFrom && (
+                <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                  <dt className="text-[#A5A5AE]">Inheritance</dt>
+                  <dd className="text-amber-300 font-mono truncate max-w-[180px]">
+                    {detail.inheritsFromChain?.length ? detail.inheritsFromChain.join(' → ') : detail.inheritsFrom}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                <dt className="text-[#A5A5AE]">Status Instalasi</dt>
+                <dd className="text-white font-mono">
+                  {detail.installed ? detail.installed.integrityStatus : 'belum terinstal'}
                 </dd>
               </div>
               <div className="flex justify-between gap-2">

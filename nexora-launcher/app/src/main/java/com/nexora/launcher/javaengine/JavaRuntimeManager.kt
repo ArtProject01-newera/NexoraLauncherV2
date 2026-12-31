@@ -774,13 +774,10 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         extraJvmArgs: String,
         targetAbi: String = spec.targetAbi
     ): Array<String> {
-        val abiCap = if (targetAbi == "armeabi-v7a") 1536 else 8192
-        val maxRam = maxMemoryMb.coerceIn(512, abiCap)
-        val minRam = maxRam.coerceAtMost(512).coerceAtLeast(256)
-
+        val memInfo = MinecraftArgumentBuilder.computeMemoryAllocation(maxMemoryMb, targetAbi)
         val args = mutableListOf(
-            "-Xms${minRam}M",
-            "-Xmx${maxRam}M",
+            "-Xms${memInfo.minMb}M",
+            "-Xmx${memInfo.allocatedMb}M",
             "-Djava.home=${spec.javaHome.absolutePath}",
             "-Djava.library.path=${nativesDir.absolutePath}",
             "-Dorg.lwjgl.librarypath=${nativesDir.absolutePath}",
@@ -796,7 +793,7 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         if (spec.majorVersion >= 21) {
             args.add("--enable-native-access=ALL-UNNAMED")
         }
-        extraJvmArgs.split(Regex("\\s+")).filter { it.isNotBlank() }.forEach { token ->
+        MinecraftArgumentBuilder.tokenizeCommandLine(extraJvmArgs).forEach { token ->
             if (!args.contains(token)) args.add(token)
         }
         return args.toTypedArray()
@@ -889,7 +886,7 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         extraJvmArgs.split(Regex("\\s+")).filter { it.isNotBlank() }.forEach { token ->
             if (!testArgs.contains(token)) testArgs.add(token)
         }
-        val raw = NativeBridge.nativeTestJvmBoot(
+        val raw = NativeBridge.safeTestJvmBoot(
             libjvmPath = spec.libjvmFile.absolutePath,
             javaHome = spec.javaHome.absolutePath,
             ldLibraryPath = spec.ldLibraryPath,

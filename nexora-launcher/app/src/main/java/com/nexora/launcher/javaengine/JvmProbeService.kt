@@ -72,10 +72,10 @@ class JvmProbeService : Service() {
                     if (expectedMajor >= 21) {
                         args.add("--enable-native-access=ALL-UNNAMED")
                     }
-                    extraArgs.split(Regex("\\s+")).filter { it.isNotBlank() }.forEach { token ->
+                    MinecraftArgumentBuilder.tokenizeCommandLine(extraArgs).forEach { token ->
                         if (!args.contains(token)) args.add(token)
                     }
-                    val raw = NativeBridge.nativeTestJvmBoot(
+                    val raw = NativeBridge.safeTestJvmBoot(
                         libjvmPath = libjvmPath,
                         javaHome = javaHome,
                         ldLibraryPath = ldLibraryPath,
