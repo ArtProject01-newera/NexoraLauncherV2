@@ -8,10 +8,10 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 
 enum class ContentTarget(val dirName: String, val allowedExtensions: Set<String>) {
-    MOD("minecraft/mods", setOf(".jar")),
-    RESOURCE_PACK("minecraft/resourcepacks", setOf(".zip")),
-    SHADER_PACK("minecraft/shaderpacks", setOf(".zip")),
-    MODPACK("minecraft/modpacks", setOf(".mrpack", ".zip")),
+    MOD(".minecraft/mods", setOf(".jar")),
+    RESOURCE_PACK(".minecraft/resourcepacks", setOf(".zip")),
+    SHADER_PACK(".minecraft/shaderpacks", setOf(".zip")),
+    MODPACK(".minecraft/modpacks", setOf(".mrpack", ".zip")),
     JAVA_RUNTIME("runtime", setOf(".tar", ".gz", ".xz", ".zip"))
 }
 
@@ -22,13 +22,55 @@ data class ImportResult(
 )
 
 /**
- * Manages scoped internal launcher storage under app-specific directories
- * (no legacy broad storage permission required on Android 10+).
+ * Manages scoped launcher storage following the clean external layout:
+ *
+ * Android/data/<pkg>/files/
+ * ├── .minecraft/
+ * │   ├── assets/
+ * │   ├── libraries/
+ * │   ├── mods/
+ * │   ├── resourcepacks/
+ * │   ├── resources/
+ * │   ├── screenshots/
+ * │   ├── versions/
+ * │   └── nexora-game.cfg
+ * ├── control_layouts/
+ * │   └── <layout-id>.json
+ * └── logs/
+ *     ├── native/
+ *     └── log_YYYY-MM-DDTHH-mm-ss.log
+ *
+ * Executable runtimes, tmp, accounts, instances, renderers, and internal config
+ * stay in app-private [internalDataDir] (`/data/user/0/<pkg>/files/`).
  */
 class StorageManager(private val context: Context) {
 
+    /**
+     * External app-specific root (`/storage/emulated/0/Android/data/<pkg>/files`).
+     */
     val baseDir: File
         get() = context.getExternalFilesDir(null) ?: context.filesDir
+
+    /**
+     * Internal app-private root (`/data/user/0/<pkg>/files`).
+     */
+    val internalDataDir: File
+        get() = context.filesDir
+
+    val minecraftDir: File
+        get() = File(baseDir, ".minecraft")
+
+    val controlLayoutsDir: File
+        get() = File(baseDir, "control_layouts")
+
+    val logsDir: File
+        get() = File(baseDir, "logs")
+
+    val nativeLogsDir: File
+        get() = File(logsDir, "native")
+
+    val gameConfigFile: File
+        get() = File(minecraftDir, "nexora-game.cfg")
 
     /**
      * Internal app-private directory for executable OpenJDK runtimes (`/data/user/0/<pkg>/files/runtime`).
@@ -36,7 +78,7 @@ class StorageManager(private val context: Context) {
      * `dlopen()` by Bionic's linker namespace on Android 10+ (API 29+).
      */
     val runtimeRootDir: File
-        get() = File(context.filesDir, "runtime")
+        get() = File(internalDataDir, "runtime")
 
     /**
      * Internal app-private executable tmp directory (`/data/user/0/<pkg>/files/tmp`).
@@ -44,26 +86,45 @@ class StorageManager(private val context: Context) {
      * (Opus, RNNoise, Speex) which fail to `dlopen()` from external `noexec` storage on Android 10+.
      */
     val nativeTmpDir: File
-        get() = File(context.filesDir, "tmp")
+        get() = File(internalDataDir, "tmp")
 
     val cacheDir: File
         get() = context.externalCacheDir ?: context.cacheDir
 
     fun ensureLayout() {
+        // Exact visible layout under Android/data/<pkg>/files/
         listOf(
-            "minecraft/versions",
-            "minecraft/libraries",
-            "minecraft/assets",
-            "minecraft/mods",
-            "minecraft/resourcepacks",
-            "minecraft/shaderpacks",
-            "minecraft/modpacks",
-            "logs",
-            "config",
-            "accounts",
-            "controls"
+            ".minecraft/assets",
+            ".minecraft/libraries",
+            ".minecraft/mods",
+            ".minecraft/resourcepacks",
+            ".minecraft/resources",
+            ".minecraft/screenshots",
+            ".minecraft/versions",
+            "control_layouts",
+            "logs/native"
         ).forEach { relative ->
             File(baseDir, relative).mkdirs()
+        }
+        if (!gameConfigFile.exists()) {
+            runCatching {
+                gameConfigFile.writeText("renderDistance=8\nfullscreen=true\n", Charsets.UTF_8)
+            }
+        }
+
+        // Private internal launcher directories under /data/user/0/<pkg>/files/
+        listOf(
+            "instances",
+            "config",
+            "accounts",
+            "renderers",
+            "files/libraries",
+            "files/assets",
+            "files/versions",
+            "files/natives",
+            "files/config"
+        ).forEach { relative ->
+            File(internalDataDir, relative).mkdirs()
         }
         runtimeRootDir.mkdirs()
         nativeTmpDir.mkdirs()
@@ -76,7 +137,8 @@ class StorageManager(private val context: Context) {
     }
 
     fun resolveTargetDir(target: ContentTarget): File {
-        val dir = File(baseDir, target.dirName)
+        val root = if (target == ContentTarget.JAVA_RUNTIME) internalDataDir else baseDir
+        val dir = File(root, target.dirName)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }

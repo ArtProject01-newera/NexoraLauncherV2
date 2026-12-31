@@ -526,7 +526,7 @@ class DownloadFirstQueueManager private constructor(
             return synchronized(this) {
                 instance ?: run {
                     val app = context.applicationContext
-                    val base = app.getExternalFilesDir(null) ?: app.filesDir
+                    val base = app.filesDir
                     val runtimeRoot = File(app.filesDir, "runtime")
                     DownloadFirstQueueManager(app, base, runtimeRoot).also { instance = it }
                 }

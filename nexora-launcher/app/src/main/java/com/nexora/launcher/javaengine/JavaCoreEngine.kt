@@ -13,6 +13,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,8 +67,10 @@ object JavaCoreEngine {
     private val loadedRenderers = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     @Volatile private var baseDir: File? = null
+    @Volatile private var internalDataDir: File? = null
     @Volatile private var cacheDir: File? = null
     @Volatile private var internalRuntimeRootDir: File? = null
+    @Volatile private var sessionLogFileName: String? = null
 
     fun targetAbi(): String {
         val supported = Build.SUPPORTED_ABIS.toList()
@@ -86,43 +91,67 @@ object JavaCoreEngine {
     fun requireBaseDir(): File = baseDir
         ?: throw IllegalStateException("JavaCoreEngine not initialized yet.")
 
+    fun requireInternalDir(): File = internalDataDir ?: requireBaseDir()
+
     fun requireCacheDir(): File = cacheDir
         ?: throw IllegalStateException("JavaCoreEngine cacheDir not initialized yet.")
 
-    fun runtimeRootDir(): File = internalRuntimeRootDir ?: JavaRuntimeManager.resolveRuntimeRoot(requireBaseDir())
+    fun minecraftDir(): File = File(requireBaseDir(), ".minecraft")
+
+    fun controlLayoutsDir(): File = File(requireBaseDir(), "control_layouts")
+
+    fun logsDir(): File = File(requireBaseDir(), "logs")
+
+    fun nativeLogsDir(): File = File(logsDir(), "native")
+
+    fun gameConfigFile(): File = File(minecraftDir(), "nexora-game.cfg")
+
+    fun runtimeRootDir(): File = internalRuntimeRootDir ?: JavaRuntimeManager.resolveRuntimeRoot(requireInternalDir())
 
     fun init(
         base: File,
         cache: File,
-        runtimeRoot: File = JavaRuntimeManager.resolveRuntimeRoot(base)
+        runtimeRoot: File = JavaRuntimeManager.resolveRuntimeRoot(base),
+        internalDir: File = base
     ): String {
         baseDir = base
+        internalDataDir = internalDir
         cacheDir = cache
         internalRuntimeRootDir = runtimeRoot
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss", Locale.US).format(Date())
+        sessionLogFileName = "log_$stamp.log"
+
+        // Reference visible layout under Android/data/<pkg>/files/
+        listOf(
+            ".minecraft/assets",
+            ".minecraft/libraries",
+            ".minecraft/mods",
+            ".minecraft/resourcepacks",
+            ".minecraft/resources",
+            ".minecraft/screenshots",
+            ".minecraft/versions",
+            "control_layouts",
+            "logs/native"
+        ).forEach { File(base, it).mkdirs() }
+        val gameCfg = File(base, ".minecraft/nexora-game.cfg")
+        if (!gameCfg.exists()) {
+            runCatching { gameCfg.writeText("renderDistance=8\nfullscreen=true\n", Charsets.UTF_8) }
+        }
+
+        // Private internal launcher directories
         listOf(
             "runtime",
             "instances",
-            "minecraft/versions",
-            "minecraft/libraries",
-            "minecraft/assets",
-            "minecraft/assets/indexes",
-            "minecraft/assets/objects",
-            "minecraft/assets/log_configs",
-            "minecraft/mods",
-            "minecraft/resourcepacks",
-            "minecraft/shaderpacks",
-            "minecraft/modpacks",
-            "logs",
             "config",
             "accounts",
-            "controls",
             "renderers",
             "files/libraries",
             "files/assets",
             "files/versions",
             "files/natives",
             "files/config"
-        ).forEach { File(base, it).mkdirs() }
+        ).forEach { File(internalDir, it).mkdirs() }
+
         // Canonical per-version, per-ABI isolated runtime directories inside internal app storage
         // so Bionic dlopen() is never blocked by Android 10+ external-storage noexec/linker namespaces.
         runtimeRoot.mkdirs()
@@ -140,6 +169,7 @@ object JavaCoreEngine {
             .put("version", ENGINE_VERSION)
             .put("abi", targetAbi())
             .put("baseDir", base.absolutePath)
+            .put("internalDir", internalDir.absolutePath)
             .put("cacheDir", cache.absolutePath)
             .put("runtimeRoot", runtimeRoot.absolutePath)
             .toString()
@@ -157,8 +187,12 @@ object JavaCoreEngine {
             logRing.removeAt(0)
         }
         val dir = baseDir ?: return
+        val name = sessionLogFileName ?: run {
+            val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss", Locale.US).format(Date())
+            "log_$stamp.log".also { sessionLogFileName = it }
+        }
         runCatching {
-            val logFile = File(dir, "logs/nexora-engine.log")
+            val logFile = File(dir, "logs/$name")
             logFile.parentFile?.mkdirs()
             FileOutputStream(logFile, true).use { fos ->
                 fos.write((stamped + "\n").toByteArray(Charsets.UTF_8))
@@ -200,7 +234,7 @@ object JavaCoreEngine {
     }
 
     fun getConfig(): String {
-        val file = File(requireBaseDir(), "config/launcher.json")
+        val file = File(requireInternalDir(), "config/launcher.json")
         if (!file.exists()) {
             val abi = targetAbi()
             val maxRam = if (abi == "armeabi-v7a") 1024 else 2048
@@ -234,7 +268,7 @@ object JavaCoreEngine {
         val abiCap = if (targetAbi() == "armeabi-v7a") 1536 else 8192
         val maxRam = current.optInt("maxMemoryMb", 2048).coerceIn(512, abiCap)
         current.put("maxMemoryMb", maxRam)
-        atomicWrite(File(requireBaseDir(), "config/launcher.json"), current.toString(2))
+        atomicWrite(File(requireInternalDir(), "config/launcher.json"), current.toString(2))
         return current.toString(2)
     }
 
@@ -339,11 +373,15 @@ object JavaCoreEngine {
                 .toString()
         }
         val dir = when (category.lowercase()) {
-            "mods" -> File(requireBaseDir(), "minecraft/mods")
-            "resourcepacks" -> File(requireBaseDir(), "minecraft/resourcepacks")
-            "shaderpacks" -> File(requireBaseDir(), "minecraft/shaderpacks")
-            "modpacks" -> File(requireBaseDir(), "minecraft/modpacks")
-            else -> File(requireBaseDir(), "minecraft")
+            "mods" -> File(minecraftDir(), "mods")
+            "resourcepacks" -> File(minecraftDir(), "resourcepacks")
+            "shaderpacks" -> File(minecraftDir(), "shaderpacks")
+            "modpacks" -> File(minecraftDir(), "modpacks")
+            "resources" -> File(minecraftDir(), "resources")
+            "screenshots" -> File(minecraftDir(), "screenshots")
+            "control_layouts" -> controlLayoutsDir()
+            "logs" -> logsDir()
+            else -> minecraftDir()
         }
         val items = JSONArray()
         dir.listFiles()?.sortedBy { it.name.lowercase() }?.forEach { f ->
@@ -371,10 +409,10 @@ object JavaCoreEngine {
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12
 
-    private fun offlineStoreFile(): File = File(requireBaseDir(), "accounts/offline_accounts.json")
-    private fun microsoftStoreFile(): File = File(requireBaseDir(), "accounts/microsoft_accounts.json")
-    private fun microsoftVaultFile(): File = File(requireBaseDir(), "accounts/microsoft_token_vault.enc")
-    private fun activeAccountFile(): File = File(requireBaseDir(), "accounts/active_account.json")
+    private fun offlineStoreFile(): File = File(requireInternalDir(), "accounts/offline_accounts.json")
+    private fun microsoftStoreFile(): File = File(requireInternalDir(), "accounts/microsoft_accounts.json")
+    private fun microsoftVaultFile(): File = File(requireInternalDir(), "accounts/microsoft_token_vault.enc")
+    private fun activeAccountFile(): File = File(requireInternalDir(), "accounts/active_account.json")
 
     private fun readJsonArrayFile(file: File): JSONArray =
         if (!file.exists()) JSONArray() else runCatching { JSONArray(file.readText(Charsets.UTF_8)) }.getOrElse { JSONArray() }
@@ -1125,7 +1163,7 @@ object JavaCoreEngine {
         )
         val arr = JSONArray()
         for ((id, name, abis) in defs) {
-            val dir = File(requireBaseDir(), "renderers/$id")
+            val dir = File(requireInternalDir(), "renderers/$id")
             val soFiles = dir.listFiles { f -> f.extension == "so" }.orEmpty()
             arr.put(
                 JSONObject()
@@ -1178,8 +1216,14 @@ object JavaCoreEngine {
     // ---- Input Profile Store ----
 
     fun getInputProfile(): String {
-        val file = File(requireBaseDir(), "controls/input_profile.json")
+        val file = File(controlLayoutsDir(), "default.json")
         if (!file.exists()) {
+            val legacyFile = File(requireBaseDir(), "controls/input_profile.json")
+            if (legacyFile.exists()) {
+                val migrated = legacyFile.readText(Charsets.UTF_8)
+                atomicWrite(file, migrated)
+                return migrated
+            }
             val defaults = JSONObject()
                 .put("presetId", "pojav-java-default")
                 .put("virtualMouseEnabled", true)
@@ -1194,7 +1238,7 @@ object JavaCoreEngine {
 
     fun saveInputProfile(profileJson: String): String {
         val obj = JSONObject(profileJson)
-        atomicWrite(File(requireBaseDir(), "controls/input_profile.json"), obj.toString(2))
+        atomicWrite(File(controlLayoutsDir(), "default.json"), obj.toString(2))
         return JSONObject().put("ok", true).put("profile", obj).toString()
     }
 }

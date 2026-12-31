@@ -91,14 +91,11 @@ export function ensureStandardMinecraftDirs(baseDir: string): void {
   const folders = [
     'assets',
     'libraries',
-    'versions',
     'mods',
     'resourcepacks',
-    'shaderpacks',
-    'saves',
+    'resources',
     'screenshots',
-    'config',
-    'logs',
+    'versions',
   ];
   fs.mkdirSync(baseDir, { recursive: true });
   for (const folder of folders) {
@@ -106,6 +103,10 @@ export function ensureStandardMinecraftDirs(baseDir: string): void {
     if (!fs.existsSync(target)) {
       fs.mkdirSync(target, { recursive: true });
     }
+  }
+  const gameCfg = path.join(baseDir, 'nexora-game.cfg');
+  if (!fs.existsSync(gameCfg)) {
+    fs.writeFileSync(gameCfg, 'renderDistance=8\nfullscreen=true\n', 'utf8');
   }
 }
 

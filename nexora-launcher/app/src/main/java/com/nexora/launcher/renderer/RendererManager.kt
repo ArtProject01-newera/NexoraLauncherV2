@@ -97,7 +97,7 @@ class RendererManager {
         if (safeId.isBlank()) {
             return JSONObject().put("ok", false).put("error", "Invalid renderer id").toString()
         }
-        val dir = File(JavaCoreEngine.requireBaseDir(), "renderers/$safeId").apply { mkdirs() }
+        val dir = File(JavaCoreEngine.requireInternalDir(), "renderers/$safeId").apply { mkdirs() }
         val src = File(archivePath)
         if (!src.exists() || !src.isFile) {
             return JSONObject().put("ok", false).put("error", "Renderer file not found").toString()
@@ -133,7 +133,7 @@ class RendererManager {
 
     fun verifyRenderer(rendererId: String): String {
         val abi = currentAbi()
-        val dir = File(JavaCoreEngine.requireBaseDir(), "renderers/$rendererId")
+        val dir = File(JavaCoreEngine.requireInternalDir(), "renderers/$rendererId")
         val libs = dir.listFiles { f -> f.isFile && f.extension.equals("so", ignoreCase = true) }.orEmpty()
         val valid = JSONArray()
         val invalid = JSONArray()
@@ -157,7 +157,7 @@ class RendererManager {
 
     fun removeRenderer(rendererId: String): String {
         unloadBackendLibrary(rendererId)
-        val dir = File(JavaCoreEngine.requireBaseDir(), "renderers/$rendererId")
+        val dir = File(JavaCoreEngine.requireInternalDir(), "renderers/$rendererId")
         val deleted = if (dir.exists()) dir.deleteRecursively() else false
         return JSONObject().put("ok", deleted).put("rendererId", rendererId).toString()
     }

@@ -25,7 +25,8 @@ class NexoraApplication : Application() {
         engineInitResponse = JavaCoreEngine.init(
             base = storageManager.baseDir,
             cache = storageManager.cacheDir,
-            runtimeRoot = storageManager.runtimeRootDir
+            runtimeRoot = storageManager.runtimeRootDir,
+            internalDir = storageManager.internalDataDir
         )
         queueManager = com.nexora.launcher.javaengine.DownloadFirstQueueManager.getInstance(this)
     }
@@ -33,20 +34,21 @@ class NexoraApplication : Application() {
     /**
      * Copies genuine ABI-independent launcher-core support libraries (authlib-injector,
      * caciocavallo, pro-grade, sandbox policy, log4j patches) and default config JSON
-     * from APK assets into app-specific storage if missing. Does NOT overwrite existing
-     * files that were later updated via First Download.
+     * from APK assets into app-private internal storage if missing, keeping the visible
+     * `Android/data/<pkg>/files/` layout clean (`.minecraft`, `control_layouts`, `logs`).
+     * Does NOT overwrite existing files that were later updated via First Download.
      */
     private fun extractBundledAssets() {
-        val filesRoot = File(storageManager.baseDir, "files")
+        val filesRoot = File(storageManager.internalDataDir, "files")
         copyAssetTreeIfMissing("launcher-core", filesRoot)
         copyAssetFileIfMissing(
             "config/launcher_defaults.json",
-            File(storageManager.baseDir, "config/launcher_defaults.json")
+            File(storageManager.internalDataDir, "config/launcher_defaults.json")
         )
         // Seed bundled offline Mojang version manifest metadata (never installs any Minecraft JAR/instance).
         copyAssetFileIfMissing(
             "offline-pack/files/version_manifest_cache.json",
-            File(storageManager.baseDir, "version_manifest_cache.json")
+            File(storageManager.internalDataDir, "version_manifest_cache.json")
         )
         copyAssetTreeIfMissing("offline-pack/files/versions", File(filesRoot, "versions"))
     }

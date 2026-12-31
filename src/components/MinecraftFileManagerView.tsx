@@ -67,7 +67,7 @@ export function MinecraftFileManagerView({
   onClose,
 }: MinecraftFileManagerViewProps) {
   const [parentPath, setParentPath] = useState<string | null>(null);
-  const [scopeLabel, setScopeLabel] = useState('.minecraft');
+  const [scopeLabel, setScopeLabel] = useState('Android/data/com.nexora.launcher/files');
   const [entries, setEntries] = useState<McFileEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -111,7 +111,9 @@ export function MinecraftFileManagerView({
       const res = await fetch(`/api/mc-files/list?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Gagal memuat direktori.');
-      setScopeLabel(data.scopeLabel || (scope === 'minecraft' ? '.minecraft' : 'Instance'));
+      setScopeLabel(
+        data.scopeLabel || (scope === 'minecraft' ? 'Android/data/com.nexora.launcher/files' : 'Instance')
+      );
       setEntries(Array.isArray(data.entries) ? data.entries : []);
       setParentPath(data.parentPath ?? null);
     } catch (err) {
@@ -359,7 +361,7 @@ export function MinecraftFileManagerView({
   const activeInstanceName =
     scope === 'instance'
       ? instances.find((i) => i.id === selectedInstanceId)?.name || 'Instance'
-      : 'Game Folder';
+      : 'files';
 
   const crumbs = currentPath ? currentPath.split('/').filter(Boolean) : [];
 

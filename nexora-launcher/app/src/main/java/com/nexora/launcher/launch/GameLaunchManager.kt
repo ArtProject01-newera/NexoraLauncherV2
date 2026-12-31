@@ -16,10 +16,11 @@ class GameLaunchManager {
     private val engine: JavaGameLaunchManager
         get() {
             val base = JavaCoreEngine.requireBaseDir()
+            val internalDir = JavaCoreEngine.requireInternalDir()
             return JavaGameLaunchManager(
-                minecraftRoot = File(base, "minecraft"),
+                minecraftRoot = File(base, ".minecraft"),
                 runtimeManager = JavaRuntimeManager.forRuntimeRoot(JavaCoreEngine.runtimeRootDir()),
-                instanceManager = JavaInstanceManager(File(base, "instances"))
+                instanceManager = JavaInstanceManager(File(internalDir, "instances"))
             )
         }
 

@@ -16,7 +16,7 @@ import java.util.Locale
 class VersionManager {
 
     private val minecraftRoot: File
-        get() = File(JavaCoreEngine.requireBaseDir(), "minecraft")
+        get() = File(JavaCoreEngine.requireBaseDir(), ".minecraft")
 
     private val versionsDir: File
         get() = File(minecraftRoot, "versions")
@@ -25,7 +25,7 @@ class VersionManager {
         get() = File(minecraftRoot, "active_version.json")
 
     private val instanceManager: JavaInstanceManager
-        get() = JavaInstanceManager(File(JavaCoreEngine.requireBaseDir(), "instances"))
+        get() = JavaInstanceManager(File(JavaCoreEngine.requireInternalDir(), "instances"))
 
     private val downloadEngine: MinecraftDownloadEngine
         get() = MinecraftDownloadEngine(

@@ -3324,37 +3324,177 @@ async function startServer() {
   // =========================================================================
   // Nexora V3: Internal Minecraft File Manager, Storage Info, & Server Ping
   // =========================================================================
-  const resolveMcBaseDir = (scopeRaw: unknown, instanceIdRaw: unknown): { baseDir: string; scopeLabel: string } => {
+  const FILES_SCOPE_LABEL = 'Android/data/com.nexora.launcher/files';
+  const CONTROL_LAYOUTS_DIR = controlsStore.layoutsDir;
+  const LAUNCHER_LOGS_DIR = uiStore.logsDir;
+
+  const ensureLauncherFilesDirs = () => {
+    ensureStandardMinecraftDirs(MINECRAFT_DIR);
+    fs.mkdirSync(CONTROL_LAYOUTS_DIR, { recursive: true });
+    fs.mkdirSync(path.join(LAUNCHER_LOGS_DIR, 'native'), { recursive: true });
+  };
+
+  type ResolvedMcTarget =
+    | { isFilesRoot: true; scopeLabel: string }
+    | { isFilesRoot: false; baseDir: string; relPath: string; prefix: string; scopeLabel: string };
+
+  const normalizeRelSegments = (rawPath: unknown): string[] => {
+    const raw = (typeof rawPath === 'string' ? rawPath : '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const parts = raw
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== '.');
+    for (const seg of parts) {
+      if (seg === '..' || seg.includes('\u0000')) {
+        throw new Error('Akses path di luar direktori yang diizinkan.');
+      }
+    }
+    return parts;
+  };
+
+  const resolveMcTarget = (
+    scopeRaw: unknown,
+    instanceIdRaw: unknown,
+    pathRaw: unknown
+  ): ResolvedMcTarget => {
     const scope = typeof scopeRaw === 'string' && scopeRaw === 'instance' ? 'instance' : 'minecraft';
+    const segments = normalizeRelSegments(pathRaw);
     if (scope === 'instance' && typeof instanceIdRaw === 'string' && instanceIdRaw.trim()) {
       const inst = resolveInstanceOrThrow(instanceStore, instanceIdRaw.trim());
+      let instDir = path.resolve(INSTANCES_DIR, inst.id);
       if (inst.gameDir) {
         const resolvedInstDir = path.resolve(inst.gameDir);
         const instRoot = path.resolve(INSTANCES_DIR);
         if (resolvedInstDir === instRoot || resolvedInstDir.startsWith(instRoot + path.sep)) {
-          ensureStandardMinecraftDirs(resolvedInstDir);
-          return { baseDir: resolvedInstDir, scopeLabel: `Instance: ${inst.name}` };
+          instDir = resolvedInstDir;
         }
       }
-      const fallbackDir = path.resolve(INSTANCES_DIR, inst.id);
-      if (!fallbackDir.startsWith(path.resolve(INSTANCES_DIR) + path.sep)) {
+      if (!instDir.startsWith(path.resolve(INSTANCES_DIR) + path.sep)) {
         throw new Error('ID instance tidak valid.');
       }
-      ensureStandardMinecraftDirs(fallbackDir);
-      return { baseDir: fallbackDir, scopeLabel: `Instance: ${inst.name}` };
+      ensureStandardMinecraftDirs(instDir);
+      return {
+        isFilesRoot: false,
+        baseDir: instDir,
+        relPath: segments.join('/'),
+        prefix: '',
+        scopeLabel: `Instance: ${inst.name}`,
+      };
     }
-    ensureStandardMinecraftDirs(MINECRAFT_DIR);
-    return { baseDir: MINECRAFT_DIR, scopeLabel: '.minecraft' };
+
+    ensureLauncherFilesDirs();
+    if (segments.length === 0) {
+      return { isFilesRoot: true, scopeLabel: FILES_SCOPE_LABEL };
+    }
+    const [top, ...rest] = segments;
+    if (top === '.minecraft') {
+      return {
+        isFilesRoot: false,
+        baseDir: MINECRAFT_DIR,
+        relPath: rest.join('/'),
+        prefix: '.minecraft',
+        scopeLabel: FILES_SCOPE_LABEL,
+      };
+    }
+    if (top === 'control_layouts') {
+      return {
+        isFilesRoot: false,
+        baseDir: CONTROL_LAYOUTS_DIR,
+        relPath: rest.join('/'),
+        prefix: 'control_layouts',
+        scopeLabel: FILES_SCOPE_LABEL,
+      };
+    }
+    if (top === 'logs') {
+      return {
+        isFilesRoot: false,
+        baseDir: LAUNCHER_LOGS_DIR,
+        relPath: rest.join('/'),
+        prefix: 'logs',
+        scopeLabel: FILES_SCOPE_LABEL,
+      };
+    }
+    throw new Error(`Folder root "${top}" tidak dikenal. Gunakan .minecraft, control_layouts, atau logs.`);
+  };
+
+  const withPrefix = (prefix: string, rel: string): string => {
+    if (!prefix) return rel;
+    return rel ? `${prefix}/${rel}` : prefix;
+  };
+
+  const prefixEntry = <T extends { relPath: string }>(prefix: string, entry: T): T => ({
+    ...entry,
+    relPath: withPrefix(prefix, entry.relPath),
+  });
+
+  const requireConcreteTarget = (target: ResolvedMcTarget) => {
+    if (target.isFilesRoot) {
+      throw new Error('Pilih folder .minecraft, control_layouts, atau logs terlebih dahulu.');
+    }
+    return target;
   };
 
   app.get('/api/mc-files/list', (req: Request, res: Response) => {
     try {
-      const { baseDir, scopeLabel } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
-      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
-      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const target = resolveMcTarget(req.query.scope, req.query.instanceId, req.query.path);
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
       const sortDir = req.query.sort === 'desc' ? 'desc' : 'asc';
-      const result = listMcDirectory(baseDir, relPath, q, sortDir);
-      res.json({ scopeLabel, ...result });
+      if (target.isFilesRoot) {
+        const roots: Array<{ name: string; dir: string }> = [
+          { name: '.minecraft', dir: MINECRAFT_DIR },
+          { name: 'control_layouts', dir: CONTROL_LAYOUTS_DIR },
+          { name: 'logs', dir: LAUNCHER_LOGS_DIR },
+        ];
+        const entries = roots
+          .filter((r) => !q || r.name.toLowerCase().includes(q))
+          .map((r) => {
+            let updatedAt = new Date().toISOString();
+            try {
+              updatedAt = fs.statSync(r.dir).mtime.toISOString();
+            } catch {
+              // ignore
+            }
+            return {
+              name: r.name,
+              relPath: r.name,
+              isDir: true,
+              sizeBytes: 0,
+              updatedAt,
+              extension: '',
+            };
+          })
+          .sort((a, b) => {
+            const cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+            return sortDir === 'desc' ? -cmp : cmp;
+          });
+        res.json({
+          scopeLabel: target.scopeLabel,
+          currentPath: '',
+          parentPath: null,
+          entries,
+        });
+        return;
+      }
+
+      const result = listMcDirectory(target.baseDir, target.relPath, q, sortDir);
+      const hiddenMcRoot = new Set(['files', 'natives', 'download_jobs.json', 'version_manifest_cache.json']);
+      const visibleEntries =
+        target.prefix === '.minecraft' && !target.relPath
+          ? result.entries.filter((e) => !hiddenMcRoot.has(e.name))
+          : result.entries;
+      const currentPath = withPrefix(target.prefix, result.currentPath);
+      const parentPath =
+        result.parentPath !== null
+          ? withPrefix(target.prefix, result.parentPath)
+          : target.prefix
+          ? ''
+          : null;
+      res.json({
+        scopeLabel: target.scopeLabel,
+        currentPath,
+        parentPath,
+        entries: visibleEntries.map((e) => prefixEntry(target.prefix, e)),
+      });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membaca direktori.' });
     }
@@ -3362,9 +3502,11 @@ async function startServer() {
 
   app.post('/api/mc-files/mkdir', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
-      const entry = createMcFolder(baseDir, req.body?.path, String(req.body?.name || ''));
-      res.status(201).json({ entry });
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.path)
+      );
+      const entry = createMcFolder(target.baseDir, target.relPath, String(req.body?.name || ''));
+      res.status(201).json({ entry: prefixEntry(target.prefix, entry) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuat folder.' });
     }
@@ -3372,10 +3514,12 @@ async function startServer() {
 
   app.post('/api/mc-files/create-file', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.path)
+      );
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
-      const entry = createMcFile(baseDir, req.body?.path, String(req.body?.name || ''), content);
-      res.status(201).json({ entry });
+      const entry = createMcFile(target.baseDir, target.relPath, String(req.body?.name || ''), content);
+      res.status(201).json({ entry: prefixEntry(target.prefix, entry) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuat file.' });
     }
@@ -3383,9 +3527,11 @@ async function startServer() {
 
   app.get('/api/mc-files/read', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
-      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
-      res.json(readMcTextFile(baseDir, relPath));
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.query.scope, req.query.instanceId, req.query.path)
+      );
+      const result = readMcTextFile(target.baseDir, target.relPath);
+      res.json({ ...result, relPath: withPrefix(target.prefix, result.relPath) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuka file.' });
     }
@@ -3393,9 +3539,11 @@ async function startServer() {
 
   app.put('/api/mc-files/save', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.path)
+      );
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
-      const saved = saveMcTextFile(baseDir, String(req.body?.path || ''), content);
+      const saved = saveMcTextFile(target.baseDir, target.relPath, content);
       res.json({ ok: true, ...saved });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan file.' });
@@ -3404,9 +3552,14 @@ async function startServer() {
 
   app.post('/api/mc-files/rename', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
-      const result = renameMcItem(baseDir, String(req.body?.path || ''), String(req.body?.newName || ''));
-      res.json({ ok: true, ...result });
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.path)
+      );
+      if (!target.relPath) {
+        throw new Error('Folder utama (.minecraft, control_layouts, logs) tidak boleh diganti nama.');
+      }
+      const result = renameMcItem(target.baseDir, target.relPath, String(req.body?.newName || ''));
+      res.json({ ok: true, ...result, relPath: withPrefix(target.prefix, result.relPath) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengganti nama.' });
     }
@@ -3414,9 +3567,17 @@ async function startServer() {
 
   app.post('/api/mc-files/copy', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
-      const result = copyOrMoveMcItem(baseDir, String(req.body?.sourcePath || ''), String(req.body?.targetDir || ''), 'copy');
-      res.json({ ok: true, ...result });
+      const srcTarget = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.sourcePath)
+      );
+      const dstTarget = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.targetDir)
+      );
+      if (srcTarget.baseDir !== dstTarget.baseDir) {
+        throw new Error('Salin item hanya didukung di dalam folder utama yang sama.');
+      }
+      const result = copyOrMoveMcItem(srcTarget.baseDir, srcTarget.relPath, dstTarget.relPath, 'copy');
+      res.json({ ok: true, ...result, relPath: withPrefix(dstTarget.prefix, result.relPath) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyalin item.' });
     }
@@ -3424,9 +3585,17 @@ async function startServer() {
 
   app.post('/api/mc-files/move', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
-      const result = copyOrMoveMcItem(baseDir, String(req.body?.sourcePath || ''), String(req.body?.targetDir || ''), 'move');
-      res.json({ ok: true, ...result });
+      const srcTarget = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.sourcePath)
+      );
+      const dstTarget = requireConcreteTarget(
+        resolveMcTarget(req.body?.scope, req.body?.instanceId, req.body?.targetDir)
+      );
+      if (srcTarget.baseDir !== dstTarget.baseDir) {
+        throw new Error('Pindah item hanya didukung di dalam folder utama yang sama.');
+      }
+      const result = copyOrMoveMcItem(srcTarget.baseDir, srcTarget.relPath, dstTarget.relPath, 'move');
+      res.json({ ok: true, ...result, relPath: withPrefix(dstTarget.prefix, result.relPath) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memindahkan item.' });
     }
@@ -3434,9 +3603,13 @@ async function startServer() {
 
   app.delete('/api/mc-files/item', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
-      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
-      deleteMcItem(baseDir, relPath);
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.query.scope, req.query.instanceId, req.query.path)
+      );
+      if (!target.relPath) {
+        throw new Error('Folder utama (.minecraft, control_layouts, logs) tidak boleh dihapus.');
+      }
+      deleteMcItem(target.baseDir, target.relPath);
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus item.' });
@@ -3448,13 +3621,14 @@ async function startServer() {
     express.raw({ type: '*/*', limit: '64mb' }),
     (req: Request, res: Response) => {
       try {
-        const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
-        const targetDir = typeof req.query.path === 'string' ? req.query.path : '';
+        const target = requireConcreteTarget(
+          resolveMcTarget(req.query.scope, req.query.instanceId, req.query.path)
+        );
         const rawName = String(req.headers['x-file-name'] || req.query.name || 'imported.bin');
         const decodedName = decodeURIComponent(rawName);
         const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-        const entry = importMcFileBuffer(baseDir, targetDir, decodedName, buf);
-        res.status(201).json({ entry });
+        const entry = importMcFileBuffer(target.baseDir, target.relPath, decodedName, buf);
+        res.status(201).json({ entry: prefixEntry(target.prefix, entry) });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengimpor file.' });
       }
@@ -3463,9 +3637,10 @@ async function startServer() {
 
   app.get('/api/mc-files/export', (req: Request, res: Response) => {
     try {
-      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
-      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
-      const { absPath, relPath: safeRel } = resolveSafeSubpath(baseDir, relPath);
+      const target = requireConcreteTarget(
+        resolveMcTarget(req.query.scope, req.query.instanceId, req.query.path)
+      );
+      const { absPath, relPath: safeRel } = resolveSafeSubpath(target.baseDir, target.relPath);
       if (!safeRel || !fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
         res.status(404).json({ error: 'File tidak ditemukan.' });
         return;

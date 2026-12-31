@@ -128,7 +128,7 @@ class LauncherViewModel : ViewModel() {
             runCatching {
                 val baseDir = JavaCoreEngine.requireBaseDir()
                 val engine = MinecraftDownloadEngine(
-                    minecraftRoot = File(baseDir, "minecraft"),
+                    minecraftRoot = File(baseDir, ".minecraft"),
                     cacheRoot = JavaCoreEngine.requireCacheDir()
                 )
                 val result = engine.installVersion(

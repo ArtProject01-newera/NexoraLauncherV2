@@ -114,6 +114,9 @@ export class WebLauncherUiStore {
   private readonly downloadsPath: string;
   private readonly logsPath: string;
   private readonly crashesPath: string;
+  readonly logsDir: string;
+  readonly nativeLogsDir: string;
+  private readonly sessionLogPath: string;
 
   constructor(rootDir: string) {
     this.dir = rootDir;
@@ -121,7 +124,12 @@ export class WebLauncherUiStore {
     this.downloadsPath = path.join(rootDir, 'downloads.json');
     this.logsPath = path.join(rootDir, 'logs.json');
     this.crashesPath = path.join(rootDir, 'crashes.json');
+    this.logsDir = path.join(rootDir, 'logs');
+    this.nativeLogsDir = path.join(this.logsDir, 'native');
+    const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
+    this.sessionLogPath = path.join(this.logsDir, `log_${stamp}.log`);
     fs.mkdirSync(rootDir, { recursive: true });
+    fs.mkdirSync(this.nativeLogsDir, { recursive: true });
 
     if (!fs.existsSync(this.settingsPath)) {
       this.writeJson(this.settingsPath, DEFAULT_SETTINGS);
@@ -130,18 +138,36 @@ export class WebLauncherUiStore {
       this.writeJson(this.downloadsPath, []);
     }
     if (!fs.existsSync(this.logsPath)) {
-      this.writeJson(this.logsPath, [
-        {
-          id: `log_${crypto.randomBytes(4).toString('hex')}`,
-          timestamp: new Date().toISOString(),
-          level: 'info',
-          source: 'launcher-core',
-          message: 'Nexora Java Launcher backend initialized and connected to real local stores.',
-        },
-      ]);
+      const initial: LogEntryItem = {
+        id: `log_${crypto.randomBytes(4).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        source: 'launcher-core',
+        message: 'Nexora Java Launcher backend initialized and connected to real local stores.',
+      };
+      this.writeJson(this.logsPath, [initial]);
+      this.writeSessionLogLine(initial);
+    } else if (!fs.existsSync(this.sessionLogPath)) {
+      this.writeSessionLogLine({
+        id: `log_${crypto.randomBytes(4).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        source: 'launcher-core',
+        message: 'Session started.',
+      });
     }
     if (!fs.existsSync(this.crashesPath)) {
       this.writeJson(this.crashesPath, []);
+    }
+  }
+
+  private writeSessionLogLine(entry: LogEntryItem): void {
+    try {
+      fs.mkdirSync(this.nativeLogsDir, { recursive: true });
+      const line = `[${entry.timestamp}] [${entry.level.toUpperCase()}] [${entry.source}] ${entry.message}\n`;
+      fs.appendFileSync(this.sessionLogPath, line, 'utf8');
+    } catch {
+      // ignore disk log errors
     }
   }
 
@@ -323,6 +349,7 @@ export class WebLauncherUiStore {
     const list = this.listLogs();
     list.unshift(entry);
     this.writeJson(this.logsPath, list.slice(0, 300));
+    this.writeSessionLogLine(entry);
     return entry;
   }
 

@@ -267,13 +267,39 @@ export function sanitizePreset(raw: unknown): ControlPreset {
 export class WebControlsStore {
   private readonly dir: string;
   private readonly indexPath: string;
+  readonly layoutsDir: string;
 
   constructor(rootDir: string) {
     this.dir = rootDir;
     this.indexPath = path.join(this.dir, 'presets.json');
+    this.layoutsDir = path.join(this.dir, 'control_layouts');
     fs.mkdirSync(this.dir, { recursive: true });
+    fs.mkdirSync(this.layoutsDir, { recursive: true });
     if (!fs.existsSync(this.indexPath)) {
       this.writeAll([buildDefaultPojavPreset()]);
+    } else {
+      this.syncLayoutFiles(this.readAll());
+    }
+  }
+
+  private syncLayoutFiles(list: ControlPreset[]): void {
+    fs.mkdirSync(this.layoutsDir, { recursive: true });
+    const keepFiles = new Set<string>();
+    for (const preset of list) {
+      if (!VALID_ID_RE.test(preset.id)) continue;
+      const fileName = `${preset.id}.json`;
+      keepFiles.add(fileName);
+      const target = path.join(this.layoutsDir, fileName);
+      fs.writeFileSync(target, JSON.stringify(preset, null, 2), 'utf8');
+    }
+    try {
+      for (const name of fs.readdirSync(this.layoutsDir)) {
+        if (name.endsWith('.json') && !keepFiles.has(name)) {
+          fs.unlinkSync(path.join(this.layoutsDir, name));
+        }
+      }
+    } catch {
+      // ignore cleanup failures
     }
   }
 
@@ -292,6 +318,7 @@ export class WebControlsStore {
   private writeAll(list: ControlPreset[]): void {
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(this.indexPath, JSON.stringify(list, null, 2), 'utf8');
+    this.syncLayoutFiles(list);
   }
 
   list(): ControlPreset[] {

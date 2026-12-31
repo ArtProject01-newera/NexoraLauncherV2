@@ -136,9 +136,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val app = application as NexoraApplication
         val baseDir = app.storageManager.baseDir
         launchManager = JavaGameLaunchManager(
-            minecraftRoot = File(baseDir, "minecraft"),
+            minecraftRoot = File(baseDir, ".minecraft"),
             runtimeManager = JavaRuntimeManager.forRuntimeRoot(app.storageManager.runtimeRootDir),
-            instanceManager = JavaInstanceManager(File(baseDir, "instances")),
+            instanceManager = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances")),
             nativeTmpDir = app.storageManager.nativeTmpDir
         )
 

@@ -120,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingExternalProvider: String = "Microsoft"
 
     private var pendingAllFilesPromptAfterRuntimePerms = false
+    private var startupPermissionPromptChecked = false
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -131,21 +132,27 @@ class MainActivity : AppCompatActivity() {
         updatePermissionsSummaryUi()
         val ok = LauncherPermissions.hasStoragePermission(this)
         showToast(
-            if (ok) "Izin penyimpanan aktif"
-            else "Izin penyimpanan belum diaktifkan"
+            if (ok) "Izin penyimpanan diizinkan"
+            else "Izin penyimpanan ditolak"
         )
     }
 
     private val corePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
         updatePermissionsSummaryUi()
+        val micGranted = results[android.Manifest.permission.RECORD_AUDIO]
+            ?: LauncherPermissions.hasMicrophonePermission(this)
         val shouldAskAllFiles = pendingAllFilesPromptAfterRuntimePerms
         pendingAllFilesPromptAfterRuntimePerms = false
         if (shouldAskAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LauncherPermissions.hasAllFilesAccess()) {
             showAllFilesAccessDialog()
         } else if (LauncherPermissions.hasAllCorePermissions(this)) {
-            showToast("Izin mikrofon & penyimpanan aktif")
+            showToast("Izin mikrofon & penyimpanan diizinkan")
+        } else if (!micGranted) {
+            showToast("Izin mikrofon ditolak")
+        } else if (!LauncherPermissions.hasStoragePermission(this)) {
+            showToast("Izin penyimpanan ditolak")
         }
     }
 
@@ -754,12 +761,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybePromptInitialPermissions() {
-        if (prefs.getBoolean(KEY_PERMS_PROMPTED, false)) return
-        if (LauncherPermissions.hasAllCorePermissions(this)) {
-            prefs.edit().putBoolean(KEY_PERMS_PROMPTED, true).apply()
-            return
-        }
-        prefs.edit().putBoolean(KEY_PERMS_PROMPTED, true).apply()
+        if (startupPermissionPromptChecked) return
+        startupPermissionPromptChecked = true
+        if (LauncherPermissions.hasAllCorePermissions(this)) return
         requestStorageAndMicPermissions(forceAllFilesPrompt = true)
     }
 
@@ -785,9 +789,10 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Izin Akses Penyimpanan")
             .setMessage(
-                "Xora Launcher memerlukan izin akses penyimpanan agar dapat membaca/menyimpan mod, " +
-                    "world, config, shaderpack, serta file mod voice chat dengan lancar."
+                "Nexora Launcher memerlukan izin penyimpanan untuk mengelola folder .minecraft, " +
+                    "control_layouts, logs, mod, resourcepack, serta file mod voice chat."
             )
+            .setCancelable(false)
             .setPositiveButton("Izinkan") { _, _ ->
                 runCatching {
                     allFilesAccessLauncher.launch(LauncherPermissions.buildAllFilesAccessIntent(this))
@@ -799,7 +804,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            .setNegativeButton("Nanti", null)
+            .setNegativeButton("Tolak") { _, _ ->
+                updatePermissionsSummaryUi()
+                showToast("Izin penyimpanan ditolak")
+            }
             .show()
     }
 
@@ -974,7 +982,7 @@ class MainActivity : AppCompatActivity() {
             delay(160)
 
             val (instances, activeAcct, rendererNames) = withContext(Dispatchers.IO) {
-                val instMgr = JavaInstanceManager(File(app.storageManager.baseDir, "instances"))
+                val instMgr = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances"))
                 val insts = runCatching { instMgr.listInstances() }.getOrDefault(emptyList())
                 val acct = runCatching {
                     val raw = JavaCoreEngine.getActiveAccount()
@@ -1059,8 +1067,9 @@ class MainActivity : AppCompatActivity() {
                     binding.welcomeOverlay.root.visibility = View.VISIBLE
                     binding.welcomeOverlay.root.animate().alpha(1f).setDuration(240).start()
                 }
-                maybePromptInitialPermissions()
             }
+
+            maybePromptInitialPermissions()
 
             binding.loadingOverlay.root.animate()
                 .alpha(0f)
@@ -2429,7 +2438,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val app = application as NexoraApplication
-        val instanceMgr = JavaInstanceManager(File(app.storageManager.baseDir, "instances"))
+        val instanceMgr = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances"))
         lifecycleScope.launch {
             val instanceId = withContext(Dispatchers.IO) {
                 selectedInstance?.id ?: instanceMgr.listInstances().firstOrNull()?.id.orEmpty()
@@ -2523,7 +2532,7 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val app = application as NexoraApplication
                 val updated = withContext(Dispatchers.IO) {
-                    JavaInstanceManager(File(app.storageManager.baseDir, "instances")).listInstances()
+                    JavaInstanceManager(File(app.storageManager.internalDataDir, "instances")).listInstances()
                 }
                 installedInstances = updated
                 selectedInstance = updated.firstOrNull { it.versionId == selectedVersionId } ?: selectedInstance
@@ -2576,6 +2585,5 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_FULLSCREEN = "fullscreen_on_launch"
         private const val KEY_JVM_ARGS = "extra_jvm_args"
         private const val KEY_LANGUAGE = "ui_language"
-        private const val KEY_PERMS_PROMPTED = "core_permissions_prompted_v1"
     }
 }
