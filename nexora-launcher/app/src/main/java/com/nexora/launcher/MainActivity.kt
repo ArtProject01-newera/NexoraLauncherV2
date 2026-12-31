@@ -36,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.nexora.launcher.bridge.NativeBridge
 import com.nexora.launcher.databinding.ActivityMainBinding
+import com.nexora.launcher.javaengine.DownloadFirstQueueManager
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.javaengine.JavaInstance
 import com.nexora.launcher.javaengine.JavaInstanceManager
@@ -43,6 +44,7 @@ import com.nexora.launcher.javaengine.RealSetupManager
 import com.nexora.launcher.javaengine.RealSetupSnapshot
 import com.nexora.launcher.javaengine.RealSetupStatus
 import com.nexora.launcher.javaengine.SetupComponentState
+import com.nexora.launcher.javaengine.SetupDownloadService
 import com.nexora.launcher.ui.LauncherSection
 import com.nexora.launcher.ui.LauncherViewModel
 import kotlinx.coroutines.Dispatchers
@@ -104,9 +106,14 @@ class MainActivity : AppCompatActivity() {
     private var suppressSpinnerCallbacks = true
     private var toastHideRunnable: Runnable? = null
     private lateinit var realSetupManager: RealSetupManager
+    private lateinit var queueManager: DownloadFirstQueueManager
     private var latestSetupSnapshot: RealSetupSnapshot? = null
     private var setupReady = false
     private var pendingExternalProvider: String = "Microsoft"
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Optional notification permission; foreground download continues either way */ }
 
     private val openDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -150,13 +157,15 @@ class MainActivity : AppCompatActivity() {
 
         val app = application as NexoraApplication
         viewModel.bootstrap(app.engineInitResponse)
-        realSetupManager = RealSetupManager(this, app.storageManager.baseDir, app.storageManager.runtimeRootDir)
+        queueManager = app.queueManager
+        realSetupManager = queueManager.setupManager
 
         setupBannerClippingAndBlur()
         loadLocalPreferences()
         setupSpinners()
         bindControls(app)
         observeState()
+        observeDownloadFirstQueue()
 
         binding.mcStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             val sizeChanged = (right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)
@@ -253,13 +262,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun observeDownloadFirstQueue() {
+        lifecycleScope.launch {
+            queueManager.snapshotFlow.collectLatest { snap ->
+                if (snap != null) {
+                    renderSetupSnapshot(snap)
+                }
+            }
+        }
+    }
+
     private fun refreshRealSetup(forceRefresh: Boolean) {
+        if (queueManager.isRunning()) {
+            binding.setupOverlay.btnSetupRecheck.isEnabled = false
+            showToast("Antrean sedang berjalan; menunggu selesai sebelum periksa ulang penuh.")
+            lifecycleScope.launch {
+                val snap = withContext(Dispatchers.IO) {
+                    queueManager.refreshSnapshot(selectedVersionId, false)
+                }
+                binding.setupOverlay.btnSetupRecheck.isEnabled = true
+                renderSetupSnapshot(snap)
+            }
+            return
+        }
         binding.setupOverlay.btnSetupRecheck.isEnabled = false
         binding.setupOverlay.tvSetupHeaderSummary.text = "Memeriksa file dan metadata resmi…"
         lifecycleScope.launch {
             val snap = runCatching {
                 withContext(Dispatchers.IO) {
-                    realSetupManager.inspect(selectedVersionId, forceRefresh)
+                    queueManager.refreshSnapshot(selectedVersionId, forceRefresh)
                 }
             }.getOrNull()
             binding.setupOverlay.btnSetupRecheck.isEnabled = true
@@ -274,12 +305,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderSetupSnapshot(snapshot: RealSetupSnapshot) {
         latestSetupSnapshot = snapshot
-        setupReady = snapshot.allRequiredInstalled
+        setupReady = snapshot.setupComplete
         val compat = snapshot.compatibility
         val dp = resources.displayMetrics.density
+        val queueBusy = snapshot.queueActive || snapshot.isInstallingAny
 
-        binding.setupOverlay.tvSetupHeaderSummary.text =
-            "${snapshot.installedRequiredCount}/${snapshot.totalRequiredCount} wajib terpasang · Java ${compat.requiredJavaMajor}"
+        binding.setupOverlay.tvSetupHeaderSummary.text = when {
+            snapshot.setupComplete -> "Setup selesai · ${snapshot.completedCount}/${snapshot.totalRequiredCount} wajib tervalidasi · Java ${compat.requiredJavaMajor}"
+            snapshot.pausedOffline -> "Ditunda (Menunggu koneksi) · ${snapshot.completedCount}/${snapshot.totalRequiredCount} selesai · ${snapshot.remainingCount} tersisa"
+            queueBusy -> "Memproses antrean · Selesai: ${snapshot.completedCount} · Tersisa: ${snapshot.remainingCount} · Gagal: ${snapshot.failedCount}"
+            else -> "${snapshot.completedCount}/${snapshot.totalRequiredCount} wajib terpasang · Tersisa: ${snapshot.remainingCount} · Java ${compat.requiredJavaMajor}"
+        }
 
         val onlineText = if (compat.internetConnected) "Terhubung" else "Offline"
         binding.setupOverlay.tvSetupCompatInfo.text =
@@ -293,22 +329,54 @@ class MainActivity : AppCompatActivity() {
         } else if (!compat.enoughStorage) {
             binding.setupOverlay.tvSetupErrorBanner.visibility = View.VISIBLE
             binding.setupOverlay.tvSetupErrorBanner.text = "Ruang penyimpanan hampir penuh untuk komponen wajib."
+        } else if (snapshot.failedCount > 0 && !queueBusy) {
+            binding.setupOverlay.tvSetupErrorBanner.visibility = View.VISIBLE
+            binding.setupOverlay.tvSetupErrorBanner.text = "${snapshot.failedCount} komponen wajib gagal atau tidak kompatibel. Tekan Coba lagi pada komponen gagal."
         } else {
             binding.setupOverlay.tvSetupErrorBanner.visibility = View.GONE
         }
 
-        binding.setupOverlay.pbSetupTotal.progress = snapshot.overallProgressPct
-        binding.setupOverlay.tvSetupTotalLabel.text = when {
-            snapshot.allRequiredInstalled -> "Semua komponen wajib siap"
-            snapshot.isInstallingAny -> "Memasang ${snapshot.overallProgressPct}% (${formatBytesCompact(snapshot.totalBytesDownloaded)} / ${formatBytesCompact(snapshot.totalBytesExpected)})"
-            else -> "${snapshot.installedRequiredCount}/${snapshot.totalRequiredCount} wajib · ${formatBytesCompact(snapshot.totalBytesExpected)}"
+        val queueStatusTv = binding.setupOverlay.tvSetupQueueStatus
+        if (queueBusy && !snapshot.activeComponentName.isNullOrBlank()) {
+            queueStatusTv.visibility = View.VISIBLE
+            val phase = snapshot.activePhaseLabel ?: "Memproses"
+            queueStatusTv.text = "${snapshot.activeComponentName} · $phase"
+            queueStatusTv.setTextColor(Color.parseColor("#FFB000"))
+        } else if (snapshot.pausedOffline) {
+            queueStatusTv.visibility = View.VISIBLE
+            queueStatusTv.text = "Koneksi terputus — otomatis dilanjutkan saat online"
+            queueStatusTv.setTextColor(Color.parseColor("#FFD27A"))
+        } else if (snapshot.setupComplete) {
+            queueStatusTv.visibility = View.VISIBLE
+            queueStatusTv.text = "Setup selesai — seluruh komponen wajib tervalidasi"
+            queueStatusTv.setTextColor(Color.parseColor("#8EF29B"))
+        } else {
+            queueStatusTv.visibility = View.GONE
         }
 
-        binding.setupOverlay.btnSetupInstallRequired.text = if (snapshot.isInstallingAny) "Batalkan" else "Instal semua"
-        binding.setupOverlay.btnSetupInstallRequired.isEnabled = snapshot.isInstallingAny || !snapshot.allRequiredInstalled
+        binding.setupOverlay.pbSetupTotal.progress = snapshot.overallProgressPct
+        binding.setupOverlay.tvSetupTotalLabel.text = when {
+            snapshot.setupComplete -> "100% · Selesai ${snapshot.completedCount}/${snapshot.totalRequiredCount} wajib"
+            queueBusy -> "${snapshot.overallProgressPct}% · ${formatBytesCompact(snapshot.totalBytesDownloaded)} / ${formatBytesCompact(snapshot.totalBytesExpected)} · Selesai ${snapshot.completedCount}/${snapshot.totalRequiredCount}"
+            snapshot.pausedOffline -> "Ditunda · Selesai ${snapshot.completedCount} · Tersisa ${snapshot.remainingCount}"
+            else -> "Selesai: ${snapshot.completedCount} · Tersisa: ${snapshot.remainingCount} · Gagal: ${snapshot.failedCount}"
+        }
 
-        binding.setupOverlay.btnSetupInstallAll.isEnabled = snapshot.allRequiredInstalled && !snapshot.isInstallingAny
-        binding.setupOverlay.btnSetupInstallAll.alpha = if (snapshot.allRequiredInstalled && !snapshot.isInstallingAny) 1f else 0.45f
+        // Disable Instal semua while queue runs to prevent duplicate launches.
+        binding.setupOverlay.btnSetupInstallRequired.text = when {
+            queueBusy -> "Memproses…"
+            snapshot.pausedOffline -> "Lanjutkan"
+            snapshot.failedCount > 0 -> "Instal / Coba lagi"
+            else -> "Instal semua"
+        }
+        binding.setupOverlay.btnSetupInstallRequired.isEnabled = !queueBusy && !snapshot.setupComplete
+        binding.setupOverlay.btnSetupInstallRequired.alpha = if (!queueBusy && !snapshot.setupComplete) 1f else 0.55f
+
+        binding.setupOverlay.btnSetupCancelQueue.visibility = if (queueBusy || snapshot.pausedOffline) View.VISIBLE else View.GONE
+        binding.setupOverlay.btnSetupRecheck.isEnabled = !queueBusy
+
+        binding.setupOverlay.btnSetupInstallAll.isEnabled = snapshot.setupComplete
+        binding.setupOverlay.btnSetupInstallAll.alpha = if (snapshot.setupComplete) 1f else 0.45f
         binding.setupOverlay.btnSetupInstallAll.text = getString(R.string.xora_setup_enter)
 
         val container = binding.setupOverlay.setupPartsContainer
@@ -346,10 +414,17 @@ class MainActivity : AppCompatActivity() {
     private fun buildRealSetupCard(comp: SetupComponentState, col: Int, dp: Float): LinearLayout {
         val isOk = comp.status == RealSetupStatus.INSTALLED
         val isFailed = comp.status == RealSetupStatus.FAILED
+        val isIncompatible = comp.status == RealSetupStatus.INCOMPATIBLE
+        val isQueued = comp.status == RealSetupStatus.QUEUED
+        val isPausedOffline = comp.status == RealSetupStatus.PAUSED_OFFLINE
         val isActive = comp.status in setOf(
             RealSetupStatus.DOWNLOADING,
+            RealSetupStatus.RETRYING,
+            RealSetupStatus.DOWNLOAD_COMPLETE,
             RealSetupStatus.VERIFYING,
             RealSetupStatus.EXTRACTING,
+            RealSetupStatus.VALIDATING_RUNTIME,
+            RealSetupStatus.TESTING_JVM,
             RealSetupStatus.INSTALLING
         )
 
@@ -395,10 +470,12 @@ class MainActivity : AppCompatActivity() {
         headerRow.addView(titleCol)
 
         val isJavaCard = comp.id in setOf("java8", "java17", "java21", "java25")
-        if (!isOk) {
+        if (!isOk && !isIncompatible) {
             val actionBtn = Button(this).apply {
                 text = when {
                     isActive -> "Batal"
+                    isQueued -> "Menunggu"
+                    isPausedOffline -> "Tunggu"
                     isFailed -> "Coba lagi"
                     comp.status == RealSetupStatus.UPDATE_AVAILABLE -> "Perbarui"
                     else -> "Instal"
@@ -406,8 +483,8 @@ class MainActivity : AppCompatActivity() {
                 textSize = 9.5f
                 isAllCaps = false
                 setTextColor(Color.WHITE)
-                setBackgroundResource(if (isActive || isFailed) R.drawable.bg_xora_part else R.drawable.bg_mc_play_btn)
-                isEnabled = isActive || comp.compatible
+                setBackgroundResource(if (isActive || isFailed || isQueued || isPausedOffline) R.drawable.bg_xora_part else R.drawable.bg_mc_play_btn)
+                isEnabled = isActive || (!isQueued && !isPausedOffline && comp.compatible)
                 setPadding((8f * dp).toInt(), 0, (8f * dp).toInt(), 0)
                 minWidth = 0
                 minimumWidth = 0
@@ -424,6 +501,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             headerRow.addView(actionBtn)
+        } else if (isIncompatible) {
+            val badge = TextView(this).apply {
+                text = "N/A"
+                setTextColor(Color.parseColor("#FFB4B4"))
+                textSize = 9f
+                setTypeface(null, Typeface.BOLD)
+            }
+            headerRow.addView(badge)
         } else if (isJavaCard) {
             val testBtn = Button(this).apply {
                 text = "Tes"
@@ -445,15 +530,32 @@ class MainActivity : AppCompatActivity() {
 
         body.addView(headerRow)
 
-        val sizeLabel = if (comp.totalBytes > 0L) formatBytesCompact(comp.totalBytes) else "Ukuran saat unduh"
+        val sizeLabel = if (comp.totalBytes > 0L) formatBytesCompact(comp.totalBytes) else "Otomatis"
+        val attemptTag = if (comp.attempt > 1) " (${comp.attempt}/${comp.maxAttempts})" else ""
         val progressDetail = when {
-            isActive && comp.status == RealSetupStatus.DOWNLOADING -> {
+            comp.status == RealSetupStatus.DOWNLOADING || comp.status == RealSetupStatus.RETRYING -> {
                 val spd = if (comp.speedBytesPerSec > 0L) " · ${formatBytesCompact(comp.speedBytesPerSec)}/d" else ""
                 val eta = comp.etaSeconds?.let { " · ±${it}d" } ?: ""
-                "${comp.status.label} ${comp.progressPct}% (${formatBytesCompact(comp.downloadedBytes)}/$sizeLabel)$spd$eta"
+                "${comp.status.label}$attemptTag ${comp.progressPct}% (${formatBytesCompact(comp.downloadedBytes)}/$sizeLabel)$spd$eta"
             }
-            isActive -> "${comp.status.label}…"
+            comp.status == RealSetupStatus.DOWNLOAD_COMPLETE -> {
+                "Download selesai · $sizeLabel · Mempersiapkan validasi"
+            }
+            comp.status == RealSetupStatus.EXTRACTING -> {
+                val filesTag = if (comp.extractedFiles > 0) " · ${comp.extractedFiles} file" else ""
+                "Mengekstrak ${comp.extractionPct}%$filesTag"
+            }
+            comp.status == RealSetupStatus.VALIDATING_RUNTIME -> {
+                comp.validationNote?.takeIf { it.isNotBlank() } ?: "Memvalidasi runtime…"
+            }
+            comp.status == RealSetupStatus.TESTING_JVM -> {
+                comp.validationNote?.takeIf { it.isNotBlank() } ?: "Menguji JVM…"
+            }
+            isActive -> comp.validationNote?.takeIf { it.isNotBlank() } ?: "${comp.status.label}$attemptTag…"
+            isQueued -> if (comp.queueIndex >= 0) "Menunggu (#${comp.queueIndex + 1})" else "Menunggu"
+            isPausedOffline -> "Menunggu koneksi"
             isOk -> "Terpasang · $sizeLabel${if (comp.checksumVerified) " · Verifikasi OK" else ""}"
+            isIncompatible -> "Tidak kompatibel"
             else -> "${comp.status.label} · $sizeLabel"
         }
 
@@ -461,9 +563,10 @@ class MainActivity : AppCompatActivity() {
             text = progressDetail
             setTextColor(
                 when {
-                    isOk -> Color.parseColor("#FFD27A")
-                    isFailed -> Color.parseColor("#FF9E9E")
+                    isOk -> Color.parseColor("#8EF29B")
+                    isFailed || isIncompatible -> Color.parseColor("#FF9E9E")
                     isActive -> Color.parseColor("#FFB000")
+                    isQueued || isPausedOffline -> Color.parseColor("#FFD27A")
                     else -> Color.parseColor("#CCFFFFFF")
                 }
             )
@@ -472,6 +575,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, (3f * dp).toInt(), 0, 0)
         }
         body.addView(statusTv)
+
+        if (isJavaCard && (comp.status == RealSetupStatus.EXTRACTING || comp.status == RealSetupStatus.VALIDATING_RUNTIME || comp.status == RealSetupStatus.TESTING_JVM)) {
+            val extractLabel = TextView(this).apply {
+                text = when (comp.status) {
+                    RealSetupStatus.EXTRACTING -> "Unduhan: 100% ($sizeLabel) · Ekstraksi: ${comp.extractionPct}%"
+                    RealSetupStatus.VALIDATING_RUNTIME -> "Unduhan: 100% · Ekstraksi: 100% (${comp.extractedFiles} file) · Validasi"
+                    else -> "Unduhan: 100% · Ekstraksi: 100% · Uji JVM"
+                }
+                setTextColor(Color.parseColor("#B8FFFFFF"))
+                textSize = 8.5f
+                maxLines = 1
+                setPadding(0, (2f * dp).toInt(), 0, 0)
+            }
+            body.addView(extractLabel)
+        }
 
         if (!comp.error.isNullOrBlank()) {
             val errTv = TextView(this).apply {
@@ -491,9 +609,16 @@ class MainActivity : AppCompatActivity() {
             body.addView(noteTv)
         }
 
+        val showExtractionProgress = isJavaCard && comp.status == RealSetupStatus.EXTRACTING
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progress = comp.progressPct
+            progress = if (showExtractionProgress) comp.extractionPct else comp.progressPct
+            isIndeterminate = comp.status in setOf(
+                RealSetupStatus.VERIFYING,
+                RealSetupStatus.VALIDATING_RUNTIME,
+                RealSetupStatus.TESTING_JVM,
+                RealSetupStatus.INSTALLING
+            )
             progressDrawable = getDrawable(R.drawable.bg_progress_amber)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -506,32 +631,24 @@ class MainActivity : AppCompatActivity() {
         return card
     }
 
-    private fun startInstallSingleComponent(componentId: String) {
-        lifecycleScope.launch(Dispatchers.IO) {
+    private fun maybeRequestPostNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
-                realSetupManager.installComponent(componentId, selectedVersionId) { snap ->
-                    runOnUiThread { renderSetupSnapshot(snap) }
-                }
-            }.onFailure { err ->
-                runOnUiThread {
-                    showToast(err.message ?: "Gagal memasang komponen.")
-                }
+                notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
 
+    private fun startInstallSingleComponent(componentId: String) {
+        maybeRequestPostNotifications()
+        SetupDownloadService.startInstallSingle(this, componentId, selectedVersionId)
+        showToast("Ditambahkan ke antrean instalasi…")
+    }
+
     private fun startRetrySingleComponent(componentId: String) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                realSetupManager.retryComponent(componentId, selectedVersionId) { snap ->
-                    runOnUiThread { renderSetupSnapshot(snap) }
-                }
-            }.onFailure { err ->
-                runOnUiThread {
-                    showToast(err.message ?: "Gagal memperbaiki komponen.")
-                }
-            }
-        }
+        maybeRequestPostNotifications()
+        SetupDownloadService.startRetryComponent(this, componentId, selectedVersionId)
+        showToast("Mengulang instalasi komponen…")
     }
 
     private fun startTestJavaRuntime(componentId: String) {
@@ -558,19 +675,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startInstallAllRequired() {
-        val snap = latestSetupSnapshot
-        if (snap != null && snap.isInstallingAny) {
-            realSetupManager.cancelAll()
+        if (queueManager.isRunning()) {
+            showToast("Antrean sedang berjalan.")
             return
         }
-        if (snap != null && !snap.compatibility.internetConnected) {
-            showToast("Koneksi belum tervalidasi — mencoba mengunduh ulang...")
+        maybeRequestPostNotifications()
+        if (latestSetupSnapshot?.compatibility?.internetConnected == false) {
+            showToast("Koneksi belum tersedia — antrean disimpan & otomatis berjalan saat online.")
+        } else {
+            showToast("Memulai antrean instalasi seluruh komponen wajib…")
         }
-        lifecycleScope.launch(Dispatchers.IO) {
-            realSetupManager.installAllRequired(selectedVersionId) { updated ->
-                runOnUiThread { renderSetupSnapshot(updated) }
-            }
-        }
+        SetupDownloadService.startInstallAll(this, selectedVersionId)
+    }
+
+    private fun cancelSetupQueue() {
+        SetupDownloadService.cancelAll(this)
+        showToast("Antrean instalasi dibatalkan.")
     }
 
     private fun enterLauncherFromSetup() {
@@ -823,11 +943,15 @@ class MainActivity : AppCompatActivity() {
 
             val setupSnapshot = runCatching {
                 withContext(Dispatchers.IO) {
-                    realSetupManager.inspect(selectedVersionId, forceRefresh = false)
+                    queueManager.refreshSnapshot(selectedVersionId, forceRefresh = false)
                 }
             }.getOrNull()
 
-            if (setupSnapshot == null || !setupSnapshot.allRequiredInstalled) {
+            if (queueManager.hasPendingPersistedQueue() && !queueManager.isRunning()) {
+                SetupDownloadService.resumePendingIfAny(this@MainActivity)
+            }
+
+            if (setupSnapshot == null || !setupSnapshot.setupComplete) {
                 binding.setupOverlay.root.alpha = 1f
                 binding.setupOverlay.root.visibility = View.VISIBLE
                 if (setupSnapshot != null) {
@@ -948,6 +1072,9 @@ class MainActivity : AppCompatActivity() {
         }
         binding.setupOverlay.btnSetupInstallRequired.setOnClickListener {
             startInstallAllRequired()
+        }
+        binding.setupOverlay.btnSetupCancelQueue.setOnClickListener {
+            cancelSetupQueue()
         }
         binding.setupOverlay.btnSetupInstallAll.setOnClickListener {
             enterLauncherFromSetup()

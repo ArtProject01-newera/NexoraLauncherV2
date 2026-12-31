@@ -3,16 +3,9 @@ package com.nexora.launcher.javaengine
 import android.content.Context
 import android.os.Build
 import com.nexora.launcher.bridge.NativeBridge
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
 import org.json.JSONObject
-import org.tukaani.xz.XZInputStream
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class RuntimeHealthStatus(val label: String) {
@@ -624,146 +617,93 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         if (expectedSha256.isNotBlank() && !actualSha256.equals(expectedSha256.trim(), ignoreCase = true)) {
             throw IllegalStateException("Checksum SHA-256 tidak cocok untuk ${archiveFile.name}. File mungkin rusak atau tidak asli.")
         }
+        if (!UniversalJavaRuntimeInstaller.isValidXzHeader(archiveFile)) {
+            throw IllegalStateException("Header arsip XZ tidak valid atau rusak: ${archiveFile.name}.")
+        }
 
         val destDir = File(runtimeRootDir, "java$major/$targetAbi")
         val parentDir = destDir.parentFile ?: runtimeRootDir
         parentDir.mkdirs()
-        val stagingDir = File(parentDir, "${destDir.name}.staging")
-        val backupDir = File(parentDir, "${destDir.name}.prev")
-        if (stagingDir.exists()) stagingDir.deleteRecursively()
-        stagingDir.mkdirs()
 
-        try {
-            extractTarXzSafely(archiveFile, stagingDir, cancel)
-            if (cancel.get()) throw IllegalStateException("Instalasi runtime dibatalkan.")
+        val (spaceOk, spaceErr) = UniversalJavaRuntimeInstaller.checkExtractionSpace(archiveFile, parentDir)
+        if (!spaceOk) {
+            throw IllegalStateException(spaceErr ?: "Penyimpanan tidak cukup untuk ekstraksi Java $major.")
+        }
 
-            val stagedJvm = findFileRecursive(stagingDir, "libjvm.so", 6)
-                ?: throw IllegalStateException("libjvm.so tidak ditemukan di dalam arsip ${archiveFile.name}.")
-            if (stagedJvm.length() <= MIN_LIBJVM_BYTES) {
-                throw IllegalStateException("libjvm.so di dalam arsip terlalu kecil atau rusak (${stagedJvm.length()} byte).")
-            }
-
-            val stagedHome = findJavaHome(stagedJvm, stagingDir)
-            val stagedBin = File(stagedHome, "bin/java")
-            if (stagedBin.isFile) {
-                stagedBin.setExecutable(true, false)
-                stagedBin.parentFile?.listFiles()?.forEach { f ->
-                    if (f.isFile) f.setExecutable(true, false)
-                }
-            }
-            stagingDir.walkTopDown().forEach { f ->
-                if (f.isFile && f.name.contains(".so")) {
-                    f.setReadable(true, false)
-                    f.setExecutable(true, false)
-                }
-            }
-
-            val expectedClass = if (targetAbi == "arm64-v8a") ELF_CLASS_64 else ELF_CLASS_32
-            val expectedMachine = if (targetAbi == "arm64-v8a") EM_AARCH64 else EM_ARM
-            val jvmElf = readElfHeader(stagedJvm)
-                ?: throw IllegalStateException("libjvm.so bukan biner ELF valid.")
-            if (jvmElf.elfClass != expectedClass || jvmElf.eMachine != expectedMachine) {
-                throw IllegalStateException(
-                    "Arsitektur libjvm.so tidak cocok dengan $targetAbi (ELF${if (jvmElf.elfClass == 2) 64 else 32}, e_machine=${jvmElf.eMachine})."
-                )
-            }
-
-            val releaseMeta = parseReleaseMetadata(File(stagedHome, "release"))
-            if (releaseMeta.javaVersion != null && !JvmProbeService.versionMatchesMajor(releaseMeta.javaVersion, major)) {
-                throw IllegalStateException(
-                    "Versi Java dalam arsip (${releaseMeta.javaVersion}) tidak sesuai dengan slot Java $major."
-                )
-            }
-            if (releaseMeta.osArch != null && !JvmProbeService.osArchMatchesAbi(releaseMeta.osArch, targetAbi)) {
-                throw IllegalStateException(
-                    "Arsitektur OS_ARCH dalam arsip (${releaseMeta.osArch}) tidak sesuai dengan $targetAbi."
-                )
-            }
-
-            val missing = mutableListOf<String>()
-            val mismatched = mutableListOf<String>()
-            for (libName in REQUIRED_NATIVE_LIBS) {
-                val found = if (libName == "libjvm.so") stagedJvm else findFileRecursive(stagedHome, libName, 6)
-                if (found == null || found.length() <= 0L || !found.canRead()) {
-                    missing.add(libName)
-                } else {
-                    val elf = readElfHeader(found)
-                    if (elf == null || elf.elfClass != expectedClass || elf.eMachine != expectedMachine) {
-                        mismatched.add(libName)
-                    }
-                }
-            }
-            if (missing.isNotEmpty()) {
-                throw IllegalStateException("Dependensi native tidak lengkap dalam arsip: ${missing.joinToString(", ")}.")
-            }
-            if (mismatched.isNotEmpty()) {
-                throw IllegalStateException("Arsitektur dependensi native tidak cocok dengan $targetAbi: ${mismatched.joinToString(", ")}.")
-            }
-
-            // Real isolated JVM boot verification before activating
-            val stagedLd = buildLdLibraryPath(stagedHome, stagedJvm)
-            val probe = JvmProbeService.runProbeBlocking(
-                context = context,
-                expectedMajor = major,
-                libjvmPath = stagedJvm.absolutePath,
-                javaHome = stagedHome.absolutePath,
-                ldLibraryPath = stagedLd,
-                expectedAbi = targetAbi
-            )
-            if (!probe.optBoolean("ok", false)) {
-                val err = probe.optString("error").ifBlank { "Uji boot JVM gagal untuk Java $major ($targetAbi)." }
-                throw IllegalStateException(err)
-            }
-
-            val verifiedVersion = probe.optString("javaVersion").ifBlank { releaseMeta.javaVersion ?: "$major.x" }
-            val verifiedOsArch = probe.optString("osArch").ifBlank { releaseMeta.osArch ?: "" }
-            val summary = "JVM OK ($verifiedVersion, $verifiedOsArch) · ${REQUIRED_NATIVE_LIBS.size}/${REQUIRED_NATIVE_LIBS.size} lib · $targetAbi"
-
-            // Atomic swap staging -> final directory
-            if (backupDir.exists()) backupDir.deleteRecursively()
-            if (destDir.exists()) {
-                if (!destDir.renameTo(backupDir)) {
-                    throw IllegalStateException("Gagal menyiapkan penggantian direktori runtime di ${destDir.absolutePath}.")
-                }
-            }
-            if (!stagingDir.renameTo(destDir)) {
-                if (backupDir.exists()) backupDir.renameTo(destDir)
-                throw IllegalStateException("Gagal memindahkan runtime ke direktori akhir ${destDir.absolutePath}.")
-            }
-            if (backupDir.exists()) backupDir.deleteRecursively()
-
-            // Persist portable runtime_config.json using final paths
-            val finalJvm = findFileRecursive(destDir, "libjvm.so", 6)
-                ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan ke ${destDir.absolutePath}.")
-            val finalHome = findJavaHome(finalJvm, destDir)
-            val finalBin = File(finalHome, "bin/java").takeIf { it.isFile }
-            persistRuntimeConfig(
-                runtimeDir = destDir,
-                major = major,
-                targetAbi = targetAbi,
-                javaHome = finalHome,
-                libJvm = finalJvm,
-                javaBin = finalBin,
-                elfClass = expectedClass,
-                elfMachine = expectedMachine,
-                releaseVersion = verifiedVersion,
-                releaseOsArch = verifiedOsArch.takeIf { it.isNotBlank() },
-                nativeLibsOk = REQUIRED_NATIVE_LIBS.size,
-                missingLibs = emptyList(),
-                mismatchedLibs = emptyList(),
-                sha256 = actualSha256,
-                sourceUrl = sourceUrl,
-                testMode = "android-jvm",
-                testPassed = true,
-                jvmVerified = true,
-                summary = summary,
-                error = null
-            )
-
-            return inspectRuntime(normalizedId, targetAbi)
-        } catch (err: Exception) {
+        return UniversalJavaRuntimeInstaller.withRuntimeLock(major, targetAbi) {
+            val stagingDir = File(parentDir, "${destDir.name}.staging")
+            val backupDir = File(parentDir, "${destDir.name}.prev")
             if (stagingDir.exists()) stagingDir.deleteRecursively()
-            throw err
+            stagingDir.mkdirs()
+
+            try {
+                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                    runtimeRootDir, major, targetAbi, "IMPORT_EXTRACT_START", archiveFile.name
+                )
+                val extractRes = UniversalJavaRuntimeInstaller.extractTarXzWithProgress(
+                    archive = archiveFile,
+                    stagingDir = stagingDir,
+                    cancel = cancel
+                )
+                if (cancel.get()) throw IllegalStateException("Instalasi runtime dibatalkan.")
+
+                UniversalJavaRuntimeInstaller.fixRuntimePermissions(stagingDir)
+                val struct = UniversalJavaRuntimeInstaller.validateRuntimeStructure(stagingDir, major, targetAbi)
+                if (!struct.ok) {
+                    throw IllegalStateException(struct.error ?: "Struktur runtime Java $major tidak valid.")
+                }
+
+                // Real isolated JVM boot verification before activating
+                val probeCheck = UniversalJavaRuntimeInstaller.runIsolatedJvmTest(context, major, struct, targetAbi)
+                if (!probeCheck.ok) {
+                    throw IllegalStateException(probeCheck.error ?: "Uji boot JVM gagal untuk Java $major ($targetAbi).")
+                }
+
+                val verifiedVersion = probeCheck.javaVersion ?: struct.releaseVersion ?: "$major.x"
+                val verifiedOsArch = probeCheck.osArch ?: struct.releaseOsArch ?: ""
+
+                // Atomic swap staging -> final directory (with verified copy fallback)
+                UniversalJavaRuntimeInstaller.swapStagingIntoFinal(stagingDir, destDir, backupDir)
+
+                // Persist portable runtime_config.json using final paths
+                val finalJvm = findFileRecursive(destDir, "libjvm.so", 6)
+                    ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan ke ${destDir.absolutePath}.")
+                val finalHome = findJavaHome(finalJvm, destDir)
+                val finalBin = File(finalHome, "bin/java").takeIf { it.isFile }
+                persistRuntimeConfig(
+                    runtimeDir = destDir,
+                    major = major,
+                    targetAbi = targetAbi,
+                    javaHome = finalHome,
+                    libJvm = finalJvm,
+                    javaBin = finalBin,
+                    elfClass = struct.elfClass ?: if (targetAbi == "arm64-v8a") ELF_CLASS_64 else ELF_CLASS_32,
+                    elfMachine = struct.elfMachine ?: if (targetAbi == "arm64-v8a") EM_AARCH64 else EM_ARM,
+                    releaseVersion = verifiedVersion,
+                    releaseOsArch = verifiedOsArch.takeIf { it.isNotBlank() },
+                    nativeLibsOk = struct.nativeLibsOk,
+                    missingLibs = emptyList(),
+                    mismatchedLibs = emptyList(),
+                    sha256 = actualSha256,
+                    sourceUrl = sourceUrl,
+                    testMode = "android-jvm",
+                    testPassed = true,
+                    jvmVerified = true,
+                    summary = "${probeCheck.summary} · ${extractRes.filesExtracted} file",
+                    error = null
+                )
+
+                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                    runtimeRootDir, major, targetAbi, "IMPORT_OK", probeCheck.summary
+                )
+                inspectRuntime(normalizedId, targetAbi)
+            } catch (err: Exception) {
+                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                    runtimeRootDir, major, targetAbi, "IMPORT_FAIL", err.message ?: err.javaClass.simpleName
+                )
+                if (stagingDir.exists()) stagingDir.deleteRecursively()
+                throw err
+            }
         }
     }
 
@@ -1160,93 +1100,11 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         experimental = id == "internal-25"
     )
 
-    private fun extractTarXzSafely(archive: File, destDir: File, cancel: AtomicBoolean) {
-        val destCanonical = destDir.canonicalFile
-        FileInputStream(archive).use { fis ->
-            BufferedInputStream(fis).use { bis ->
-                XZInputStream(bis).use { xzis ->
-                    TarArchiveInputStream(xzis).use { tais ->
-                        var entry = tais.nextEntry
-                        val buffer = ByteArray(64 * 1024)
-                        while (entry != null) {
-                            if (cancel.get()) throw IllegalStateException("Ekstraksi dibatalkan.")
-                            val entryName = entry.name
-                            if (entryName.startsWith("/") || entryName.split("/").contains("..")) {
-                                throw IllegalStateException("Path arsip tidak aman diblokir: $entryName")
-                            }
-                            val target = File(destCanonical, entryName).canonicalFile
-                            if (target.path != destCanonical.path && !target.path.startsWith(destCanonical.path + File.separator)) {
-                                throw IllegalStateException("Path traversal diblokir: $entryName")
-                            }
-                            when {
-                                entry.isDirectory -> target.mkdirs()
-                                entry.isSymbolicLink -> {
-                                    val rawLink = entry.linkName
-                                    if (!rawLink.startsWith("/")) {
-                                        val linkDest = File(target.parentFile, rawLink).canonicalFile
-                                        if (linkDest.path == destCanonical.path || linkDest.path.startsWith(destCanonical.path + File.separator)) {
-                                            runCatching {
-                                                target.parentFile?.mkdirs()
-                                                android.system.Os.symlink(rawLink, target.absolutePath)
-                                            }
-                                        }
-                                    }
-                                }
-                                entry.isFile -> {
-                                    target.parentFile?.mkdirs()
-                                    FileOutputStream(target).use { fos ->
-                                        var len = tais.read(buffer)
-                                        while (len != -1) {
-                                            fos.write(buffer, 0, len)
-                                            len = tais.read(buffer)
-                                        }
-                                    }
-                                    if ((entry.mode and 0b001_000_000) != 0) {
-                                        target.setExecutable(true, false)
-                                    }
-                                }
-                            }
-                            entry = tais.nextEntry
-                        }
-                    }
-                }
-            }
-        }
-    }
+    private fun computeSha256(file: File): String =
+        UniversalJavaRuntimeInstaller.computeSha256(file)
 
-    private fun computeSha256(file: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { fis ->
-            val buf = ByteArray(64 * 1024)
-            var r = fis.read(buf)
-            while (r != -1) {
-                md.update(buf, 0, r)
-                r = fis.read(buf)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private data class ElfHeaderInfo(val elfClass: Int, val eMachine: Int)
-
-    private fun readElfHeader(file: File): ElfHeaderInfo? = runCatching {
-        RandomAccessFile(file, "r").use { raf ->
-            if (raf.length() < 20) return null
-            val header = ByteArray(20)
-            raf.readFully(header)
-            if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() ||
-                header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
-            ) return null
-            val elfClass = header[4].toInt() and 0xFF // 1 = ELF32, 2 = ELF64
-            val isLittleEndian = (header[5].toInt() and 0xFF) == 1
-            val eMachine = if (isLittleEndian) {
-                (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
-            } else {
-                ((header[18].toInt() and 0xFF) shl 8) or (header[19].toInt() and 0xFF)
-            }
-            ElfHeaderInfo(elfClass = elfClass, eMachine = eMachine)
-        }
-    }.getOrNull()
+    private fun readElfHeader(file: File): UniversalJavaRuntimeInstaller.ElfInfo? =
+        UniversalJavaRuntimeInstaller.readElfHeader(file)
 
     private fun verifyElfMachine(file: File, expectedAbi: String): Boolean {
         val info = readElfHeader(file) ?: return false

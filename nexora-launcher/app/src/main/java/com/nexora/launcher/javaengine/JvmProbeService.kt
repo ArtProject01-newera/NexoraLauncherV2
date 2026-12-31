@@ -17,7 +17,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Isolated Android process service (`:jvmprobe`) for real OpenJDK verification.
@@ -132,7 +134,7 @@ class JvmProbeService : Service() {
             // Terminate isolated probe process cleanly so the next Java version starts fresh
             Handler(Looper.getMainLooper()).postDelayed({
                 Process.killProcess(Process.myPid())
-            }, 150L)
+            }, 100L)
         }.start()
 
         return START_NOT_STICKY
@@ -233,6 +235,24 @@ class JvmProbeService : Service() {
             }
         }
 
+        private val probeLock = ReentrantLock()
+        private val lastProbeFinishedMs = AtomicLong(0L)
+        private const val FRESH_PROCESS_GAP_MS = 500L
+
+        /**
+         * Ensures sequential Java 8 -> 17 -> 21 -> 25 probes do not hit the dying `:jvmprobe` PID
+         * before `Process.killProcess()` completes teardown (HotSpot allows only one VM per PID).
+         */
+        private fun awaitFreshProcessSlot() {
+            val prev = lastProbeFinishedMs.get()
+            if (prev <= 0L) return
+            val elapsed = System.currentTimeMillis() - prev
+            val remaining = FRESH_PROCESS_GAP_MS - elapsed
+            if (remaining > 0L) {
+                runCatching { Thread.sleep(remaining) }
+            }
+        }
+
         /**
          * Runs a real isolated JVM boot test in the `:jvmprobe` Android process.
          * Uses a dedicated HandlerThread for ResultReceiver so it never deadlocks
@@ -250,57 +270,66 @@ class JvmProbeService : Service() {
             maxHeapMb: Int = 128,
             extraJvmArgs: String = ""
         ): JSONObject {
-            val latch = CountDownLatch(1)
-            val resultRef = AtomicReference<JSONObject?>(null)
-            val handlerThread = HandlerThread("NexoraJvmProbeResult")
-            handlerThread.start()
-            val receiver = object : ResultReceiver(Handler(handlerThread.looper)) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    val raw = resultData?.getString(EXTRA_RESULT_JSON).orEmpty()
-                    val parsed = runCatching { JSONObject(raw) }.getOrNull()
-                        ?: JSONObject()
-                            .put("ok", false)
-                            .put("errorCode", "EMPTY_PROBE_RESULT")
-                            .put("error", "Hasil probe JVM kosong (code=$resultCode).")
-                    resultRef.set(parsed)
-                    latch.countDown()
+            probeLock.lock()
+            var handlerThread: HandlerThread? = null
+            try {
+                awaitFreshProcessSlot()
+                val latch = CountDownLatch(1)
+                val resultRef = AtomicReference<JSONObject?>(null)
+                handlerThread = HandlerThread("NexoraJvmProbeResult").apply { start() }
+                val receiver = object : ResultReceiver(Handler(handlerThread.looper)) {
+                    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                        val raw = resultData?.getString(EXTRA_RESULT_JSON).orEmpty()
+                        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+                            ?: JSONObject()
+                                .put("ok", false)
+                                .put("errorCode", "EMPTY_PROBE_RESULT")
+                                .put("error", "Hasil probe JVM kosong (code=$resultCode).")
+                        resultRef.set(parsed)
+                        latch.countDown()
+                    }
                 }
-            }
 
-            val intent = Intent(context.applicationContext, JvmProbeService::class.java).apply {
-                putExtra(EXTRA_RECEIVER, receiver)
-                putExtra(EXTRA_EXPECTED_MAJOR, expectedMajor)
-                putExtra(EXTRA_EXPECTED_ABI, expectedAbi)
-                putExtra(EXTRA_LIBJVM_PATH, libjvmPath)
-                putExtra(EXTRA_JAVA_HOME, javaHome)
-                putExtra(EXTRA_LD_LIBRARY_PATH, ldLibraryPath)
-                putExtra(EXTRA_MIN_HEAP_MB, minHeapMb)
-                putExtra(EXTRA_MAX_HEAP_MB, maxHeapMb)
-                putExtra(EXTRA_JVM_ARGS, extraJvmArgs)
-            }
+                val intent = Intent(context.applicationContext, JvmProbeService::class.java).apply {
+                    putExtra(EXTRA_RECEIVER, receiver)
+                    putExtra(EXTRA_EXPECTED_MAJOR, expectedMajor)
+                    putExtra(EXTRA_EXPECTED_ABI, expectedAbi)
+                    putExtra(EXTRA_LIBJVM_PATH, libjvmPath)
+                    putExtra(EXTRA_JAVA_HOME, javaHome)
+                    putExtra(EXTRA_LD_LIBRARY_PATH, ldLibraryPath)
+                    putExtra(EXTRA_MIN_HEAP_MB, minHeapMb)
+                    putExtra(EXTRA_MAX_HEAP_MB, maxHeapMb)
+                    putExtra(EXTRA_JVM_ARGS, extraJvmArgs)
+                }
 
-            return try {
-                context.applicationContext.startService(intent)
-                val done = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-                if (!done) {
+                return try {
+                    context.applicationContext.startService(intent)
+                    val done = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                    if (!done) {
+                        // Force-stop stuck probe service so the next Java version does not inherit it
+                        runCatching { context.applicationContext.stopService(intent) }
+                        JSONObject()
+                            .put("ok", false)
+                            .put("errorCode", "PROBE_TIMEOUT")
+                            .put("error", "Timeout pengujian JVM Java $expectedMajor ($expectedAbi) setelah ${timeoutMs / 1000} detik (proses kemungkinan crash/hang).")
+                    } else {
+                        resultRef.get()
+                            ?: JSONObject()
+                                .put("ok", false)
+                                .put("errorCode", "NO_RESULT")
+                                .put("error", "Tidak menerima hasil dari proses probe JVM.")
+                    }
+                } catch (err: Exception) {
                     JSONObject()
                         .put("ok", false)
-                        .put("errorCode", "PROBE_TIMEOUT")
-                        .put("error", "Timeout pengujian JVM Java $expectedMajor ($expectedAbi) setelah ${timeoutMs / 1000} detik.")
-                } else {
-                    resultRef.get()
-                        ?: JSONObject()
-                            .put("ok", false)
-                            .put("errorCode", "NO_RESULT")
-                            .put("error", "Tidak menerima hasil dari proses probe JVM.")
+                        .put("errorCode", "SERVICE_START_FAILED")
+                        .put("error", "Gagal memulai proses probe JVM: ${err.message ?: err.javaClass.simpleName}")
+                } finally {
+                    lastProbeFinishedMs.set(System.currentTimeMillis())
                 }
-            } catch (err: Exception) {
-                JSONObject()
-                    .put("ok", false)
-                    .put("errorCode", "SERVICE_START_FAILED")
-                    .put("error", "Gagal memulai proses probe JVM: ${err.message ?: err.javaClass.simpleName}")
             } finally {
-                handlerThread.quitSafely()
+                handlerThread?.quitSafely()
+                probeLock.unlock()
             }
         }
     }

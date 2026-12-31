@@ -10,6 +10,9 @@ class NexoraApplication : Application() {
     lateinit var storageManager: StorageManager
         private set
 
+    lateinit var queueManager: com.nexora.launcher.javaengine.DownloadFirstQueueManager
+        private set
+
     var engineInitResponse: String = ""
         private set
 
@@ -24,6 +27,7 @@ class NexoraApplication : Application() {
             cache = storageManager.cacheDir,
             runtimeRoot = storageManager.runtimeRootDir
         )
+        queueManager = com.nexora.launcher.javaengine.DownloadFirstQueueManager.getInstance(this)
     }
 
     /**

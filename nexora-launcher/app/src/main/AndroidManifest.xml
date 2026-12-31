@@ -6,8 +6,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Keep CPU awake during active Minecraft / runtime downloads -->
+    <!-- Keep CPU awake and show progress notification during background Download First setup -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Scoped legacy storage permissions for importing JAR/ZIP/MRPACK on older Android (Android 13+ uses SAF & app-specific storage) -->
     <uses-permission
@@ -71,6 +74,11 @@
             android:name=".javaengine.JvmProbeService"
             android:exported="false"
             android:process=":jvmprobe" />
+
+        <service
+            android:name=".javaengine.SetupDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

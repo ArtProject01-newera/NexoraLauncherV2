@@ -6,30 +6,32 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.StatFs
 import com.nexora.launcher.bridge.NativeBridge
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
 import org.json.JSONObject
-import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
 enum class RealSetupStatus(val label: String) {
-    MISSING("Belum terpasang"),
+    QUEUED("Menunggu"),
+    MISSING("Belum diunduh"),
     DOWNLOADING("Mengunduh"),
-    VERIFYING("Memverifikasi"),
+    RETRYING("Mengunduh ulang"),
+    DOWNLOAD_COMPLETE("Download selesai"),
+    VERIFYING("Memvalidasi arsip"),
     EXTRACTING("Mengekstrak"),
+    VALIDATING_RUNTIME("Memvalidasi runtime"),
+    TESTING_JVM("Menguji JVM"),
     INSTALLING("Memasang"),
     INSTALLED("Terpasang"),
     FAILED("Gagal"),
+    INCOMPATIBLE("Tidak kompatibel"),
+    PAUSED_OFFLINE("Menunggu koneksi"),
     UPDATE_AVAILABLE("Perlu pembaruan")
 }
 
@@ -64,7 +66,14 @@ data class SetupComponentState(
     val fileCount: Int,
     val checksumVerified: Boolean,
     val runtimeTestNote: String?,
-    val error: String?
+    val error: String?,
+    val attempt: Int = 0,
+    val maxAttempts: Int = 3,
+    val queueIndex: Int = -1,
+    val retryable: Boolean = true,
+    val extractionPct: Int = 0,
+    val extractedFiles: Int = 0,
+    val validationNote: String? = null
 )
 
 data class DeviceCompatibility(
@@ -90,7 +99,18 @@ data class RealSetupSnapshot(
     val totalBytesExpected: Long,
     val totalBytesDownloaded: Long,
     val overallProgressPct: Int,
-    val isInstallingAny: Boolean
+    val isInstallingAny: Boolean,
+    val queueActive: Boolean = false,
+    val pausedOffline: Boolean = false,
+    val activeComponentId: String? = null,
+    val activeComponentName: String? = null,
+    val activePhaseLabel: String? = null,
+    val completedCount: Int = installedRequiredCount,
+    val remainingCount: Int = (totalRequiredCount - installedRequiredCount).coerceAtLeast(0),
+    val failedCount: Int = 0,
+    val queuedCount: Int = 0,
+    val totalQueueCount: Int = totalRequiredCount,
+    val setupComplete: Boolean = allRequiredInstalled && !isInstallingAny
 )
 
 /**
@@ -107,6 +127,8 @@ class RealSetupManager(
     private val filesRoot = File(baseStorageDir, "files")
     private val runtimeDir = runtimeRootDir
     private val runtimeParentDir = runtimeDir.parentFile ?: runtimeDir
+    private val minecraftRoot = File(baseStorageDir, "minecraft")
+    private val minecraftCacheDir = File(context.cacheDir, "minecraft_dl")
     private val librariesDir = File(filesRoot, "libraries")
     private val assetsDir = File(filesRoot, "assets")
     private val versionsDir = File(filesRoot, "versions")
@@ -119,6 +141,12 @@ class RealSetupManager(
     private val liveProgress = ConcurrentHashMap<String, LiveProgress>()
     private val installAllCancel = AtomicBoolean(false)
     private val installAllRunning = AtomicBoolean(false)
+    @Volatile private var activeMcEngine: MinecraftDownloadEngine? = null
+    @Volatile private var queueOrderOverride: List<String> = emptyList()
+    @Volatile private var queueActiveFlag: Boolean = false
+    @Volatile private var queuePausedOfflineFlag: Boolean = false
+    @Volatile private var queueActiveComponentId: String? = null
+    @Volatile private var queueActivePhaseOverride: String? = null
 
     @Volatile private var cachedCatalog: CachedCatalog? = null
     @Volatile private var stateJson: JSONObject = JSONObject()
@@ -152,7 +180,13 @@ class RealSetupManager(
         val totalBytes: Long,
         val speedBytesPerSec: Long,
         val etaSeconds: Long?,
-        val error: String?
+        val error: String?,
+        val attempt: Int = 0,
+        val maxAttempts: Int = MAX_QUEUE_ATTEMPTS,
+        val retryable: Boolean = true,
+        val phaseNote: String? = null,
+        val extractionPct: Int = 0,
+        val extractedFiles: Int = 0
     )
 
     init {
@@ -650,6 +684,35 @@ class RealSetupManager(
             artifacts = coreArtifacts,
             totalBytes = 0L
         )
+        val rendererCheck = runCatching { probeRendererDependencies(abi) }.getOrNull()
+        val rendererCompat = rendererCheck?.first != false
+        val rendererDetail = rendererCheck?.second ?: "Dependency renderer siap diverifikasi."
+        entries["renderer-deps"] = CatalogEntry(
+            id = "renderer-deps",
+            name = "Dependency renderer",
+            description = "Validasi EGL/OpenGL ES & native renderer ($abi)",
+            version = "libnexora_renderer ($abi)",
+            sourceKey = "renderer-deps:$abi:v1",
+            sourceLabel = "Native Bridge & RendererManager",
+            required = true,
+            compatible = rendererCompat,
+            incompatibilityReason = if (rendererCompat) null else rendererDetail,
+            artifacts = emptyList(),
+            totalBytes = 0L
+        )
+        entries["minecraft-core"] = CatalogEntry(
+            id = "minecraft-core",
+            name = "Minecraft $cleanMc",
+            description = "Version JSON, Client JAR, Library, Asset Index & Assets",
+            version = "Mojang Official ($cleanMc)",
+            sourceKey = "mc-core:$cleanMc:$abi",
+            sourceLabel = "Mojang Official",
+            required = true,
+            compatible = true,
+            incompatibilityReason = null,
+            artifacts = emptyList(),
+            totalBytes = 0L
+        )
 
         val result = CachedCatalog(
             fetchedAtMs = System.currentTimeMillis(),
@@ -681,8 +744,93 @@ class RealSetupManager(
         return target
     }
 
+    private fun probeRendererDependencies(abi: String): Pair<Boolean, String> {
+        if (!JavaRuntimeManager.isValidAbi(abi)) {
+            return false to "Arsitektur ABI '$abi' tidak didukung untuk renderer native."
+        }
+        val capsRaw = runCatching { NativeBridge.safeProbeGraphicsCaps() }.getOrDefault("")
+        val caps = runCatching { JSONObject(capsRaw) }.getOrNull()
+        val nativeLoaded = caps?.optBoolean("nativeLoaded", false) == true ||
+            caps?.optBoolean("ok", false) == true
+        val glesVer = caps?.optString("glesVersion").orEmpty()
+            .ifBlank { caps?.optString("glVersion").orEmpty() }
+        val gpuName = caps?.optString("renderer").orEmpty()
+            .ifBlank { caps?.optString("gpuRenderer").orEmpty() }
+        val installedCustom = runCatching {
+            val base = File(context.getExternalFilesDir(null) ?: context.filesDir, "renderers")
+            val dirs = base.listFiles { f -> f.isDirectory }.orEmpty()
+            val valid = mutableListOf<String>()
+            val rm = com.nexora.launcher.renderer.RendererManager()
+            for (d in dirs) {
+                val res = runCatching { JSONObject(rm.verifyRenderer(d.name)) }.getOrNull()
+                if (res?.optBoolean("ok", false) == true) valid.add(d.name)
+            }
+            valid
+        }.getOrDefault(emptyList())
+
+        val detail = buildString {
+            append(if (nativeLoaded) "libnexora_renderer.so OK" else "Native bridge belum termuat (akan diuji ulang)")
+            if (glesVer.isNotBlank()) append(" · $glesVer")
+            if (gpuName.isNotBlank()) append(" · $gpuName")
+            if (installedCustom.isNotEmpty()) append(" · Backend: ${installedCustom.joinToString(", ")}")
+        }
+        return if (nativeLoaded || caps == null || capsRaw.isBlank()) {
+            // Do not falsely fail before native EGL context probe on devices where caps JSON is minimal;
+            // only mark incompatible when native library explicitly reports ABI/link failure.
+            val errMsg = caps?.optString("error").orEmpty()
+            if (errMsg.contains("ABI mismatch", ignoreCase = true) ||
+                errMsg.contains("wrong ELF class", ignoreCase = true)
+            ) {
+                false to errMsg
+            } else {
+                true to detail
+            }
+        } else {
+            val errMsg = caps.optString("error").ifBlank { detail }
+            if (errMsg.contains("not loaded", ignoreCase = true) ||
+                errMsg.contains("unsatisfied", ignoreCase = true) ||
+                errMsg.contains("missing", ignoreCase = true)
+            ) {
+                false to "Dependency renderer native bermasalah: $errMsg"
+            } else {
+                true to detail
+            }
+        }
+    }
+
     private fun checkDiskIntegrity(id: String, entry: CatalogEntry): Triple<Boolean, Boolean, Long> {
         val rec = componentsRecord().optJSONObject(id) ?: return Triple(false, false, 0L)
+        if (id == "minecraft-core") {
+            val mcId = entry.sourceKey.split(":").getOrNull(1)?.takeIf { it.isNotBlank() } ?: return Triple(false, false, 0L)
+            val versionDir = File(minecraftRoot, "versions/$mcId")
+            val installManifestFile = File(versionDir, "install-manifest.json")
+            val versionJson = File(versionDir, "$mcId.json")
+            val clientJar = File(versionDir, "$mcId.jar")
+            if (!installManifestFile.isFile || !versionJson.isFile || !clientJar.isFile || clientJar.length() <= 1024L) {
+                return Triple(false, false, 0L)
+            }
+            val manifest = runCatching { JSONObject(installManifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+                ?: return Triple(false, false, 0L)
+            if (!manifest.optBoolean("readyToLaunch", false)) return Triple(false, false, rec.optLong("totalBytes", 0L))
+            if (manifest.optString("integrityStatus") != "installed") return Triple(false, false, rec.optLong("totalBytes", 0L))
+            val savedKey = rec.optString("sourceKey")
+            val outdated = savedKey.isNotBlank() && savedKey != entry.sourceKey
+            val estBytes = rec.optLong("totalBytes", 0L)
+                .takeIf { it > 0L }
+                ?: (manifest.optLong("clientJarSize", 0L) + manifest.optLong("librariesBytes", 0L) + manifest.optLong("assetsBytes", 0L))
+            return Triple(true, outdated, estBytes)
+        }
+        if (id == "renderer-deps") {
+            val currentAbi = JavaCoreEngine.targetAbi()
+            val savedAbi = rec.optString("abi")
+            val verified = rec.optBoolean("rendererVerified", false)
+            if (!verified || (savedAbi.isNotBlank() && savedAbi != currentAbi)) {
+                return Triple(false, false, 0L)
+            }
+            val (ok, _) = probeRendererDependencies(currentAbi)
+            if (!ok) return Triple(false, false, 0L)
+            return Triple(true, false, 0L)
+        }
         val major = javaMajorFromId(id)
         val marker = rec.optString("extractedMarkerPath").takeIf { it.isNotBlank() }
         if (major != null) {
@@ -773,16 +921,143 @@ class RealSetupManager(
         return Triple(true, outdated, verifiedBytes)
     }
 
+    fun isInternetCurrentlyAvailable(): Boolean = isInternetAvailable()
+
+    fun isComponentInstalledAndValid(componentId: String, mcVersion: String): Boolean {
+        val catalog = resolveCatalog(mcVersion, false)
+        val entry = catalog.entries[componentId] ?: return false
+        val (intact, outdated, _) = checkDiskIntegrity(componentId, entry)
+        return intact && !outdated
+    }
+
+    fun isComponentIncompatible(componentId: String, mcVersion: String): Pair<Boolean, String?> {
+        val catalog = resolveCatalog(mcVersion, false)
+        val entry = catalog.entries[componentId] ?: return false to null
+        return if (!entry.compatible) true to (entry.incompatibilityReason ?: "Tidak kompatibel dengan perangkat ini.") else false to null
+    }
+
+    fun getRequiredInstallOrder(mcVersion: String): List<String> {
+        val catalog = resolveCatalog(mcVersion, false)
+        return catalog.entries.values
+            .filter { it.required }
+            .map { it.id }
+    }
+
+    /**
+     * Queue order used by "Instal semua": checks & installs ALL Java versions
+     * (Java 8 -> Java 17 -> Java 21 -> Java 25, skipping already valid and cleanly
+     * marking incompatible ones) followed by all other required launcher/game components.
+     */
+    fun getInstallAllQueueOrder(mcVersion: String): List<String> {
+        val catalog = resolveCatalog(mcVersion, false)
+        val ordered = linkedSetOf<String>()
+        for (javaId in listOf("java8", "java17", "java21", "java25")) {
+            if (catalog.entries.containsKey(javaId)) {
+                ordered.add(javaId)
+            }
+        }
+        catalog.entries.values
+            .filter { it.required }
+            .forEach { ordered.add(it.id) }
+        return ordered.toList()
+    }
+
+    fun setQueueOverlayState(
+        active: Boolean,
+        pausedOffline: Boolean,
+        order: List<String>,
+        activeComponentId: String?,
+        activePhaseLabel: String? = null
+    ) {
+        queueActiveFlag = active
+        queuePausedOfflineFlag = pausedOffline
+        queueOrderOverride = order
+        queueActiveComponentId = activeComponentId
+        queueActivePhaseOverride = activePhaseLabel
+    }
+
+    fun markComponentQueued(componentId: String, attempt: Int = 0, maxAttempts: Int = MAX_QUEUE_ATTEMPTS) {
+        val existing = liveProgress[componentId]
+        liveProgress[componentId] = LiveProgress(
+            status = RealSetupStatus.QUEUED,
+            downloadedBytes = existing?.downloadedBytes ?: 0L,
+            totalBytes = existing?.totalBytes ?: 0L,
+            speedBytesPerSec = 0L,
+            etaSeconds = null,
+            error = null,
+            attempt = attempt,
+            maxAttempts = maxAttempts,
+            retryable = true,
+            phaseNote = "Menunggu giliran antrean"
+        )
+    }
+
+    fun markComponentPausedOffline(componentId: String, message: String, attempt: Int = 0) {
+        val existing = liveProgress[componentId]
+        liveProgress[componentId] = LiveProgress(
+            status = RealSetupStatus.PAUSED_OFFLINE,
+            downloadedBytes = existing?.downloadedBytes ?: 0L,
+            totalBytes = existing?.totalBytes ?: 0L,
+            speedBytesPerSec = 0L,
+            etaSeconds = null,
+            error = message,
+            attempt = attempt,
+            maxAttempts = MAX_QUEUE_ATTEMPTS,
+            retryable = true,
+            phaseNote = "Menunggu koneksi internet kembali"
+        )
+    }
+
+    fun markComponentRetrying(componentId: String, attempt: Int, maxAttempts: Int, reason: String) {
+        val existing = liveProgress[componentId]
+        liveProgress[componentId] = LiveProgress(
+            status = RealSetupStatus.RETRYING,
+            downloadedBytes = existing?.downloadedBytes ?: 0L,
+            totalBytes = existing?.totalBytes ?: 0L,
+            speedBytesPerSec = 0L,
+            etaSeconds = null,
+            error = "Percobaan ulang $attempt/$maxAttempts: $reason",
+            attempt = attempt,
+            maxAttempts = maxAttempts,
+            retryable = true,
+            phaseNote = "Mengunduh ulang ($attempt/$maxAttempts)"
+        )
+    }
+
+    fun markComponentFailed(componentId: String, message: String, attempt: Int, retryable: Boolean) {
+        val existing = liveProgress[componentId]
+        liveProgress[componentId] = LiveProgress(
+            status = RealSetupStatus.FAILED,
+            downloadedBytes = existing?.downloadedBytes ?: 0L,
+            totalBytes = existing?.totalBytes ?: 0L,
+            speedBytesPerSec = 0L,
+            etaSeconds = null,
+            error = message,
+            attempt = attempt,
+            maxAttempts = MAX_QUEUE_ATTEMPTS,
+            retryable = retryable
+        )
+    }
+
+    fun clearComponentLiveState(componentId: String) {
+        liveProgress.remove(componentId)
+    }
+
     fun inspect(mcVersion: String, forceRefresh: Boolean = false): RealSetupSnapshot {
         val catalog = resolveCatalog(mcVersion, forceRefresh)
         val states = mutableListOf<SetupComponentState>()
         var totalReq = 0
         var installedReq = 0
+        var failedReq = 0
+        var queuedReq = 0
         var totalExpected = 0L
         var totalDownloaded = 0L
         var requiredRemaining = 0L
         var installingAny = false
         var dirtyState = false
+        var activeName: String? = null
+        var activePhase: String? = null
+        val order = queueOrderOverride
 
         for ((id, entry) in catalog.entries) {
             val rec = componentsRecord().optJSONObject(id)
@@ -795,6 +1070,12 @@ class RealSetupManager(
             var speed = 0L
             var eta: Long? = null
             var error: String? = null
+            val attempt = live?.attempt ?: 0
+            val maxAttempts = live?.maxAttempts ?: MAX_QUEUE_ATTEMPTS
+            val retryable = live?.retryable ?: true
+            val extractionPct = live?.extractionPct ?: if (intact) 100 else 0
+            val extractedFiles = live?.extractedFiles ?: 0
+            val validationNote = live?.phaseNote
 
             when {
                 live != null && live.status in ACTIVE_STATUSES -> {
@@ -805,9 +1086,29 @@ class RealSetupManager(
                     eta = live.etaSeconds
                     error = live.error
                     installingAny = true
+                    if (activeName == null || id == queueActiveComponentId) {
+                        activeName = entry.name
+                        activePhase = live.phaseNote ?: live.status.label
+                    }
+                }
+                live != null && live.status == RealSetupStatus.PAUSED_OFFLINE -> {
+                    status = RealSetupStatus.PAUSED_OFFLINE
+                    dlBytes = live.downloadedBytes
+                    totBytes = maxOf(totBytes, live.totalBytes)
+                    error = live.error
+                    if (activeName == null || id == queueActiveComponentId) {
+                        activeName = entry.name
+                        activePhase = live.phaseNote ?: status.label
+                    }
+                }
+                live != null && live.status == RealSetupStatus.QUEUED -> {
+                    status = RealSetupStatus.QUEUED
+                    dlBytes = live.downloadedBytes
+                    totBytes = maxOf(totBytes, live.totalBytes)
+                    error = live.error
                 }
                 live != null && live.status == RealSetupStatus.FAILED -> {
-                    status = RealSetupStatus.FAILED
+                    status = if (!entry.compatible) RealSetupStatus.INCOMPATIBLE else RealSetupStatus.FAILED
                     dlBytes = live.downloadedBytes
                     totBytes = maxOf(totBytes, live.totalBytes)
                     error = live.error
@@ -817,6 +1118,11 @@ class RealSetupManager(
                     dlBytes = minOf(verifiedBytes, if (totBytes > 0L) totBytes else verifiedBytes)
                     totBytes = maxOf(totBytes, verifiedBytes)
                 }
+                !entry.compatible -> {
+                    status = RealSetupStatus.INCOMPATIBLE
+                    dlBytes = 0L
+                    error = entry.incompatibilityReason ?: "Tidak kompatibel dengan perangkat ini."
+                }
                 else -> {
                     status = RealSetupStatus.MISSING
                     dlBytes = 0L
@@ -824,25 +1130,32 @@ class RealSetupManager(
                         componentsRecord().remove(id)
                         dirtyState = true
                         error = "File komponen hilang atau berubah di penyimpanan."
-                    } else if (!entry.compatible) {
-                        error = entry.incompatibilityReason
                     }
                 }
             }
 
             if (entry.required) {
                 totalReq++
-                if (status == RealSetupStatus.INSTALLED) {
-                    installedReq++
-                } else {
-                    requiredRemaining += maxOf(0L, totBytes - dlBytes)
+                when (status) {
+                    RealSetupStatus.INSTALLED -> installedReq++
+                    RealSetupStatus.FAILED, RealSetupStatus.INCOMPATIBLE -> {
+                        failedReq++
+                        requiredRemaining += maxOf(0L, totBytes - dlBytes)
+                    }
+                    RealSetupStatus.QUEUED, RealSetupStatus.PAUSED_OFFLINE -> {
+                        queuedReq++
+                        requiredRemaining += maxOf(0L, totBytes - dlBytes)
+                    }
+                    else -> requiredRemaining += maxOf(0L, totBytes - dlBytes)
                 }
                 totalExpected += totBytes
                 totalDownloaded += minOf(dlBytes, if (totBytes > 0L) totBytes else dlBytes)
             }
 
+            // Honest download progress: reaches 100% once download actually completes (never fakes 100% for unverified install).
             val pct = when {
                 status == RealSetupStatus.INSTALLED -> 100
+                status in POST_DOWNLOAD_STATUSES -> 100
                 totBytes > 0L -> ((dlBytes * 100L) / totBytes).toInt().coerceIn(0, 99)
                 else -> 0
             }
@@ -867,7 +1180,14 @@ class RealSetupManager(
                     fileCount = entry.artifacts.size,
                     checksumVerified = intact && (rec?.optBoolean("checksumVerified", false) == true),
                     runtimeTestNote = if (intact) rec?.optString("runtimeTestNote")?.takeIf { it.isNotBlank() } else null,
-                    error = error
+                    error = error,
+                    attempt = attempt,
+                    maxAttempts = maxAttempts,
+                    queueIndex = order.indexOf(id),
+                    retryable = retryable && entry.compatible,
+                    extractionPct = extractionPct,
+                    extractedFiles = extractedFiles,
+                    validationNote = validationNote
                 )
             )
         }
@@ -884,25 +1204,48 @@ class RealSetupManager(
         val overallPct = when {
             totalReq > 0 && installedReq == totalReq -> 100
             totalExpected > 0L -> ((totalDownloaded * 100L) / totalExpected).toInt().coerceIn(0, 99)
+            totalReq > 0 -> ((installedReq * 100) / totalReq).coerceIn(0, 99)
             else -> 0
         }
+        val remainingReq = (totalReq - installedReq).coerceAtLeast(0)
+        val allReqOk = totalReq > 0 && installedReq == totalReq
+        val effectiveQueueActive = queueActiveFlag || installingAny
 
         return RealSetupSnapshot(
             components = states,
             compatibility = compat,
             totalRequiredCount = totalReq,
             installedRequiredCount = installedReq,
-            allRequiredInstalled = totalReq > 0 && installedReq == totalReq,
+            allRequiredInstalled = allReqOk,
             totalBytesExpected = totalExpected,
             totalBytesDownloaded = totalDownloaded,
             overallProgressPct = overallPct,
-            isInstallingAny = installingAny
+            isInstallingAny = installingAny,
+            queueActive = effectiveQueueActive,
+            pausedOffline = queuePausedOfflineFlag,
+            activeComponentId = queueActiveComponentId,
+            activeComponentName = activeName ?: queueActiveComponentId?.let { catalog.entries[it]?.name },
+            activePhaseLabel = queueActivePhaseOverride ?: activePhase,
+            completedCount = installedReq,
+            remainingCount = remainingReq,
+            failedCount = failedReq,
+            queuedCount = queuedReq,
+            totalQueueCount = if (order.isNotEmpty()) order.size else totalReq,
+            setupComplete = allReqOk && !effectiveQueueActive
         )
     }
 
     fun installComponent(
         componentId: String,
         mcVersion: String,
+        onUpdate: (RealSetupSnapshot) -> Unit
+    ): RealSetupSnapshot = installComponentAttempt(componentId, mcVersion, 1, MAX_QUEUE_ATTEMPTS, onUpdate)
+
+    fun installComponentAttempt(
+        componentId: String,
+        mcVersion: String,
+        attempt: Int,
+        maxAttempts: Int,
         onUpdate: (RealSetupSnapshot) -> Unit
     ): RealSetupSnapshot {
         val catalog = resolveCatalog(mcVersion, false)
@@ -922,9 +1265,130 @@ class RealSetupManager(
                 throw IllegalStateException(reason)
             }
         }
+        if (componentId == "renderer-deps") {
+            liveProgress[componentId] = LiveProgress(
+                RealSetupStatus.VERIFYING, 0L, 0L, 0L, null, null, attempt, maxAttempts, true, "Memvalidasi EGL/OpenGL ES & renderer"
+            )
+            onUpdate(inspect(mcVersion, false))
+            val (ok, detail) = probeRendererDependencies(catalog.abi)
+            if (!ok) {
+                liveProgress[componentId] = LiveProgress(
+                    RealSetupStatus.FAILED, 0L, 0L, 0L, null, detail, attempt, maxAttempts, false
+                )
+                onUpdate(inspect(mcVersion, false))
+                throw IllegalStateException(detail)
+            }
+            val rec = JSONObject()
+                .put("id", componentId)
+                .put("version", entry.version)
+                .put("sourceKey", entry.sourceKey)
+                .put("abi", catalog.abi)
+                .put("totalBytes", 0L)
+                .put("checksumVerified", true)
+                .put("rendererVerified", true)
+                .put("runtimeTestNote", detail)
+                .put("installedAt", System.currentTimeMillis())
+            componentsRecord().put(componentId, rec)
+            saveState()
+            liveProgress.remove(componentId)
+            val snap = inspect(mcVersion, false)
+            onUpdate(snap)
+            return snap
+        }
+        if (componentId == "minecraft-core") {
+            val cancel = AtomicBoolean(false)
+            cancelFlags[componentId] = cancel
+            val engine = MinecraftDownloadEngine(minecraftRoot, minecraftCacheDir)
+            activeMcEngine = engine
+            val dlStatus = if (attempt > 1) RealSetupStatus.RETRYING else RealSetupStatus.DOWNLOADING
+            var lastEmit = 0L
+            try {
+                liveProgress[componentId] = LiveProgress(
+                    dlStatus, 0L, 0L, 0L, null, null, attempt, maxAttempts, true,
+                    "Mengambil metadata resmi Mojang ($mcVersion)"
+                )
+                onUpdate(inspect(mcVersion, false))
+
+                val result = engine.installVersion(
+                    versionId = mcVersion,
+                    abi = catalog.abi,
+                    assetScope = "full"
+                ) { p ->
+                    val mapped = when {
+                        p.state == "installing" -> RealSetupStatus.EXTRACTING
+                        p.state == "completed" -> RealSetupStatus.VERIFYING
+                        attempt > 1 -> RealSetupStatus.RETRYING
+                        else -> RealSetupStatus.DOWNLOADING
+                    }
+                    liveProgress[componentId] = LiveProgress(
+                        status = mapped,
+                        downloadedBytes = p.bytesDone,
+                        totalBytes = p.bytesTotal,
+                        speedBytesPerSec = p.speedBytesPerSec,
+                        etaSeconds = p.etaSeconds,
+                        error = p.error,
+                        attempt = attempt,
+                        maxAttempts = maxAttempts,
+                        retryable = true,
+                        phaseNote = "${p.phase} (${p.filesDone}/${p.filesTotal})"
+                    )
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= 200L || p.state != "downloading") {
+                        lastEmit = now
+                        onUpdate(inspect(mcVersion, false))
+                    }
+                }
+                if (!result.optBoolean("ok", false)) {
+                    val err = result.optString("error").ifBlank { "Gagal mengunduh file inti Minecraft $mcVersion." }
+                    throw IllegalStateException(err)
+                }
+                liveProgress[componentId] = LiveProgress(
+                    RealSetupStatus.VERIFYING, 0L, 0L, 0L, null, null, attempt, maxAttempts, true, "Memvalidasi integritas Minecraft $mcVersion"
+                )
+                onUpdate(inspect(mcVersion, false))
+                val verify = engine.verifyVersion(mcVersion, catalog.abi)
+                if (!verify.optBoolean("readyToLaunch", false)) {
+                    val missingCount = verify.optInt("missingFiles", 0)
+                    val corruptLen = verify.optJSONArray("corruptedFiles")?.length() ?: 0
+                    throw IllegalStateException("Validasi Minecraft $mcVersion belum lengkap ($missingCount hilang, $corruptLen tidak cocok).")
+                }
+                val manifestFile = File(minecraftRoot, "versions/$mcVersion/install-manifest.json")
+                val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+                val totalMcBytes = (manifest?.optLong("clientJarSize", 0L) ?: 0L) +
+                    (manifest?.optLong("librariesBytes", 0L) ?: 0L) +
+                    (manifest?.optLong("assetsBytes", 0L) ?: 0L)
+                val libCount = manifest?.optInt("librariesCount", 0) ?: 0
+                val assetCount = manifest?.optInt("assetsDownloaded", 0) ?: 0
+                val rec = JSONObject()
+                    .put("id", componentId)
+                    .put("version", entry.version)
+                    .put("sourceKey", entry.sourceKey)
+                    .put("totalBytes", totalMcBytes)
+                    .put("checksumVerified", true)
+                    .put("runtimeTestNote", "SHA-1 OK · $libCount library · $assetCount aset")
+                    .put("installedAt", System.currentTimeMillis())
+                componentsRecord().put(componentId, rec)
+                saveState()
+                liveProgress.remove(componentId)
+                val snap = inspect(mcVersion, false)
+                onUpdate(snap)
+                return snap
+            } catch (err: Exception) {
+                val msg = err.message ?: "Gagal memasang Minecraft $mcVersion."
+                val retryable = isTransientError(err)
+                liveProgress[componentId] = LiveProgress(
+                    RealSetupStatus.FAILED, 0L, 0L, 0L, null, msg, attempt, maxAttempts, retryable
+                )
+                onUpdate(inspect(mcVersion, false))
+                throw err
+            } finally {
+                if (activeMcEngine === engine) activeMcEngine = null
+                cancelFlags.remove(componentId)
+            }
+        }
         if (!entry.compatible || entry.artifacts.isEmpty()) {
             val reason = entry.incompatibilityReason ?: "Komponen tidak kompatibel dengan perangkat ini."
-            liveProgress[componentId] = LiveProgress(RealSetupStatus.FAILED, 0L, 0L, 0L, null, reason)
+            liveProgress[componentId] = LiveProgress(RealSetupStatus.INCOMPATIBLE, 0L, 0L, 0L, null, reason, attempt, maxAttempts, false)
             val snap = inspect(mcVersion, false)
             onUpdate(snap)
             throw IllegalStateException(reason)
@@ -945,7 +1409,18 @@ class RealSetupManager(
         }
 
         try {
-            liveProgress[componentId] = LiveProgress(RealSetupStatus.DOWNLOADING, 0L, totalExpected, 0L, null, null)
+            val startDlStatus = if (attempt > 1) RealSetupStatus.RETRYING else RealSetupStatus.DOWNLOADING
+            val majorLog = javaMajorFromId(componentId) ?: 0
+            if (majorLog > 0) {
+                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                    runtimeDir, majorLog, catalog.abi, "START",
+                    "attempt=$attempt/$maxAttempts url=${entry.artifacts.firstOrNull()?.url.orEmpty()}"
+                )
+            }
+            liveProgress[componentId] = LiveProgress(
+                startDlStatus, 0L, totalExpected, 0L, null, null, attempt, maxAttempts, true,
+                if (attempt > 1) "Mengunduh ulang ($attempt/$maxAttempts)" else "Mengunduh"
+            )
             emit(true)
 
             val savedFiles = JSONArray()
@@ -958,15 +1433,24 @@ class RealSetupManager(
                 val targetFile = safeChild(artifact.relativePath)
                 targetFile.parentFile?.mkdirs()
 
-                val fileSize = downloadWithResume(artifact, targetFile, cancel) { done, fileTotal, speed, eta ->
+                val fileSize = downloadWithResume(
+                    artifact = artifact,
+                    destFile = targetFile,
+                    cancel = cancel,
+                    allowInnerRetry = false
+                ) { done, fileTotal, speed, eta ->
                     totalExpected = maxOf(totalExpected, baseBytes + fileTotal)
                     liveProgress[componentId] = LiveProgress(
-                        status = RealSetupStatus.DOWNLOADING,
+                        status = startDlStatus,
                         downloadedBytes = baseBytes + done,
                         totalBytes = totalExpected,
                         speedBytesPerSec = speed,
                         etaSeconds = eta,
-                        error = null
+                        error = null,
+                        attempt = attempt,
+                        maxAttempts = maxAttempts,
+                        retryable = true,
+                        phaseNote = if (attempt > 1) "Mengunduh ulang ($attempt/$maxAttempts)" else "Mengunduh ${artifact.fileName}"
                     )
                     emit(false)
                 }
@@ -974,17 +1458,45 @@ class RealSetupManager(
                 baseBytes += fileSize
                 totalExpected = maxOf(totalExpected, baseBytes)
 
-                liveProgress[componentId] = LiveProgress(RealSetupStatus.VERIFYING, baseBytes, totalExpected, 0L, null, null)
+                // Explicit completion phase before archive validation
+                liveProgress[componentId] = LiveProgress(
+                    status = RealSetupStatus.DOWNLOAD_COMPLETE,
+                    downloadedBytes = baseBytes,
+                    totalBytes = totalExpected,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = null,
+                    error = null,
+                    attempt = attempt,
+                    maxAttempts = maxAttempts,
+                    retryable = true,
+                    phaseNote = "Download selesai (${formatBytesShort(fileSize)})"
+                )
+                emit(true)
+
+                liveProgress[componentId] = LiveProgress(
+                    status = RealSetupStatus.VERIFYING,
+                    downloadedBytes = baseBytes,
+                    totalBytes = totalExpected,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = null,
+                    error = null,
+                    attempt = attempt,
+                    maxAttempts = maxAttempts,
+                    retryable = true,
+                    phaseNote = "Memvalidasi arsip ${artifact.fileName}"
+                )
                 emit(true)
 
                 val (sha1, sha256) = computeDigests(targetFile)
-                if (!artifact.sha256.isNullOrBlank() && sha256 != artifact.sha256) {
+                if (!artifact.sha256.isNullOrBlank() && !sha256.equals(artifact.sha256, ignoreCase = true)) {
                     targetFile.delete()
-                    throw IllegalStateException("Checksum SHA-256 tidak cocok untuk ${artifact.fileName}.")
+                    File(targetFile.parentFile, "${targetFile.name}.part").delete()
+                    throw IllegalStateException("Checksum SHA-256 tidak cocok untuk ${artifact.fileName} (file rusak, akan diunduh ulang bersih).")
                 }
-                if (!artifact.sha1.isNullOrBlank() && sha1 != artifact.sha1) {
+                if (!artifact.sha1.isNullOrBlank() && !sha1.equals(artifact.sha1, ignoreCase = true)) {
                     targetFile.delete()
-                    throw IllegalStateException("Checksum SHA-1 tidak cocok untuk ${artifact.fileName}.")
+                    File(targetFile.parentFile, "${targetFile.name}.part").delete()
+                    throw IllegalStateException("Checksum SHA-1 tidak cocok untuk ${artifact.fileName} (file rusak, akan diunduh ulang bersih).")
                 }
                 if (artifact.sha1.isNullOrBlank() && artifact.sha256.isNullOrBlank()) {
                     allChecksumsVerified = false
@@ -997,118 +1509,186 @@ class RealSetupManager(
                 }
 
                 if (artifact.extractTarXzTo != null) {
-                    liveProgress[componentId] = LiveProgress(RealSetupStatus.EXTRACTING, baseBytes, totalExpected, 0L, null, null)
-                    emit(true)
-                    val destDir = safeRuntimeChild(artifact.extractTarXzTo)
-                    destDir.parentFile?.mkdirs()
-                    val stagingDir = File(destDir.parentFile, "${destDir.name}.staging")
-                    if (stagingDir.exists()) stagingDir.deleteRecursively()
-                    stagingDir.mkdirs()
-
-                    extractTarXzSafely(targetFile, stagingDir, cancel)
-
-                    liveProgress[componentId] = LiveProgress(RealSetupStatus.INSTALLING, baseBytes, totalExpected, 0L, null, null)
-                    emit(true)
-
-                    val libJvm = findFileRecursive(stagingDir, "libjvm.so", 6)
-                        ?: run {
-                            stagingDir.deleteRecursively()
-                            throw IllegalStateException("libjvm.so tidak ditemukan dalam arsip ${artifact.fileName}.")
-                        }
-
-                    val expectedMachine = if (catalog.abi == "arm64-v8a") 183 else 40
-                    val actualMachine = readElfMachine(libJvm)
-                    if (actualMachine != expectedMachine) {
-                        stagingDir.deleteRecursively()
-                        throw IllegalStateException("Arsitektur biner runtime tidak cocok dengan ${catalog.abi} (machine=$actualMachine).")
-                    }
-
-                    stagingDir.walkTopDown().forEach { f ->
-                        if (f.isDirectory) {
-                            f.setReadable(true, false)
-                            f.setExecutable(true, false)
-                        } else if (f.isFile) {
-                            f.setReadable(true, false)
-                            if (f.name.contains(".so")) {
-                                f.setExecutable(true, false)
-                            }
-                        }
-                    }
-                    val javaBin = findFileRecursive(stagingDir, "java", 6)
-                    javaBin?.setReadable(true, false)
-                    javaBin?.setExecutable(true, false)
-                    javaBin?.parentFile?.listFiles()?.forEach { f ->
-                        if (f.isFile) {
-                            f.setReadable(true, false)
-                            f.setExecutable(true, false)
-                        }
-                    }
-
-                    // Strict per-runtime native library, ELF ABI, release version & isolated JVM test
                     val javaMajor = javaMajorFromId(componentId)
                         ?: throw IllegalStateException("Runtime Java tidak dikenal: $componentId")
-                    val check = verifyExtractedRuntime(
-                        componentId = componentId,
-                        expectedMajor = javaMajor,
-                        runtimeRoot = stagingDir,
-                        targetAbi = catalog.abi,
-                        sourceUrl = artifact.url,
-                        sha256 = sha256
-                    )
-                    if (!check.ok) {
-                        stagingDir.deleteRecursively()
-                        throw IllegalStateException(check.error ?: "Pengujian runtime Java $javaMajor gagal.")
-                    }
-                    runtimeNote = check.summary
 
-                    // Swap staging into final runtime directory cleanly
-                    val backupDir = File(destDir.parentFile, "${destDir.name}.prev")
-                    if (backupDir.exists()) backupDir.deleteRecursively()
-                    if (destDir.exists()) destDir.renameTo(backupDir)
-                    if (!stagingDir.renameTo(destDir)) {
-                        if (backupDir.exists()) backupDir.renameTo(destDir)
-                        throw IllegalStateException("Gagal memindahkan runtime ke direktori akhir.")
+                    if (!UniversalJavaRuntimeInstaller.isValidXzHeader(targetFile)) {
+                        targetFile.delete()
+                        File(targetFile.parentFile, "${targetFile.name}.part").delete()
+                        throw IllegalStateException("Header arsip XZ tidak valid untuk ${artifact.fileName}.")
                     }
-                    if (backupDir.exists()) backupDir.deleteRecursively()
-                    targetFile.delete()
 
-                    // Re-write runtime_config.json with final path after directory swap
-                    val finalJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
-                        ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan.")
-                    val finalHome = JavaRuntimeManager.findJavaHome(finalJvm, destDir)
-                    val finalBin = JavaRuntimeManager.findFileRecursive(finalHome, "java", 4)
-                    val finalRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(finalHome, finalJvm, runtimeParentDir)
-                    writeRuntimeConfig(
-                        destDir = destDir,
-                        componentId = componentId,
-                        major = javaMajor,
-                        abi = catalog.abi,
-                        javaHome = finalHome,
-                        libJvm = finalJvm,
-                        javaBin = finalBin,
-                        ldPathRelative = finalRelLd,
-                        elfClass = check.elfClass,
-                        elfMachine = check.elfMachine,
-                        releaseVersion = check.releaseVersion,
-                        releaseOsArch = check.releaseOsArch,
-                        nativeLibsOk = check.nativeLibsOk,
-                        missingLibs = check.missingLibs,
-                        mismatchedLibs = check.mismatchedLibs,
-                        sha256 = sha256,
-                        sourceUrl = artifact.url,
-                        testPassed = true,
-                        jvmVerified = check.jvmVerified,
-                        summary = check.summary,
-                        error = null
-                    )
-                    extractedMarker = finalJvm.relativeTo(runtimeParentDir).path
-                    savedFiles.put(
-                        JSONObject()
-                            .put("relativePath", extractedMarker)
-                            .put("sizeBytes", fileSize)
-                            .put("sha256", sha256)
-                            .put("sourceUrl", artifact.url)
-                    )
+                    val destDir = safeRuntimeChild(artifact.extractTarXzTo)
+                    val destParent = destDir.parentFile ?: runtimeDir
+                    destParent.mkdirs()
+
+                    val (spaceOk, spaceErr) = UniversalJavaRuntimeInstaller.checkExtractionSpace(targetFile, destParent)
+                    if (!spaceOk) {
+                        throw IllegalStateException(spaceErr ?: "Penyimpanan tidak cukup untuk ekstraksi Java $javaMajor.")
+                    }
+
+                    UniversalJavaRuntimeInstaller.withRuntimeLock(javaMajor, catalog.abi) {
+                        val stagingDir = File(destParent, "${destDir.name}.staging")
+                        val backupDir = File(destParent, "${destDir.name}.prev")
+                        if (stagingDir.exists()) stagingDir.deleteRecursively()
+                        stagingDir.mkdirs()
+
+                        try {
+                            UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                                runtimeDir, javaMajor, catalog.abi, "EXTRACT_START",
+                                "archive=${targetFile.name} size=${targetFile.length()}"
+                            )
+                            val extractRes = UniversalJavaRuntimeInstaller.extractTarXzWithProgress(
+                                archive = targetFile,
+                                stagingDir = stagingDir,
+                                cancel = cancel
+                            ) { ep ->
+                                liveProgress[componentId] = LiveProgress(
+                                    status = RealSetupStatus.EXTRACTING,
+                                    downloadedBytes = baseBytes,
+                                    totalBytes = totalExpected,
+                                    speedBytesPerSec = 0L,
+                                    etaSeconds = null,
+                                    error = null,
+                                    attempt = attempt,
+                                    maxAttempts = maxAttempts,
+                                    retryable = true,
+                                    phaseNote = "Mengekstrak ${ep.percent}% (${ep.filesExtracted} file)",
+                                    extractionPct = ep.percent,
+                                    extractedFiles = ep.filesExtracted
+                                )
+                                emit(ep.percent == 0 || ep.percent == 100)
+                            }
+                            UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                                runtimeDir, javaMajor, catalog.abi, "EXTRACT_OK",
+                                "files=${extractRes.filesExtracted} dirs=${extractRes.dirsCreated} symlinks=${extractRes.symlinksCreated}"
+                            )
+
+                            liveProgress[componentId] = LiveProgress(
+                                status = RealSetupStatus.VALIDATING_RUNTIME,
+                                downloadedBytes = baseBytes,
+                                totalBytes = totalExpected,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = null,
+                                error = null,
+                                attempt = attempt,
+                                maxAttempts = maxAttempts,
+                                retryable = false,
+                                phaseNote = "Memvalidasi struktur & library native (${extractRes.filesExtracted} file)",
+                                extractionPct = 100,
+                                extractedFiles = extractRes.filesExtracted
+                            )
+                            emit(true)
+
+                            UniversalJavaRuntimeInstaller.fixRuntimePermissions(stagingDir)
+                            val struct = UniversalJavaRuntimeInstaller.validateRuntimeStructure(
+                                runtimeRoot = stagingDir,
+                                expectedMajor = javaMajor,
+                                targetAbi = catalog.abi
+                            )
+                            if (!struct.ok) {
+                                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                                    runtimeDir, javaMajor, catalog.abi, "VALIDATE_FAIL",
+                                    "${struct.errorCode}: ${struct.error}"
+                                )
+                                throw IllegalStateException(struct.error ?: "Struktur runtime Java $javaMajor tidak valid.")
+                            }
+
+                            liveProgress[componentId] = LiveProgress(
+                                status = RealSetupStatus.TESTING_JVM,
+                                downloadedBytes = baseBytes,
+                                totalBytes = totalExpected,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = null,
+                                error = null,
+                                attempt = attempt,
+                                maxAttempts = maxAttempts,
+                                retryable = false,
+                                phaseNote = "Menguji JVM Java $javaMajor (${catalog.abi})…",
+                                extractionPct = 100,
+                                extractedFiles = extractRes.filesExtracted
+                            )
+                            emit(true)
+
+                            val probeCheck = UniversalJavaRuntimeInstaller.runIsolatedJvmTest(
+                                context = context,
+                                expectedMajor = javaMajor,
+                                structure = struct,
+                                targetAbi = catalog.abi
+                            )
+                            if (!probeCheck.ok) {
+                                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                                    runtimeDir, javaMajor, catalog.abi, "JVM_FAIL",
+                                    "${probeCheck.errorCode}: ${probeCheck.error} (${probeCheck.durationMs}ms)"
+                                )
+                                throw IllegalStateException(probeCheck.error ?: "Pengujian JVM Java $javaMajor gagal.")
+                            }
+                            runtimeNote = probeCheck.summary
+                            UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                                runtimeDir, javaMajor, catalog.abi, "JVM_OK",
+                                "${probeCheck.summary} (${probeCheck.durationMs}ms)"
+                            )
+
+                            liveProgress[componentId] = LiveProgress(
+                                status = RealSetupStatus.INSTALLING,
+                                downloadedBytes = baseBytes,
+                                totalBytes = totalExpected,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = null,
+                                error = null,
+                                attempt = attempt,
+                                maxAttempts = maxAttempts,
+                                retryable = false,
+                                phaseNote = "Memindahkan ke direktori final…",
+                                extractionPct = 100,
+                                extractedFiles = extractRes.filesExtracted
+                            )
+                            emit(true)
+
+                            UniversalJavaRuntimeInstaller.swapStagingIntoFinal(stagingDir, destDir, backupDir)
+                            targetFile.delete()
+
+                            val finalJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
+                                ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan.")
+                            val finalHome = JavaRuntimeManager.findJavaHome(finalJvm, destDir)
+                            val finalBin = JavaRuntimeManager.findFileRecursive(finalHome, "java", 4)
+                            val finalRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(finalHome, finalJvm, runtimeParentDir)
+                            writeRuntimeConfig(
+                                destDir = destDir,
+                                componentId = componentId,
+                                major = javaMajor,
+                                abi = catalog.abi,
+                                javaHome = finalHome,
+                                libJvm = finalJvm,
+                                javaBin = finalBin,
+                                ldPathRelative = finalRelLd,
+                                elfClass = struct.elfClass,
+                                elfMachine = struct.elfMachine,
+                                releaseVersion = probeCheck.javaVersion,
+                                releaseOsArch = probeCheck.osArch,
+                                nativeLibsOk = struct.nativeLibsOk,
+                                missingLibs = emptyList(),
+                                mismatchedLibs = emptyList(),
+                                sha256 = sha256,
+                                sourceUrl = artifact.url,
+                                testPassed = true,
+                                jvmVerified = true,
+                                summary = probeCheck.summary,
+                                error = null
+                            )
+                            extractedMarker = finalJvm.relativeTo(runtimeParentDir).path
+                            savedFiles.put(
+                                JSONObject()
+                                    .put("relativePath", extractedMarker)
+                                    .put("sizeBytes", fileSize)
+                                    .put("sha256", sha256)
+                                    .put("sourceUrl", artifact.url)
+                            )
+                        } catch (e: Exception) {
+                            runCatching { if (stagingDir.exists()) stagingDir.deleteRecursively() }
+                            throw e
+                        }
+                    }
                 } else {
                     savedFiles.put(
                         JSONObject()
@@ -1145,7 +1725,27 @@ class RealSetupManager(
             return snap
         } catch (err: Exception) {
             val msg = err.message ?: "Instalasi gagal."
-            liveProgress[componentId] = LiveProgress(RealSetupStatus.FAILED, baseBytes, totalExpected, 0L, null, msg)
+            val retryable = isTransientError(err)
+            val majorLog = javaMajorFromId(componentId) ?: 0
+            if (majorLog > 0) {
+                UniversalJavaRuntimeInstaller.appendDiagnosticLog(
+                    runtimeDir, majorLog, catalog.abi, "FAILED",
+                    "retryable=$retryable error=$msg"
+                )
+            }
+            liveProgress[componentId] = LiveProgress(
+                status = RealSetupStatus.FAILED,
+                downloadedBytes = baseBytes,
+                totalBytes = totalExpected,
+                speedBytesPerSec = 0L,
+                etaSeconds = null,
+                error = msg,
+                attempt = attempt,
+                maxAttempts = maxAttempts,
+                retryable = retryable,
+                extractionPct = liveProgress[componentId]?.extractionPct ?: 0,
+                extractedFiles = liveProgress[componentId]?.extractedFiles ?: 0
+            )
             val snap = inspect(mcVersion, false)
             onUpdate(snap)
             throw err
@@ -1359,33 +1959,103 @@ class RealSetupManager(
 
     fun cancelComponent(componentId: String) {
         cancelFlags[componentId]?.set(true)
+        if (componentId == "minecraft-core") {
+            activeMcEngine?.cancelActiveDownload()
+        }
     }
 
     fun cancelAll() {
         installAllCancel.set(true)
         cancelFlags.values.forEach { it.set(true) }
+        activeMcEngine?.cancelActiveDownload()
+    }
+
+    fun isTransientError(err: Throwable?): Boolean {
+        if (err == null) return false
+        if (MinecraftDownloadEngine.isDiskFullError(err)) return false
+        val msg = err.message.orEmpty().lowercase()
+        if (msg.contains("dibatalkan") || msg.contains("aborted")) return false
+        if (msg.contains("tidak kompatibel") || msg.contains("incompatible") ||
+            msg.contains("wrong elf class") || msg.contains("abi mismatch") ||
+            msg.contains("tidak cocok dengan") || msg.contains("tidak tersedia untuk arsitektur") ||
+            msg.contains("tidak didukung") || msg.contains("penyimpanan tidak cukup") ||
+            msg.contains("enospc") || msg.contains("libjvm.so") ||
+            msg.contains("dlopen failed") || msg.contains("jni_createjavavm") ||
+            msg.contains("uji jvm") || msg.contains("pengujian jvm") ||
+            msg.contains("versi release tidak cocok") || msg.contains("arsitektur file release") ||
+            msg.contains("arsitektur jvm tidak cocok") || msg.contains("dependensi native")
+        ) return false
+        if (Regex("\\bhttp (400|401|403|404|410|451)\\b").containsMatchIn(msg)) return false
+        return err is java.io.IOException ||
+            err is java.net.SocketTimeoutException ||
+            err is java.net.UnknownHostException ||
+            err is java.net.ConnectException ||
+            msg.contains("timeout") || msg.contains("timed out") ||
+            msg.contains("reset") || msg.contains("eof") ||
+            msg.contains("broken pipe") || msg.contains("offline") ||
+            msg.contains("dns") || msg.contains("network") ||
+            msg.contains("checksum") || msg.contains("header arsip xz") ||
+            Regex("\\bhttp (408|429|500|502|503|504)\\b").containsMatchIn(msg)
     }
 
     private fun downloadWithResume(
         artifact: SetupArtifact,
         destFile: File,
         cancel: AtomicBoolean,
+        allowInnerRetry: Boolean = false,
         onBytes: (Long, Long, Long, Long?) -> Unit
     ): Long {
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
-        val maxAttempts = 3
-        var lastErr: Exception? = null
 
-        for (attempt in 1..maxAttempts) {
+        // If the complete archive is already downloaded & passes checksum, skip re-downloading!
+        if (destFile.isFile && destFile.length() > 0L) {
+            val sizeMatches = artifact.sizeBytes <= 0L || destFile.length() == artifact.sizeBytes
+            if (sizeMatches && (artifact.sha256.isNullOrBlank() && artifact.sha1.isNullOrBlank())) {
+                val len = destFile.length()
+                onBytes(len, len, 0L, null)
+                return len
+            }
+            if (sizeMatches) {
+                val (sha1, sha256) = computeDigests(destFile)
+                val sha256Ok = artifact.sha256.isNullOrBlank() || sha256.equals(artifact.sha256, ignoreCase = true)
+                val sha1Ok = artifact.sha1.isNullOrBlank() || sha1.equals(artifact.sha1, ignoreCase = true)
+                if (sha256Ok && sha1Ok) {
+                    val len = destFile.length()
+                    onBytes(len, len, 0L, null)
+                    return len
+                }
+                destFile.delete()
+            }
+        }
+
+        val maxAttempts = if (allowInnerRetry) 3 else 1
+        var lastErr: Exception? = null
+        var handled416Once = false
+
+        var attempt = 1
+        while (attempt <= maxAttempts) {
             if (cancel.get()) throw IllegalStateException("Unduhan dibatalkan.")
             try {
                 var existingBytes = 0L
                 if (partFile.exists()) {
                     val len = partFile.length()
-                    if (len > 0L && (artifact.sizeBytes == 0L || len < artifact.sizeBytes)) {
-                        existingBytes = len
-                    } else if (artifact.sizeBytes > 0L && len > artifact.sizeBytes) {
-                        partFile.delete()
+                    when {
+                        artifact.sizeBytes > 0L && len == artifact.sizeBytes -> {
+                            // Previously completed download interrupted before validation/extraction — promote directly!
+                            if (destFile.exists()) destFile.delete()
+                            if (!partFile.renameTo(destFile)) {
+                                partFile.copyTo(destFile, overwrite = true)
+                                partFile.delete()
+                            }
+                            onBytes(len, len, 0L, null)
+                            return destFile.length()
+                        }
+                        len > 0L && (artifact.sizeBytes == 0L || len < artifact.sizeBytes) -> {
+                            existingBytes = len
+                        }
+                        artifact.sizeBytes > 0L && len > artifact.sizeBytes -> {
+                            partFile.delete()
+                        }
                     }
                 }
 
@@ -1393,6 +2063,25 @@ class RealSetupManager(
                 val (conn, _) = openOfficialConnection(artifact.url, "GET", headers, 20000, 45000)
                 try {
                     val code = conn.responseCode
+                    if (code == 416 && existingBytes > 0L && !handled416Once) {
+                        handled416Once = true
+                        // Server says range starts at/past EOF; try validating .part if plausible, else wipe and retry fresh.
+                        val contentRange = conn.getHeaderField("Content-Range").orEmpty()
+                        val serverTotal = Regex("/(\\d+)$").find(contentRange)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                        if (serverTotal > 0L && partFile.length() == serverTotal) {
+                            conn.disconnect()
+                            if (destFile.exists()) destFile.delete()
+                            if (!partFile.renameTo(destFile)) {
+                                partFile.copyTo(destFile, overwrite = true)
+                                partFile.delete()
+                            }
+                            onBytes(serverTotal, serverTotal, 0L, null)
+                            return destFile.length()
+                        }
+                        partFile.delete()
+                        conn.disconnect()
+                        continue
+                    }
                     if (code !in 200..299 && code != 206) {
                         throw IllegalStateException("HTTP $code saat mengunduh ${artifact.fileName}")
                     }
@@ -1444,66 +2133,25 @@ class RealSetupManager(
                 lastErr = e
                 if (cancel.get() || attempt >= maxAttempts) break
                 val backoffMs = when (attempt) {
-                    1 -> 500L
-                    2 -> 1500L
+                    1 -> 600L
+                    2 -> 1800L
                     else -> 4500L
                 }
                 Thread.sleep(backoffMs)
+                attempt++
             }
         }
         throw lastErr ?: IllegalStateException("Gagal mengunduh ${artifact.fileName}")
     }
 
-    private fun extractTarXzSafely(archive: File, destDir: File, cancel: AtomicBoolean) {
-        val destCanonical = destDir.canonicalFile
-        FileInputStream(archive).use { fis ->
-            BufferedInputStream(fis).use { bis ->
-                XZInputStream(bis).use { xzis ->
-                    TarArchiveInputStream(xzis).use { tais ->
-                        var entry = tais.nextEntry
-                        val buffer = ByteArray(64 * 1024)
-                        while (entry != null) {
-                            if (cancel.get()) throw IllegalStateException("Ekstraksi dibatalkan.")
-                            val entryName = entry.name
-                            if (entryName.startsWith("/") || entryName.split("/").contains("..")) {
-                                throw IllegalStateException("Path arsip tidak aman diblokir: $entryName")
-                            }
-                            val target = File(destCanonical, entryName).canonicalFile
-                            if (target.path != destCanonical.path && !target.path.startsWith(destCanonical.path + File.separator)) {
-                                throw IllegalStateException("Path traversal diblokir: $entryName")
-                            }
-                            if (entry.isDirectory) {
-                                target.mkdirs()
-                            } else if (entry.isSymbolicLink) {
-                                if (!entry.linkName.startsWith("/") && target.path != destCanonical.path) {
-                                    val linkDest = File(target.parentFile, entry.linkName).canonicalFile
-                                    if (linkDest.path == destCanonical.path || linkDest.path.startsWith(destCanonical.path + File.separator)) {
-                                        target.parentFile?.mkdirs()
-                                        if (target.exists()) target.delete()
-                                        runCatching {
-                                            android.system.Os.symlink(entry.linkName, target.absolutePath)
-                                        }
-                                    }
-                                }
-                            } else if (entry.isFile) {
-                                target.parentFile?.mkdirs()
-                                FileOutputStream(target).use { fos ->
-                                    var len = tais.read(buffer)
-                                    while (len != -1) {
-                                        fos.write(buffer, 0, len)
-                                        len = tais.read(buffer)
-                                    }
-                                }
-                                target.setReadable(true, false)
-                                if ((entry.mode and 0b001_000_000) != 0) {
-                                    target.setExecutable(true, false)
-                                }
-                            }
-                            entry = tais.nextEntry
-                        }
-                    }
-                }
-            }
+    private fun formatBytesShort(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        val kb = 1024.0
+        val mb = kb * 1024.0
+        return when {
+            bytes >= mb -> String.format(java.util.Locale.US, "%.1f MB", bytes / mb)
+            bytes >= kb -> String.format(java.util.Locale.US, "%.1f KB", bytes / kb)
+            else -> "$bytes B"
         }
     }
 
@@ -1537,126 +2185,29 @@ class RealSetupManager(
         sourceUrl: String,
         sha256: String
     ): RuntimeVerifyResult {
-        if (Build.VERSION.SDK_INT < JavaRuntimeManager.MIN_ANDROID_SDK) {
+        val struct = UniversalJavaRuntimeInstaller.validateRuntimeStructure(runtimeRoot, expectedMajor, targetAbi)
+        if (!struct.ok) {
             return RuntimeVerifyResult(
                 false, false, "",
-                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) tidak didukung. Minimum Android 8.0 (API 26).",
-                null, null, null, null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS, emptyList()
+                struct.error ?: "Struktur runtime Java $expectedMajor ($targetAbi) tidak valid.",
+                struct.releaseVersion, struct.releaseOsArch, struct.elfClass, struct.elfMachine,
+                struct.nativeLibsOk, struct.missingLibs, struct.mismatchedLibs
             )
         }
-        if (!JavaRuntimeManager.isValidAbi(targetAbi)) {
+        val probe = UniversalJavaRuntimeInstaller.runIsolatedJvmTest(context, expectedMajor, struct, targetAbi)
+        if (!probe.ok) {
             return RuntimeVerifyResult(
                 false, false, "",
-                "Arsitektur CPU '$targetAbi' tidak didukung.",
-                null, null, null, null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS, emptyList()
+                probe.error ?: "Uji JVM Java $expectedMajor gagal.",
+                struct.releaseVersion, struct.releaseOsArch, struct.elfClass, struct.elfMachine,
+                struct.nativeLibsOk, emptyList(), emptyList()
             )
         }
-        val libJvm = JavaRuntimeManager.findFileRecursive(runtimeRoot, "libjvm.so", 6)
-            ?: return RuntimeVerifyResult(
-                false, false, "",
-                "libjvm.so not found untuk Java $expectedMajor ($targetAbi).",
-                null, null, null, null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS, emptyList()
-            )
-        if (!libJvm.isFile || libJvm.length() <= 1024L || !libJvm.canRead()) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "libjvm.so rusak atau tidak dapat dibaca untuk Java $expectedMajor ($targetAbi).",
-                null, null, null, null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS, emptyList()
-            )
-        }
-        val expectedMachine = if (targetAbi == "arm64-v8a") 183 else 40
-        val expectedClass = if (targetAbi == "arm64-v8a") 2 else 1
-        val actualClass = readElfClass(libJvm)
-        val actualMachine = readElfMachine(libJvm)
-        if (actualClass != expectedClass) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "wrong ELF class pada libjvm.so Java $expectedMajor (class=$actualClass, dibutuhkan $expectedClass untuk $targetAbi).",
-                null, null, actualClass, actualMachine, 0, emptyList(), listOf("libjvm.so")
-            )
-        }
-        if (actualMachine != expectedMachine) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "ABI mismatch libjvm.so untuk $targetAbi (e_machine=$actualMachine, dibutuhkan $expectedMachine).",
-                null, null, actualClass, actualMachine, 0, emptyList(), listOf("libjvm.so")
-            )
-        }
-
-        val javaHome = JavaRuntimeManager.findJavaHome(libJvm, runtimeRoot)
-        val ldPath = JavaRuntimeManager.buildLdLibraryPath(javaHome, libJvm)
-        val releaseMeta = JavaRuntimeManager.parseReleaseMetadata(File(javaHome, "release"))
-        val releaseVersion = releaseMeta.javaVersion
-        val releaseOsArch = releaseMeta.osArch
-        if (releaseVersion != null && !JvmProbeService.versionMatchesMajor(releaseVersion, expectedMajor)) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "Versi release tidak cocok untuk Java $expectedMajor (ditemukan JAVA_VERSION=$releaseVersion).",
-                releaseVersion, releaseOsArch, actualClass, actualMachine, 0, emptyList(), emptyList()
-            )
-        }
-        if (releaseOsArch != null && !JvmProbeService.osArchMatchesAbi(releaseOsArch, targetAbi)) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "Arsitektur file release tidak cocok untuk $targetAbi (ditemukan OS_ARCH=$releaseOsArch).",
-                releaseVersion, releaseOsArch, actualClass, actualMachine, 0, emptyList(), emptyList()
-            )
-        }
-
-        val missing = mutableListOf<String>()
-        val mismatched = mutableListOf<String>()
-        var nativeOk = 0
-        for (libName in JavaRuntimeManager.REQUIRED_NATIVE_LIBS) {
-            val found = if (libName == "libjvm.so") libJvm else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6)
-            if (found == null || !found.isFile || found.length() <= 0L || !found.canRead()) {
-                missing.add(libName)
-            } else if (readElfClass(found) != expectedClass || readElfMachine(found) != expectedMachine) {
-                mismatched.add(libName)
-            } else {
-                nativeOk++
-            }
-        }
-        if (missing.isNotEmpty() || mismatched.isNotEmpty()) {
-            val details = buildList {
-                if (missing.isNotEmpty()) add("hilang: ${missing.joinToString(", ")}")
-                if (mismatched.isNotEmpty()) add("ABI mismatch: ${mismatched.joinToString(", ")}")
-            }.joinToString(" | ")
-            return RuntimeVerifyResult(
-                false, false, "",
-                "Dependensi native Java $expectedMajor ($targetAbi) bermasalah ($details).",
-                releaseVersion, releaseOsArch, actualClass, actualMachine, nativeOk, missing, mismatched
-            )
-        }
-
-        // Run real isolated JVM boot test in `:jvmprobe` process (avoids HotSpot single-VM collision & Android 10+ W^X execve blocks)
-        val probe = JvmProbeService.runProbeBlocking(
-            context = context,
-            expectedMajor = expectedMajor,
-            libjvmPath = libJvm.absolutePath,
-            javaHome = javaHome.absolutePath,
-            ldLibraryPath = ldPath,
-            expectedAbi = targetAbi
-        )
-        if (!probe.optBoolean("ok", false)) {
-            val probeErr = probe.optString("error").ifBlank { "Uji JVM Java $expectedMajor gagal." }
-            return RuntimeVerifyResult(
-                false, false, "", probeErr,
-                releaseVersion, releaseOsArch, actualClass, actualMachine, nativeOk, emptyList(), emptyList()
-            )
-        }
-        val ver = probe.optString("javaVersion").ifBlank { releaseVersion ?: "$expectedMajor.x" }
-        val probedArch = probe.optString("osArch").ifBlank { releaseOsArch ?: "" }
-        if (probedArch.isNotBlank() && !JvmProbeService.osArchMatchesAbi(probedArch, targetAbi)) {
-            return RuntimeVerifyResult(
-                false, false, "",
-                "Arsitektur JVM tidak cocok: diharapkan $targetAbi, terdeteksi os.arch='$probedArch'.",
-                ver, probedArch, actualClass, actualMachine, nativeOk, emptyList(), emptyList()
-            )
-        }
-        val summary = "JVM OK ($ver${if (probedArch.isNotBlank()) ", $probedArch" else ""}) · $nativeOk/${JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size} lib · $targetAbi"
         return RuntimeVerifyResult(
-            true, true, summary, null,
-            ver, probedArch.ifBlank { releaseOsArch }, actualClass, actualMachine, nativeOk, emptyList(), emptyList()
+            true, true, probe.summary, null,
+            probe.javaVersion ?: struct.releaseVersion,
+            probe.osArch ?: struct.releaseOsArch,
+            struct.elfClass, struct.elfMachine, struct.nativeLibsOk, emptyList(), emptyList()
         )
     }
 
@@ -1729,54 +2280,14 @@ class RealSetupManager(
     private fun buildLdPath(libJvm: File, javaHome: File): String =
         JavaRuntimeManager.buildLdLibraryPath(javaHome, libJvm)
 
-    private fun computeDigests(file: File): Pair<String, String> {
-        val h1 = MessageDigest.getInstance("SHA-1")
-        val h256 = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { fis ->
-            val buf = ByteArray(64 * 1024)
-            var r = fis.read(buf)
-            while (r != -1) {
-                h1.update(buf, 0, r)
-                h256.update(buf, 0, r)
-                r = fis.read(buf)
-            }
-        }
-        return Pair(
-            h1.digest().joinToString("") { "%02x".format(it) },
-            h256.digest().joinToString("") { "%02x".format(it) }
-        )
-    }
+    private fun computeDigests(file: File): Pair<String, String> =
+        UniversalJavaRuntimeInstaller.computeDigests(file)
 
-    private fun readElfClass(file: File): Int? {
-        return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val header = ByteArray(6)
-                if (raf.read(header) < 6) return null
-                if (header[0] != 0x7f.toByte() || header[1] != 0x45.toByte() || header[2] != 0x4c.toByte() || header[3] != 0x46.toByte()) {
-                    return null
-                }
-                header[4].toInt() and 0xFF
-            }
-        }.getOrNull()
-    }
+    private fun readElfClass(file: File): Int? =
+        UniversalJavaRuntimeInstaller.readElfHeader(file)?.elfClass
 
-    private fun readElfMachine(file: File): Int? {
-        return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val header = ByteArray(20)
-                if (raf.read(header) < 20) return null
-                if (header[0] != 0x7f.toByte() || header[1] != 0x45.toByte() || header[2] != 0x4c.toByte() || header[3] != 0x46.toByte()) {
-                    return null
-                }
-                val le = header[5] == 1.toByte()
-                if (le) {
-                    (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
-                } else {
-                    ((header[18].toInt() and 0xFF) shl 8) or (header[19].toInt() and 0xFF)
-                }
-            }
-        }.getOrNull()
-    }
+    private fun readElfMachine(file: File): Int? =
+        UniversalJavaRuntimeInstaller.readElfHeader(file)?.eMachine
 
     private fun findFileRecursive(dir: File, name: String, maxDepth: Int): File? {
         if (maxDepth < 0 || !dir.isDirectory) return null
@@ -1794,16 +2305,30 @@ class RealSetupManager(
     }
 
     companion object {
+        const val MAX_QUEUE_ATTEMPTS = 3
         private const val USER_AGENT = "XoraLauncher-Android/1.0"
         private const val MAX_REDIRECTS = 8
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
         private const val POJAV_BASE =
             "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components"
 
-        private val ACTIVE_STATUSES = setOf(
-            RealSetupStatus.DOWNLOADING,
+        private val POST_DOWNLOAD_STATUSES = setOf(
+            RealSetupStatus.DOWNLOAD_COMPLETE,
             RealSetupStatus.VERIFYING,
             RealSetupStatus.EXTRACTING,
+            RealSetupStatus.VALIDATING_RUNTIME,
+            RealSetupStatus.TESTING_JVM,
+            RealSetupStatus.INSTALLING
+        )
+
+        private val ACTIVE_STATUSES = setOf(
+            RealSetupStatus.DOWNLOADING,
+            RealSetupStatus.RETRYING,
+            RealSetupStatus.DOWNLOAD_COMPLETE,
+            RealSetupStatus.VERIFYING,
+            RealSetupStatus.EXTRACTING,
+            RealSetupStatus.VALIDATING_RUNTIME,
+            RealSetupStatus.TESTING_JVM,
             RealSetupStatus.INSTALLING
         )
 
