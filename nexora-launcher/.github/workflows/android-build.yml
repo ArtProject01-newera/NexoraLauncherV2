@@ -163,13 +163,22 @@ jobs:
         run: |
           rm -rf release-artifacts app/build/outputs/apk
           REQ_SIGNED_FLAG="false"
-          if [ "${{ inputs.require_signed_release || false }}" = "true" ] || [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
+          SIGN_RELEASE_DEBUG_FLAG="false"
+          if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
             REQ_SIGNED_FLAG="true"
+          elif [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
+            REQ_SIGNED_FLAG="true"
+          else
+            # Fallback to debug keystore so release APKs are ALWAYS cryptographically signed
+            # and never fail Android PackageInstaller with INSTALL_PARSE_FAILED_NO_CERTIFICATES.
+            SIGN_RELEASE_DEBUG_FLAG="true"
+            echo "::warning::NEXORA_KEYSTORE_BASE64 not configured; signing release APK for ${{ matrix.abi }} with debug keystore so it can be installed for testing."
           fi
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
           ./gradlew :app:assembleDebug :app:assembleRelease \
             -PnexoraTargetAbis=${{ matrix.abi }} \
             -PnexoraRequireSignedRelease="${REQ_SIGNED_FLAG}" \
+            -PnexoraSignReleaseWithDebugKey="${SIGN_RELEASE_DEBUG_FLAG}" \
             --no-daemon --stacktrace
           if [ -f "$HOME/.android/debug.keystore" ]; then
             echo "Debug keystore verified at ~/.android/debug.keystore"
@@ -203,20 +212,18 @@ jobs:
             --require-signed \
             --require-tools
 
-          RELEASE_SIGN_FLAG=""
-          RELEASE_STATUS="SIGNED (READY FOR INSTALL)"
           if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
-            RELEASE_SIGN_FLAG="--require-signed"
+            RELEASE_STATUS="SIGNED (release keystore, v1+v2 verified — READY FOR INSTALL)"
           else
-            RELEASE_STATUS="UNSIGNED (NOT READY FOR INSTALL — configure NEXORA_KEYSTORE_BASE64 secret)"
+            RELEASE_STATUS="SIGNED (debug keystore fallback, v1+v2 verified — TEST INSTALL ONLY; configure NEXORA_KEYSTORE_BASE64 for production)"
           fi
           bash scripts/verify-abi.sh \
             app/build/outputs/apk/release \
             "release-artifacts/SHA256SUMS-release.txt" \
             "release-artifacts/APK-AUDIT-release.txt" \
             --expect-abi "$TARGET_ABI" \
-            --require-tools \
-            ${RELEASE_SIGN_FLAG}
+            --require-signed \
+            --require-tools
 
           cp "$DEBUG_APK" "release-artifacts/Nexora-${SHORT}-debug.apk"
           cp "$RELEASE_APK" "release-artifacts/Nexora-${SHORT}-release.apk"

@@ -231,10 +231,11 @@ for name in apks:
         )
         sys.exit(1)
     if res_info is not None and res_info.compress_type != zipfile.ZIP_STORED:
-        emit(
-            f"WARNING              : resources.arsc is compressed (type={res_info.compress_type}); Android 11+ requires ZIP_STORED",
-            report_lines,
+        print(
+            f"ERROR: resources.arsc in {name} is compressed (type={res_info.compress_type}); Android 11+ requires ZIP_STORED.",
+            file=sys.stderr,
         )
+        sys.exit(1)
     else:
         emit("resources.arsc align : ZIP_STORED (uncompressed)", report_lines)
 
