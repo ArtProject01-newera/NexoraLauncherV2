@@ -281,7 +281,7 @@ jobs:
             release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.apk
             release-artifacts/SHA256SUMS-debug.txt
             release-artifacts/APK-AUDIT-debug.txt
-          compression-level: 0
+          compression-level: 6
           if-no-files-found: error
 
       - name: Upload ${{ matrix.short }} Release APK artifact
@@ -292,7 +292,7 @@ jobs:
             release-artifacts/Xora-Launcher-${{ matrix.short }}-release.apk
             release-artifacts/SHA256SUMS-release.txt
             release-artifacts/APK-AUDIT-release.txt
-          compression-level: 0
+          compression-level: 6
           if-no-files-found: error
 
       - name: Clean up temporary release keystore
@@ -300,9 +300,9 @@ jobs:
         run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP"/nexora-keycheck-*.p12
 
   github-release:
-    name: Publish GitHub Release
+    name: Publish GitHub Release (Direct APK Download)
     needs: [ build-android-abi ]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -351,10 +351,28 @@ jobs:
             > dist-release/publish/SHA256SUMS.txt
           cat dist-release/publish/SHA256SUMS.txt
 
-      - name: Create GitHub Release
+      - name: Create Tagged GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           body_path: docs/RELEASE_NOTES_v1.0.0.md
+          files: |
+            dist-release/publish/*.apk
+            dist-release/publish/SHA256SUMS.txt
+            dist-release/publish/APK-AUDIT.txt
+
+      - name: Update Rolling Direct-APK Pre-Release (latest-build)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          target_commitish: ${{ github.sha }}
+          name: Xora Launcher — Latest Build (Direct APK)
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Unduh file `.apk` secara langsung tanpa perlu ekstrak `.zip` (menghindari error CRC ZArchiver di Android).
+            Pastikan ukuran & SHA-256 sesuai `SHA256SUMS.txt`.
           files: |
             dist-release/publish/*.apk
             dist-release/publish/SHA256SUMS.txt
