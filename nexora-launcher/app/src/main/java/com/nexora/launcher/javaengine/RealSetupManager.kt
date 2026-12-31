@@ -124,9 +124,9 @@ class RealSetupManager(
     baseStorageDir: File,
     runtimeRootDir: File = File(context.filesDir, "runtime")
 ) {
-    private val filesRoot = File(baseStorageDir, "files").let { runCatching { it.canonicalFile }.getOrElse { it } }
-    private val runtimeDir = runtimeRootDir.let { runCatching { it.canonicalFile }.getOrElse { it } }
-    private val runtimeParentDir = (runtimeDir.parentFile ?: runtimeDir).let { runCatching { it.canonicalFile }.getOrElse { it } }
+    private val filesRoot: File = canonicalFileSafe(File(baseStorageDir, "files"))
+    private val runtimeDir: File = canonicalFileSafe(runtimeRootDir)
+    private val runtimeParentDir: File = canonicalFileSafe(runtimeDir.parentFile ?: runtimeDir)
     private val librariesDir = File(filesRoot, "libraries")
     private val assetsDir = File(filesRoot, "assets")
     private val versionsDir = File(filesRoot, "versions")
@@ -451,14 +451,20 @@ class RealSetupManager(
                     val assetName = "jre$major-$targetSuffix"
                     val tag = "download_jre$major"
                     val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
+                    val probedSize = probeContentLength(directUrl)
+                    val jre25Unavailable = major == 25 && probedSize <= 0L
                     jreMap[major] = JreMeta(
                         version = "OpenJDK $major ($abi)",
                         tag = tag,
                         url = directUrl,
-                        size = probeContentLength(directUrl),
+                        size = probedSize,
                         sha256 = null,
                         sourceLabel = "AngelAuraMC OpenJDK",
-                        error = null
+                        error = if (jre25Unavailable) {
+                            "Runtime Java 25 ($abi) belum tersedia atau belum terverifikasi kompatibilitasnya."
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -658,16 +664,17 @@ class RealSetupManager(
         val entries = LinkedHashMap<String, CatalogEntry>()
         fun addJava(id: String, major: Int, desc: String) {
             val info = jreMap[major]
-            val avail = info != null && info.url.isNotBlank() && info.error == null
-            val arts = if (avail) {
+            val availInfo = info?.takeIf { it.url.isNotBlank() && it.error == null }
+            val avail = availInfo != null
+            val arts = if (availInfo != null) {
                 listOf(
                     SetupArtifact(
                         id = "jre$major-$abi",
                         fileName = "jre$major-$targetSuffix",
-                        url = info!!.url,
+                        url = availInfo.url,
                         relativePath = ".downloads/jre$major-$targetSuffix",
-                        sizeBytes = info.size,
-                        sha256 = info.sha256,
+                        sizeBytes = availInfo.size,
+                        sha256 = availInfo.sha256,
                         extractTarXzTo = "runtime/java$major/$abi"
                     )
                 )
@@ -802,16 +809,13 @@ class RealSetupManager(
     }
 
     private fun safeChild(relativePath: String): File {
-        val baseCanonical = filesRoot.canonicalFile
-        val target = File(filesRoot, relativePath).canonicalFile
+        val baseCanonical: File = canonicalFileSafe(filesRoot)
+        val target: File = canonicalFileSafe(File(baseCanonical, relativePath))
         require(target.path == baseCanonical.path || target.path.startsWith(baseCanonical.path + File.separator)) {
             "Akses path di luar direktori aplikasi ditolak: $relativePath"
         }
         return target
     }
-
-    private fun canonicalFileSafe(file: File): File =
-        runCatching { file.canonicalFile }.getOrElse { file }
 
     private fun relativeToRuntimeParent(file: File): String {
         val baseCanonical = canonicalFileSafe(runtimeParentDir)
@@ -2300,6 +2304,12 @@ class RealSetupManager(
                     partFile.delete()
                     throw IllegalStateException("Hasil unduhan kosong: ${artifact.fileName}")
                 }
+                if (artifact.sizeBytes > 0L && partFile.length() != artifact.sizeBytes) {
+                    val actual = partFile.length()
+                    throw IllegalStateException(
+                        "Ukuran unduhan tidak lengkap untuk ${artifact.fileName} ($actual / ${artifact.sizeBytes} byte). Akan dilanjutkan atau diunduh ulang."
+                    )
+                }
                 if (destFile.exists()) destFile.delete()
                 if (!partFile.renameTo(destFile)) {
                     partFile.copyTo(destFile, overwrite = true)
@@ -2485,6 +2495,10 @@ class RealSetupManager(
 
     companion object {
         const val MAX_QUEUE_ATTEMPTS = 3
+
+        private fun canonicalFileSafe(file: File): File =
+            runCatching { file.canonicalFile }.getOrElse { file }
+
         private const val USER_AGENT = "XoraLauncher-Android/1.0"
         private const val MAX_REDIRECTS = 8
         private const val CACHE_TTL_MS = 5 * 60 * 1000L

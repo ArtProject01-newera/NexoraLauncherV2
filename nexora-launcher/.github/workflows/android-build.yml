@@ -103,10 +103,18 @@ jobs:
 
       - name: Ensure executable Gradle Wrapper and scripts
         run: |
+          if [ ! -f ./settings.gradle.kts ]; then
+            echo "ERROR: settings.gradle.kts not found in $(pwd)" >&2
+            exit 1
+          fi
           if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-          chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py
+          for script_file in ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
+            if [ -f "$script_file" ]; then
+              chmod +x "$script_file"
+            fi
+          done
           ./gradlew --version --no-daemon
 
       - name: Decode and validate optional release keystore from GitHub Secrets
@@ -202,7 +210,7 @@ jobs:
             echo "WARNING: ~/.android/debug.keystore not found at default path after build"
           fi
 
-      - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2) and package verified ZIPs
+      - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2)
         run: |
           SHORT="${{ matrix.short }}"
           TARGET_ABI="${{ matrix.abi }}"
@@ -252,24 +260,8 @@ jobs:
             cat "release-artifacts/APK-AUDIT-debug.txt"
             cat "release-artifacts/APK-AUDIT-release.txt"
           } > "release-artifacts/APK-AUDIT.txt"
-          rm -f "release-artifacts/APK-AUDIT-debug.txt" "release-artifacts/APK-AUDIT-release.txt"
 
           cat "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt" > "release-artifacts/SHA256SUMS.txt"
-          rm -f "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt"
-
-          python3 scripts/package-verified-zip.py \
-            "release-artifacts/Xora-Launcher-${SHORT}-debug.zip" \
-            "release-artifacts/Xora-Launcher-${SHORT}-debug.apk" \
-            "release-artifacts/SHA256SUMS.txt" \
-            "release-artifacts/APK-AUDIT.txt"
-
-          python3 scripts/package-verified-zip.py \
-            "release-artifacts/Xora-Launcher-${SHORT}-release.zip" \
-            "release-artifacts/Xora-Launcher-${SHORT}-release.apk" \
-            "release-artifacts/SHA256SUMS.txt" \
-            "release-artifacts/APK-AUDIT.txt"
-
-          sha256sum "release-artifacts/Xora-Launcher-${SHORT}-debug.zip" "release-artifacts/Xora-Launcher-${SHORT}-release.zip" | sed 's|release-artifacts/||g' >> "release-artifacts/SHA256SUMS.txt"
 
           echo "=== Verified release-artifacts/ ==="
           ls -lh release-artifacts/
@@ -281,17 +273,25 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload verified ${{ matrix.short }} artifacts (uncompressed wrapper)
+      - name: Upload ${{ matrix.short }} Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Xora-Launcher-${{ matrix.short }}
+          name: Xora-Launcher-${{ matrix.short }}-debug
           path: |
             release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.apk
+            release-artifacts/SHA256SUMS-debug.txt
+            release-artifacts/APK-AUDIT-debug.txt
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload ${{ matrix.short }} Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xora-Launcher-${{ matrix.short }}-release
+          path: |
             release-artifacts/Xora-Launcher-${{ matrix.short }}-release.apk
-            release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.zip
-            release-artifacts/Xora-Launcher-${{ matrix.short }}-release.zip
-            release-artifacts/SHA256SUMS.txt
-            release-artifacts/APK-AUDIT.txt
+            release-artifacts/SHA256SUMS-release.txt
+            release-artifacts/APK-AUDIT-release.txt
           compression-level: 0
           if-no-files-found: error
 
@@ -308,25 +308,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download ARMv7 artifacts
+      - name: Download ARMv7 Debug artifact
         uses: actions/download-artifact@v4
         with:
-          name: Xora-Launcher-armv7
+          name: Xora-Launcher-armv7-debug
           path: dist-release/armv7
 
-      - name: Download ARM64 artifacts
+      - name: Download ARMv7 Release artifact
         uses: actions/download-artifact@v4
         with:
-          name: Xora-Launcher-arm64
+          name: Xora-Launcher-armv7-release
+          path: dist-release/armv7
+
+      - name: Download ARM64 Debug artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Xora-Launcher-arm64-debug
+          path: dist-release/arm64
+
+      - name: Download ARM64 Release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Xora-Launcher-arm64-release
           path: dist-release/arm64
 
       - name: Combine SHA256SUMS.txt & verify contents
         run: |
           mkdir -p dist-release/publish
-          cp dist-release/armv7/*.apk dist-release/armv7/*.zip dist-release/publish/
-          cp dist-release/arm64/*.apk dist-release/arm64/*.zip dist-release/publish/
-          cat dist-release/armv7/APK-AUDIT.txt dist-release/arm64/APK-AUDIT.txt > dist-release/publish/APK-AUDIT.txt
-          cat dist-release/armv7/SHA256SUMS.txt dist-release/arm64/SHA256SUMS.txt > dist-release/publish/SHA256SUMS.txt
+          cp dist-release/armv7/*.apk dist-release/publish/
+          cp dist-release/arm64/*.apk dist-release/publish/
+          cat \
+            dist-release/armv7/APK-AUDIT-debug.txt \
+            dist-release/armv7/APK-AUDIT-release.txt \
+            dist-release/arm64/APK-AUDIT-debug.txt \
+            dist-release/arm64/APK-AUDIT-release.txt \
+            > dist-release/publish/APK-AUDIT.txt
+          cat \
+            dist-release/armv7/SHA256SUMS-debug.txt \
+            dist-release/armv7/SHA256SUMS-release.txt \
+            dist-release/arm64/SHA256SUMS-debug.txt \
+            dist-release/arm64/SHA256SUMS-release.txt \
+            > dist-release/publish/SHA256SUMS.txt
           cat dist-release/publish/SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -335,6 +357,5 @@ jobs:
           body_path: docs/RELEASE_NOTES_v1.0.0.md
           files: |
             dist-release/publish/*.apk
-            dist-release/publish/*.zip
             dist-release/publish/SHA256SUMS.txt
             dist-release/publish/APK-AUDIT.txt
