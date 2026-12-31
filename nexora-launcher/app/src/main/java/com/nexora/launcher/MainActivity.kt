@@ -385,6 +385,7 @@ class MainActivity : AppCompatActivity() {
             "CPU: ${compat.cpuArch} · Bebas: ${formatBytesCompact(compat.freeStorageBytes)}\n" +
             "Koneksi: $onlineText"
 
+        val anyFailedCount = snapshot.components.count { it.status == RealSetupStatus.FAILED }
         if (!compat.catalogError.isNullOrBlank()) {
             binding.setupOverlay.tvSetupErrorBanner.visibility = View.VISIBLE
             binding.setupOverlay.tvSetupErrorBanner.text = compat.catalogError
@@ -394,6 +395,9 @@ class MainActivity : AppCompatActivity() {
         } else if (snapshot.failedCount > 0 && !queueBusy) {
             binding.setupOverlay.tvSetupErrorBanner.visibility = View.VISIBLE
             binding.setupOverlay.tvSetupErrorBanner.text = "${snapshot.failedCount} komponen wajib gagal atau tidak kompatibel. Tekan Coba lagi pada komponen gagal."
+        } else if (anyFailedCount > 0 && !queueBusy) {
+            binding.setupOverlay.tvSetupErrorBanner.visibility = View.VISIBLE
+            binding.setupOverlay.tvSetupErrorBanner.text = "$anyFailedCount komponen gagal dipasang. Lihat pesan error pada kartu komponen lalu tekan Coba lagi."
         } else {
             binding.setupOverlay.tvSetupErrorBanner.visibility = View.GONE
         }

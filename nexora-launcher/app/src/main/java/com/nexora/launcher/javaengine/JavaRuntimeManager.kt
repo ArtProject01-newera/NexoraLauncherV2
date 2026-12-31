@@ -1137,10 +1137,19 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         summary: String,
         error: String?
     ) {
-        val relHome = runCatching { javaHome.relativeTo(filesBaseDir).path }.getOrDefault(javaHome.name)
-        val relJvm = runCatching { libJvm.relativeTo(filesBaseDir).path }.getOrDefault(libJvm.relativeTo(runtimeDir).path)
-        val relBin = javaBin?.let { bin -> runCatching { bin.relativeTo(filesBaseDir).path }.getOrDefault(bin.relativeTo(runtimeDir).path) }
-        val relLdDirs = buildRelativeLdLibraryPath(javaHome, libJvm, filesBaseDir)
+        val baseCanonical = runCatching { filesBaseDir.canonicalFile }.getOrElse { filesBaseDir }
+        val runtimeCanonical = runCatching { runtimeDir.canonicalFile }.getOrElse { runtimeDir }
+        val homeCanonical = runCatching { javaHome.canonicalFile }.getOrElse { javaHome }
+        val jvmCanonical = runCatching { libJvm.canonicalFile }.getOrElse { libJvm }
+        val binCanonical = javaBin?.let { runCatching { it.canonicalFile }.getOrElse { it } }
+        val relHome = runCatching { homeCanonical.relativeTo(baseCanonical).path }.getOrDefault(javaHome.name)
+        val relJvm = runCatching { jvmCanonical.relativeTo(baseCanonical).path }
+            .getOrElse { runCatching { jvmCanonical.relativeTo(runtimeCanonical).path }.getOrDefault(libJvm.name) }
+        val relBin = binCanonical?.let { bin ->
+            runCatching { bin.relativeTo(baseCanonical).path }
+                .getOrElse { runCatching { bin.relativeTo(runtimeCanonical).path }.getOrDefault(bin.name) }
+        }
+        val relLdDirs = buildRelativeLdLibraryPath(homeCanonical, jvmCanonical, baseCanonical)
         val json = JSONObject()
             .put("schemaVersion", 2)
             .put("runtimeId", "internal-$major")
@@ -1280,9 +1289,13 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         }
 
         fun buildRelativeLdLibraryPath(javaHome: File, libJvm: File, baseDir: File): String {
+            val baseCanonical = runCatching { baseDir.canonicalFile }.getOrElse { baseDir }
+            val homeCanonical = runCatching { javaHome.canonicalFile }.getOrElse { javaHome }
+            val jvmCanonical = runCatching { libJvm.canonicalFile }.getOrElse { libJvm }
             val dirs = linkedSetOf<String>()
-            libJvm.parentFile?.let { d ->
-                runCatching { d.relativeTo(baseDir).path }.getOrNull()?.let { dirs.add(it) }
+            jvmCanonical.parentFile?.let { d ->
+                val dc = runCatching { d.canonicalFile }.getOrElse { d }
+                runCatching { dc.relativeTo(baseCanonical).path }.getOrNull()?.let { dirs.add(it) }
             }
             listOf(
                 "lib",
@@ -1302,9 +1315,10 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
                 "lib/arm/client",
                 "lib/arm/jli"
             ).forEach { rel ->
-                val f = File(javaHome, rel)
+                val f = File(homeCanonical, rel)
                 if (f.isDirectory) {
-                    runCatching { f.relativeTo(baseDir).path }.getOrNull()?.let { dirs.add(it) }
+                    val fc = runCatching { f.canonicalFile }.getOrElse { f }
+                    runCatching { fc.relativeTo(baseCanonical).path }.getOrNull()?.let { dirs.add(it) }
                 }
             }
             return dirs.joinToString(":")

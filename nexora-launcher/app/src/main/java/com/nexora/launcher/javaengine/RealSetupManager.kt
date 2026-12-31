@@ -124,9 +124,9 @@ class RealSetupManager(
     baseStorageDir: File,
     runtimeRootDir: File = File(context.filesDir, "runtime")
 ) {
-    private val filesRoot = File(baseStorageDir, "files")
-    private val runtimeDir = runtimeRootDir
-    private val runtimeParentDir = runtimeDir.parentFile ?: runtimeDir
+    private val filesRoot = File(baseStorageDir, "files").let { runCatching { it.canonicalFile }.getOrElse { it } }
+    private val runtimeDir = runtimeRootDir.let { runCatching { it.canonicalFile }.getOrElse { it } }
+    private val runtimeParentDir = (runtimeDir.parentFile ?: runtimeDir).let { runCatching { it.canonicalFile }.getOrElse { it } }
     private val librariesDir = File(filesRoot, "libraries")
     private val assetsDir = File(filesRoot, "assets")
     private val versionsDir = File(filesRoot, "versions")
@@ -810,9 +810,24 @@ class RealSetupManager(
         return target
     }
 
+    private fun canonicalFileSafe(file: File): File =
+        runCatching { file.canonicalFile }.getOrElse { file }
+
+    private fun relativeToRuntimeParent(file: File): String {
+        val baseCanonical = canonicalFileSafe(runtimeParentDir)
+        val targetCanonical = canonicalFileSafe(file)
+        require(
+            targetCanonical.path == baseCanonical.path ||
+                targetCanonical.path.startsWith(baseCanonical.path + File.separator)
+        ) {
+            "Path runtime berada di luar direktori internal aplikasi: ${targetCanonical.path}"
+        }
+        return targetCanonical.relativeTo(baseCanonical).path
+    }
+
     private fun safeRuntimeChild(relativePath: String): File {
-        val baseCanonical = runtimeParentDir.canonicalFile
-        val target = File(runtimeParentDir, relativePath).canonicalFile
+        val baseCanonical = canonicalFileSafe(runtimeParentDir)
+        val target = canonicalFileSafe(File(baseCanonical, relativePath))
         require(target.path == baseCanonical.path || target.path.startsWith(baseCanonical.path + File.separator)) {
             "Akses path runtime di luar direktori internal aplikasi ditolak: $relativePath"
         }
@@ -873,49 +888,76 @@ class RealSetupManager(
         }
     }
 
+    private data class DiskIntegrityResult(
+        val intact: Boolean,
+        val outdated: Boolean,
+        val verifiedBytes: Long,
+        val failureReason: String? = null
+    )
+
     private fun checkDiskIntegrity(id: String, entry: CatalogEntry): Triple<Boolean, Boolean, Long> {
-        val rec = componentsRecord().optJSONObject(id) ?: return Triple(false, false, 0L)
+        val res = checkDiskIntegrityWithReason(id, entry)
+        return Triple(res.intact, res.outdated, res.verifiedBytes)
+    }
+
+    private fun checkDiskIntegrityWithReason(id: String, entry: CatalogEntry): DiskIntegrityResult {
+        val rec = componentsRecord().optJSONObject(id) ?: return DiskIntegrityResult(false, false, 0L)
         if (id == "renderer-deps") {
             val currentAbi = JavaCoreEngine.targetAbi()
             val savedAbi = rec.optString("abi")
             val verified = rec.optBoolean("rendererVerified", false)
             if (!verified || (savedAbi.isNotBlank() && savedAbi != currentAbi)) {
-                return Triple(false, false, 0L)
+                return DiskIntegrityResult(false, false, 0L, "Verifikasi renderer belum selesai atau ABI berubah ($savedAbi -> $currentAbi).")
             }
-            val (ok, _) = probeRendererDependencies(currentAbi)
-            if (!ok) return Triple(false, false, 0L)
-            return Triple(true, false, 0L)
+            val (ok, detail) = probeRendererDependencies(currentAbi)
+            if (!ok) return DiskIntegrityResult(false, false, 0L, detail)
+            return DiskIntegrityResult(true, false, 0L)
         }
         val major = javaMajorFromId(id)
         val marker = rec.optString("extractedMarkerPath").takeIf { it.isNotBlank() }
         if (major != null) {
-            if (Build.VERSION.SDK_INT < JavaRuntimeManager.MIN_ANDROID_SDK) return Triple(false, false, 0L)
+            if (Build.VERSION.SDK_INT < JavaRuntimeManager.MIN_ANDROID_SDK) {
+                return DiskIntegrityResult(false, false, 0L, "Android API ${Build.VERSION.SDK_INT} tidak didukung (minimum API 26).")
+            }
             val savedAbi = rec.optString("abi")
             val currentAbi = JavaCoreEngine.targetAbi()
-            if (!JavaRuntimeManager.isValidAbi(currentAbi)) return Triple(false, false, 0L)
-            if (savedAbi.isNotBlank() && savedAbi != currentAbi) return Triple(false, false, 0L)
-            if (marker == null) return Triple(false, false, 0L)
-            val file = runCatching { safeRuntimeChild(marker) }.getOrNull() ?: return Triple(false, false, 0L)
-            val runtimeCanonical = runtimeDir.canonicalFile
-            if (!file.path.startsWith(runtimeCanonical.path + File.separator)) return Triple(false, false, 0L)
-            if (!file.isFile || file.length() <= 1024L || !file.canRead()) return Triple(false, false, 0L)
+            if (!JavaRuntimeManager.isValidAbi(currentAbi)) {
+                return DiskIntegrityResult(false, false, 0L, "ABI perangkat tidak didukung: $currentAbi.")
+            }
+            if (savedAbi.isNotBlank() && savedAbi != currentAbi) {
+                return DiskIntegrityResult(false, false, 0L, "ABI tersimpan ($savedAbi) tidak cocok dengan perangkat ($currentAbi).")
+            }
+            if (marker == null) {
+                return DiskIntegrityResult(false, false, 0L, "Path marker libjvm.so kosong di setup_state.json.")
+            }
+            val file = runCatching { safeRuntimeChild(marker) }.getOrNull()
+                ?: return DiskIntegrityResult(false, false, 0L, "Path libjvm.so tidak valid atau di luar direktori internal: $marker.")
+            val runtimeCanonical = canonicalFileSafe(runtimeDir)
+            if (!file.path.startsWith(runtimeCanonical.path + File.separator)) {
+                return DiskIntegrityResult(false, false, 0L, "libjvm.so berada di luar direktori runtime internal (${file.path}).")
+            }
+            if (!file.isFile || file.length() <= 1024L || !file.canRead()) {
+                return DiskIntegrityResult(false, false, 0L, "libjvm.so hilang, kosong, atau tidak bisa dibaca (${file.length()} byte).")
+            }
             val expectedClass = if (currentAbi == "arm64-v8a") 2 else 1
             val expectedMachine = if (currentAbi == "arm64-v8a") 183 else 40
             if (readElfClass(file) != expectedClass || readElfMachine(file) != expectedMachine) {
-                return Triple(false, false, 0L)
+                return DiskIntegrityResult(false, false, 0L, "Header ELF libjvm.so tidak cocok dengan $currentAbi.")
             }
-            val runtimeBase = File(runtimeDir, "java$major/$currentAbi").let { perAbi ->
+            val runtimeBase = File(runtimeCanonical, "java$major/$currentAbi").let { perAbi ->
                 if (perAbi.isDirectory && findFileRecursive(perAbi, "libjvm.so", 6) != null) perAbi
-                else File(runtimeDir, "internal-$major")
+                else File(runtimeCanonical, "internal-$major")
             }
-            if (!runtimeBase.isDirectory) return Triple(false, false, 0L)
+            if (!runtimeBase.isDirectory) {
+                return DiskIntegrityResult(false, false, 0L, "Direktori runtime tidak ditemukan: ${runtimeBase.name}.")
+            }
             val javaHome = JavaRuntimeManager.findJavaHome(file, runtimeBase)
             val releaseMeta = JavaRuntimeManager.parseReleaseMetadata(File(javaHome, "release"))
             if (releaseMeta.javaVersion != null && !JvmProbeService.versionMatchesMajor(releaseMeta.javaVersion, major)) {
-                return Triple(false, false, 0L)
+                return DiskIntegrityResult(false, false, 0L, "Versi release Java (${releaseMeta.javaVersion}) tidak cocok dengan Java $major.")
             }
             if (releaseMeta.osArch != null && !JvmProbeService.osArchMatchesAbi(releaseMeta.osArch, currentAbi)) {
-                return Triple(false, false, 0L)
+                return DiskIntegrityResult(false, false, 0L, "OS_ARCH release (${releaseMeta.osArch}) tidak cocok dengan $currentAbi.")
             }
             val missing = JavaRuntimeManager.REQUIRED_NATIVE_LIBS.filter { libName ->
                 if (libName == "libjvm.so") false
@@ -924,39 +966,53 @@ class RealSetupManager(
                         readElfClass(lib) == expectedClass && readElfMachine(lib) == expectedMachine
                 } != true
             }
-            if (missing.isNotEmpty()) return Triple(false, false, 0L)
+            if (missing.isNotEmpty()) {
+                return DiskIntegrityResult(false, false, 0L, "Library native belum lengkap atau ABI tidak cocok: ${missing.joinToString(", ")}.")
+            }
             val cfgFile = File(runtimeBase, "runtime_config.json")
-            if (!cfgFile.isFile) return Triple(false, false, 0L)
+            if (!cfgFile.isFile) {
+                return DiskIntegrityResult(false, false, 0L, "runtime_config.json tidak ditemukan di ${runtimeBase.name}.")
+            }
             val cfg = runCatching { JSONObject(cfgFile.readText(Charsets.UTF_8)) }.getOrNull()
-                ?: return Triple(false, false, 0L)
+                ?: return DiskIntegrityResult(false, false, 0L, "runtime_config.json rusak (JSON tidak valid).")
             if (cfg.optInt("majorVersion", -1) != major || cfg.optString("abi") != currentAbi) {
-                return Triple(false, false, 0L)
+                return DiskIntegrityResult(false, false, 0L, "Metadata runtime_config.json tidak cocok (major=${cfg.optInt("majorVersion", -1)}, abi=${cfg.optString("abi")}).")
             }
             val cfgJvmPath = cfg.optString("libjvmPath")
-            if (cfgJvmPath.isBlank()) return Triple(false, false, 0L)
+            if (cfgJvmPath.isBlank()) {
+                return DiskIntegrityResult(false, false, 0L, "libjvmPath kosong di runtime_config.json.")
+            }
             val cfgJvmFile = runCatching {
                 val raw = File(cfgJvmPath)
-                if (raw.isAbsolute) raw.canonicalFile else safeRuntimeChild(cfgJvmPath)
-            }.getOrNull() ?: return Triple(false, false, 0L)
-            if (cfgJvmFile.path != file.canonicalFile.path) return Triple(false, false, 0L)
+                if (raw.isAbsolute) canonicalFileSafe(raw) else safeRuntimeChild(cfgJvmPath)
+            }.getOrNull() ?: return DiskIntegrityResult(false, false, 0L, "libjvmPath tidak valid di runtime_config.json: $cfgJvmPath.")
+            if (cfgJvmFile.path != canonicalFileSafe(file).path) {
+                return DiskIntegrityResult(false, false, 0L, "libjvmPath di runtime_config.json tidak sinkron dengan libjvm.so terpasang.")
+            }
             val jvmVerified = cfg.optBoolean("jvmVerified", false) && cfg.optBoolean("testPassed", false)
-            if (!jvmVerified) return Triple(false, false, 0L)
-            if (rec.has("testPassed") && !rec.optBoolean("testPassed", false)) return Triple(false, false, 0L)
+            if (!jvmVerified) {
+                return DiskIntegrityResult(false, false, 0L, "Runtime Java $major belum lulus verifikasi boot JVM.")
+            }
+            if (rec.has("testPassed") && !rec.optBoolean("testPassed", false)) {
+                return DiskIntegrityResult(false, false, 0L, "Status verifikasi JVM sebelumnya gagal.")
+            }
             val savedKey = rec.optString("sourceKey")
             val outdated = entry.sourceKey.isNotBlank() &&
                 !entry.sourceKey.contains("missing-") &&
                 entry.compatible &&
                 savedKey.isNotBlank() && savedKey != entry.sourceKey
-            return Triple(true, outdated, rec.optLong("totalBytes", entry.totalBytes))
+            return DiskIntegrityResult(true, outdated, rec.optLong("totalBytes", entry.totalBytes))
         }
         if (marker != null) {
             val file = safeChild(marker)
-            if (!file.exists() || file.length() <= 0L) return Triple(false, false, 0L)
-            return Triple(true, false, rec.optLong("totalBytes", entry.totalBytes))
+            if (!file.exists() || file.length() <= 0L) {
+                return DiskIntegrityResult(false, false, 0L, "File marker komponen hilang: $marker.")
+            }
+            return DiskIntegrityResult(true, false, rec.optLong("totalBytes", entry.totalBytes))
         }
 
-        val filesArr = rec.optJSONArray("files") ?: return Triple(false, false, 0L)
-        if (filesArr.length() == 0) return Triple(false, false, 0L)
+        val filesArr = rec.optJSONArray("files") ?: return DiskIntegrityResult(false, false, 0L, "Daftar file komponen tidak ditemukan.")
+        if (filesArr.length() == 0) return DiskIntegrityResult(false, false, 0L, "Daftar file komponen kosong.")
         var verifiedBytes = 0L
         for (i in 0 until filesArr.length()) {
             val fObj = filesArr.getJSONObject(i)
@@ -964,7 +1020,7 @@ class RealSetupManager(
             val expectedSize = fObj.optLong("sizeBytes", 0L)
             val f = safeChild(rel)
             if (!f.exists() || f.length() <= 0L || (expectedSize > 0L && f.length() != expectedSize)) {
-                return Triple(false, false, verifiedBytes)
+                return DiskIntegrityResult(false, false, verifiedBytes, "File komponen hilang atau ukurannya berubah: $rel.")
             }
             verifiedBytes += f.length()
         }
@@ -973,7 +1029,7 @@ class RealSetupManager(
             entry.sourceKey != "unknown" &&
             !entry.sourceKey.endsWith(":0") &&
             savedKey.isNotBlank() && savedKey != entry.sourceKey
-        return Triple(true, outdated, verifiedBytes)
+        return DiskIntegrityResult(true, outdated, verifiedBytes)
     }
 
     fun isInternetCurrentlyAvailable(): Boolean = isInternetAvailable()
@@ -1074,8 +1130,13 @@ class RealSetupManager(
         }
         if (destFile.exists()) destFile.delete()
         if (!tmpFile.renameTo(destFile)) {
-            tmpFile.delete()
-            throw IllegalStateException("Gagal menyalin paket offline ke ${destFile.name}")
+            runCatching {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }.onFailure { err ->
+                tmpFile.delete()
+                throw IllegalStateException("Gagal menyalin paket offline ke ${destFile.name}: ${err.message ?: err.javaClass.simpleName}")
+            }
         }
         return done
     }
@@ -1218,7 +1279,10 @@ class RealSetupManager(
 
         for ((id, entry) in catalog.entries) {
             val rec = componentsRecord().optJSONObject(id)
-            val (intact, outdated, verifiedBytes) = checkDiskIntegrity(id, entry)
+            val integrity = checkDiskIntegrityWithReason(id, entry)
+            val intact = integrity.intact
+            val outdated = integrity.outdated
+            val verifiedBytes = integrity.verifiedBytes
             val live = liveProgress[id]
 
             val status: RealSetupStatus
@@ -1281,12 +1345,29 @@ class RealSetupManager(
                     error = entry.incompatibilityReason ?: "Tidak kompatibel dengan perangkat ini."
                 }
                 else -> {
-                    status = RealSetupStatus.MISSING
-                    dlBytes = 0L
                     if (rec != null) {
+                        val reason = integrity.failureReason ?: "File komponen hilang atau berubah di penyimpanan."
                         componentsRecord().remove(id)
                         dirtyState = true
-                        error = "File komponen hilang atau berubah di penyimpanan."
+                        status = RealSetupStatus.FAILED
+                        dlBytes = 0L
+                        error = reason
+                        // Preserve the integrity failure reason across subsequent inspect() calls
+                        // so finishQueue() never silently resets a broken install to "Belum diunduh".
+                        liveProgress[id] = LiveProgress(
+                            status = RealSetupStatus.FAILED,
+                            downloadedBytes = 0L,
+                            totalBytes = totBytes,
+                            speedBytesPerSec = 0L,
+                            etaSeconds = null,
+                            error = reason,
+                            attempt = attempt,
+                            maxAttempts = maxAttempts,
+                            retryable = true
+                        )
+                    } else {
+                        status = RealSetupStatus.MISSING
+                        dlBytes = 0L
                     }
                 }
             }
@@ -1741,7 +1822,8 @@ class RealSetupManager(
                             val finalJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
                                 ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan.")
                             val finalHome = JavaRuntimeManager.findJavaHome(finalJvm, destDir)
-                            val finalBin = JavaRuntimeManager.findFileRecursive(finalHome, "java", 4)
+                            val finalBin = File(finalHome, "bin/java").takeIf { it.isFile }
+                                ?: JavaRuntimeManager.findFileRecursive(finalHome, "java", 4)
                             val finalRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(finalHome, finalJvm, runtimeParentDir)
                             writeRuntimeConfig(
                                 destDir = destDir,
@@ -1766,7 +1848,7 @@ class RealSetupManager(
                                 summary = probeCheck.summary,
                                 error = null
                             )
-                            extractedMarker = finalJvm.relativeTo(runtimeParentDir).path
+                            extractedMarker = relativeToRuntimeParent(finalJvm)
                             savedFiles.put(
                                 JSONObject()
                                     .put("relativePath", extractedMarker)
@@ -1774,7 +1856,7 @@ class RealSetupManager(
                                     .put("sha256", sha256)
                                     .put("sourceUrl", artifact.url)
                             )
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             runCatching { if (stagingDir.exists()) stagingDir.deleteRecursively() }
                             throw e
                         }
@@ -1809,18 +1891,25 @@ class RealSetupManager(
 
             componentsRecord().put(componentId, record)
             saveState()
+            val finalCheck = checkDiskIntegrityWithReason(componentId, entry)
+            if (!finalCheck.intact) {
+                val reason = finalCheck.failureReason ?: "Verifikasi integritas akhir gagal untuk $componentId."
+                componentsRecord().remove(componentId)
+                saveState()
+                throw IllegalStateException("Verifikasi akhir $componentId gagal: $reason")
+            }
             liveProgress.remove(componentId)
             val snap = inspect(mcVersion, false)
             onUpdate(snap)
             return snap
-        } catch (err: Exception) {
-            val msg = err.message ?: "Instalasi gagal."
+        } catch (err: Throwable) {
+            val msg = err.message?.takeIf { it.isNotBlank() } ?: "${err.javaClass.simpleName}: Instalasi gagal."
             val retryable = isTransientError(err)
             val majorLog = javaMajorFromId(componentId) ?: 0
             if (majorLog > 0) {
                 UniversalJavaRuntimeInstaller.appendDiagnosticLog(
                     runtimeDir, majorLog, catalog.abi, "FAILED",
-                    "retryable=$retryable error=$msg"
+                    "retryable=$retryable type=${err.javaClass.simpleName} error=$msg"
                 )
             }
             liveProgress[componentId] = LiveProgress(
@@ -1916,13 +2005,14 @@ class RealSetupManager(
                 summary = check.summary,
                 error = null
             )
+            val relMarker = relativeToRuntimeParent(libJvm)
             val updatedRec = rec ?: JSONObject()
                 .put("id", componentId)
                 .put("version", "OpenJDK $major ($abi)")
-                .put("files", JSONArray().put(JSONObject().put("relativePath", libJvm.relativeTo(runtimeParentDir).path).put("sizeBytes", libJvm.length())))
+                .put("files", JSONArray().put(JSONObject().put("relativePath", relMarker).put("sizeBytes", libJvm.length())))
             updatedRec
                 .put("abi", abi)
-                .put("extractedMarkerPath", libJvm.relativeTo(runtimeParentDir).path)
+                .put("extractedMarkerPath", relMarker)
                 .put("testPassed", true)
                 .put("jvmVerified", check.jvmVerified)
                 .put("runtimeTestNote", check.summary)
@@ -2321,43 +2411,45 @@ class RealSetupManager(
         summary: String,
         error: String?
     ) {
-        runCatching {
-            val relHome = runCatching { javaHome.relativeTo(runtimeParentDir).path }.getOrDefault("runtime/java$major/$abi")
-            val relJvm = runCatching { libJvm.relativeTo(runtimeParentDir).path }.getOrDefault("")
-            val relBin = javaBin?.let { runCatching { it.relativeTo(runtimeParentDir).path }.getOrNull() }
-            val json = JSONObject()
-                .put("schemaVersion", 2)
-                .put("runtimeId", "internal-$major")
-                .put("componentId", componentId)
-                .put("majorVersion", major)
-                .put("abi", abi)
-                .put("storageDir", "runtime/java$major/$abi")
-                .put("storageLocation", "internal-filesDir")
-                .put("installed", libJvm.isFile && libJvm.length() > 1024L)
-                .put("elfClass", when (elfClass) { 2 -> 64; 1 -> 32; else -> JSONObject.NULL })
-                .put("elfMachine", elfMachine ?: JSONObject.NULL)
-                .put("bionicValid", testPassed)
-                .put("dynamicLinker", if (abi == "arm64-v8a") "/system/bin/linker64" else "/system/bin/linker")
-                .put("javaHome", relHome)
-                .put("libjvmPath", relJvm)
-                .put("javaBinPath", relBin ?: JSONObject.NULL)
-                .put("ldLibraryPath", ldPathRelative)
-                .put("releaseVersion", releaseVersion ?: JSONObject.NULL)
-                .put("releaseOsArch", releaseOsArch ?: JSONObject.NULL)
-                .put("requiredNativeLibs", JSONArray(JavaRuntimeManager.REQUIRED_NATIVE_LIBS))
-                .put("nativeLibsOk", nativeLibsOk)
-                .put("nativeLibsTotal", JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size)
-                .put("missingNativeLibs", JSONArray(missingLibs))
-                .put("mismatchedLibs", JSONArray(mismatchedLibs))
-                .put("checksumSha256", sha256)
-                .put("sourceUrl", sourceUrl)
-                .put("testMode", "android-jvm")
-                .put("testPassed", testPassed)
-                .put("jvmVerified", jvmVerified)
-                .put("testSummary", summary)
-                .put("testError", error ?: JSONObject.NULL)
-                .put("testedAt", System.currentTimeMillis())
-            JavaCoreEngine.atomicWrite(File(destDir, "runtime_config.json"), json.toString(2))
+        val relHome = runCatching { relativeToRuntimeParent(javaHome) }.getOrDefault("runtime/java$major/$abi")
+        val relJvm = relativeToRuntimeParent(libJvm)
+        val relBin = javaBin?.let { bin -> runCatching { relativeToRuntimeParent(bin) }.getOrNull() }
+        val json = JSONObject()
+            .put("schemaVersion", 2)
+            .put("runtimeId", "internal-$major")
+            .put("componentId", componentId)
+            .put("majorVersion", major)
+            .put("abi", abi)
+            .put("storageDir", "runtime/java$major/$abi")
+            .put("storageLocation", "internal-filesDir")
+            .put("installed", libJvm.isFile && libJvm.length() > 1024L)
+            .put("elfClass", when (elfClass) { 2 -> 64; 1 -> 32; else -> JSONObject.NULL })
+            .put("elfMachine", elfMachine ?: JSONObject.NULL)
+            .put("bionicValid", testPassed)
+            .put("dynamicLinker", if (abi == "arm64-v8a") "/system/bin/linker64" else "/system/bin/linker")
+            .put("javaHome", relHome)
+            .put("libjvmPath", relJvm)
+            .put("javaBinPath", relBin ?: JSONObject.NULL)
+            .put("ldLibraryPath", ldPathRelative)
+            .put("releaseVersion", releaseVersion ?: JSONObject.NULL)
+            .put("releaseOsArch", releaseOsArch ?: JSONObject.NULL)
+            .put("requiredNativeLibs", JSONArray(JavaRuntimeManager.REQUIRED_NATIVE_LIBS))
+            .put("nativeLibsOk", nativeLibsOk)
+            .put("nativeLibsTotal", JavaRuntimeManager.REQUIRED_NATIVE_LIBS.size)
+            .put("missingNativeLibs", JSONArray(missingLibs))
+            .put("mismatchedLibs", JSONArray(mismatchedLibs))
+            .put("checksumSha256", sha256)
+            .put("sourceUrl", sourceUrl)
+            .put("testMode", "android-jvm")
+            .put("testPassed", testPassed)
+            .put("jvmVerified", jvmVerified)
+            .put("testSummary", summary)
+            .put("testError", error ?: JSONObject.NULL)
+            .put("testedAt", System.currentTimeMillis())
+        val cfgFile = File(destDir, "runtime_config.json")
+        JavaCoreEngine.atomicWrite(cfgFile, json.toString(2))
+        if (!cfgFile.isFile || cfgFile.length() <= 0L) {
+            throw IllegalStateException("Gagal menulis runtime_config.json di ${destDir.absolutePath}.")
         }
     }
 

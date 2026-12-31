@@ -375,7 +375,7 @@ class DownloadFirstQueueManager private constructor(
                 // Run bounded retry loop for this component
                 val maxAttempts = RealSetupManager.MAX_QUEUE_ATTEMPTS
                 var succeeded = false
-                var lastErr: Exception? = null
+                var lastErr: Throwable? = null
                 var lastRetryable = true
 
                 for (attempt in 1..maxAttempts) {
@@ -453,7 +453,7 @@ class DownloadFirstQueueManager private constructor(
                         succeeded = true
                         synchronized(lock) { failedItems.remove(componentId) }
                         break
-                    } catch (err: Exception) {
+                    } catch (err: Throwable) {
                         lastErr = err
                         if (cancelRequested.get()) {
                             finishQueue(mcVersion, cancelled = true)
@@ -467,7 +467,8 @@ class DownloadFirstQueueManager private constructor(
                 }
 
                 if (!succeeded) {
-                    val errMsg = lastErr?.message ?: "Komponen gagal dipasang."
+                    val errMsg = lastErr?.message?.takeIf { it.isNotBlank() }
+                        ?: "${lastErr?.javaClass?.simpleName ?: "Error"}: Komponen gagal dipasang."
                     val attemptsUsed = if (lastRetryable) maxAttempts else 1
                     setupManager.markComponentFailed(
                         componentId = componentId,
@@ -492,6 +493,14 @@ class DownloadFirstQueueManager private constructor(
             }
 
             // 3. Final verification pass across all required components
+            finishQueue(mcVersion, cancelled = false)
+        } catch (err: Throwable) {
+            val activeId = synchronized(lock) { queueOrder.firstOrNull() }
+            if (activeId != null) {
+                val errMsg = err.message?.takeIf { it.isNotBlank() }
+                    ?: "${err.javaClass.simpleName}: Antrean terhenti karena kesalahan tak terduga."
+                setupManager.markComponentFailed(activeId, errMsg, attempt = 1, retryable = false)
+            }
             finishQueue(mcVersion, cancelled = false)
         } finally {
             running.set(false)

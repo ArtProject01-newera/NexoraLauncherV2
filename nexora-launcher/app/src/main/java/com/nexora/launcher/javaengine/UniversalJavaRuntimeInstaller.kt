@@ -540,42 +540,45 @@ object UniversalJavaRuntimeInstaller {
      * Falls back cleanly to a verified recursive copy if `renameTo()` fails on Android OEM filesystems.
      */
     fun swapStagingIntoFinal(stagingDir: File, destDir: File, backupDir: File) {
-        if (backupDir.exists()) backupDir.deleteRecursively()
-        val hadExisting = destDir.exists()
+        val staging = runCatching { stagingDir.canonicalFile }.getOrElse { stagingDir }
+        val dest = runCatching { destDir.canonicalFile }.getOrElse { destDir }
+        val backup = runCatching { backupDir.canonicalFile }.getOrElse { backupDir }
+        if (backup.exists()) backup.deleteRecursively()
+        val hadExisting = dest.exists()
         var movedOldToBackup = false
 
         if (hadExisting) {
-            if (destDir.renameTo(backupDir)) {
+            if (dest.renameTo(backup)) {
                 movedOldToBackup = true
             } else {
                 // Could not move old dir aside directly; try removing stale contents only after staging is verified.
-                if (!destDir.deleteRecursively()) {
-                    throw IllegalStateException("Gagal menyiapkan penggantian direktori runtime di ${destDir.absolutePath}.")
+                if (!dest.deleteRecursively()) {
+                    throw IllegalStateException("Gagal menyiapkan penggantian direktori runtime di ${dest.absolutePath}.")
                 }
             }
         }
 
-        val renamedOk = stagingDir.renameTo(destDir)
+        val renamedOk = staging.renameTo(dest)
         if (!renamedOk) {
             // Fallback: copy recursively + verify libjvm.so exists before cleaning up staging.
             val copyOk = runCatching {
-                destDir.mkdirs()
-                copyDirectoryPreservingSymlinks(stagingDir, destDir)
-                val copiedJvm = JavaRuntimeManager.findFileRecursive(destDir, "libjvm.so", 6)
+                dest.mkdirs()
+                copyDirectoryPreservingSymlinks(staging, dest)
+                val copiedJvm = JavaRuntimeManager.findFileRecursive(dest, "libjvm.so", 6)
                 copiedJvm != null && copiedJvm.isFile && copiedJvm.length() > MIN_LIBJVM_BYTES
             }.getOrDefault(false)
 
             if (!copyOk) {
-                runCatching { if (destDir.exists()) destDir.deleteRecursively() }
-                if (movedOldToBackup && backupDir.exists()) {
-                    backupDir.renameTo(destDir)
+                runCatching { if (dest.exists()) dest.deleteRecursively() }
+                if (movedOldToBackup && backup.exists()) {
+                    backup.renameTo(dest)
                 }
-                throw IllegalStateException("Gagal memindahkan runtime ke direktori akhir ${destDir.absolutePath}.")
+                throw IllegalStateException("Gagal memindahkan runtime ke direktori akhir ${dest.absolutePath}.")
             }
-            stagingDir.deleteRecursively()
+            staging.deleteRecursively()
         }
 
-        if (backupDir.exists()) backupDir.deleteRecursively()
+        if (backup.exists()) backup.deleteRecursively()
     }
 
     private fun copyDirectoryPreservingSymlinks(source: File, target: File) {
