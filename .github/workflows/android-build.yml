@@ -18,8 +18,41 @@ permissions:
   contents: write
 
 jobs:
+  prepare-debug-keystore:
+    name: Prepare Shared Debug Keystore
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore cached CI debug keystore
+        id: cache-debug-ks
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexora-ci-debug-keystore-v1
+
+      - name: Set up JDK 17
+        if: steps.cache-debug-ks.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generate shared debug keystore if missing
+        if: steps.cache-debug-ks.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -noprompt \
+            -keystore ~/.android/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
   build-android-abi:
     name: Build Pure Java Engine APKs (${{ matrix.abi }})
+    needs: [ prepare-debug-keystore ]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,6 +73,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Restore shared CI debug keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexora-ci-debug-keystore-v1
+          fail-on-cache-miss: true
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
