@@ -346,7 +346,7 @@ export function XoraSetupOverlay({
           </div>
           {compat && (
             <div className="text-[11px] text-[#ffd27a] font-medium">
-              Java {compat.requiredJavaMajor} · MC {compat.mcVersion} · {compat.selectedAbi}
+              Java {compat.requiredJavaMajor} · {compat.selectedAbi}
             </div>
           )}
         </div>
@@ -380,13 +380,15 @@ export function XoraSetupOverlay({
                       <b className="xora-part-title text-[13px] font-bold text-white leading-tight truncate">
                         {comp.name}
                       </b>
-                      <span
-                        className={`text-[10px] font-semibold uppercase tracking-wide ${
-                          comp.required ? 'text-[#ffd27a]' : 'text-white/50'
-                        }`}
-                      >
-                        {comp.required ? 'Wajib' : 'Opsional'}
-                      </span>
+                      {!(comp.id === 'java21' && comp.required) && (
+                        <span
+                          className={`text-[10px] font-semibold uppercase tracking-wide ${
+                            comp.required ? 'text-[#ffd27a]' : 'text-white/50'
+                          }`}
+                        >
+                          {comp.required ? 'Wajib' : 'Opsional'}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-white/75 leading-snug truncate mt-0.5">
                       {comp.description}

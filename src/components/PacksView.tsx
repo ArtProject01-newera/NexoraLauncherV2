@@ -7,8 +7,10 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  FolderOpen,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Power,
   RefreshCw,
   RotateCcw,
@@ -17,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -55,9 +58,28 @@ const RENDERER_CHOICES = [
 ];
 
 function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function compatMeta(status: 'compatible' | 'warning' | 'limited' | 'unsupported' | 'incompatible') {
+  if (status === 'compatible') {
+    return { label: 'Kompatibel', textClass: 'text-emerald-300', Icon: CheckCircle2 };
+  }
+  if (status === 'warning' || status === 'limited') {
+    return {
+      label: status === 'limited' ? 'Terbatas' : 'Peringatan',
+      textClass: 'text-amber-300',
+      Icon: AlertTriangle,
+    };
+  }
+  return {
+    label: status === 'incompatible' ? 'Tidak Kompatibel' : 'Tidak Didukung',
+    textClass: 'text-red-300',
+    Icon: XCircle,
+  };
 }
 
 export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
@@ -65,6 +87,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
   useEffect(() => {
     if (initialSection) setSubTab(initialSection);
   }, [initialSection]);
+
   const [instances, setInstances] = useState<GameInstanceRecord[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
 
@@ -100,7 +123,9 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
   const [searching, setSearching] = useState<boolean>(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [versionsByProject, setVersionsByProject] = useState<Record<string, RemoteContentVersionItem[]>>({});
+  const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
 
+  const [loadingData, setLoadingData] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
 
@@ -110,12 +135,17 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
   const activeInstance = instances.find((i) => i.id === selectedInstanceId) || null;
 
   const loadInstances = useCallback(async () => {
-    const res = await fetch('/api/instances');
-    const data = (await res.json()) as { instances: GameInstanceRecord[] };
-    setInstances(data.instances);
-    setSelectedInstanceId((prev) =>
-      prev && data.instances.some((i) => i.id === prev) ? prev : data.instances[0]?.id || ''
-    );
+    try {
+      const res = await fetch('/api/instances');
+      if (!res.ok) return;
+      const data = (await res.json()) as { instances: GameInstanceRecord[] };
+      setInstances(data.instances || []);
+      setSelectedInstanceId((prev) =>
+        prev && (data.instances || []).some((i) => i.id === prev) ? prev : data.instances?.[0]?.id || ''
+      );
+    } catch {
+      setBanner({ kind: 'error', text: 'Gagal memuat daftar instance game.' });
+    }
   }, []);
 
   const loadResourcePacks = useCallback(async (id: string) => {
@@ -157,15 +187,27 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
     [rendererId, gpuProfileId]
   );
 
+  const reloadAll = useCallback(
+    async (id: string) => {
+      if (!id) return;
+      setLoadingData(true);
+      try {
+        await Promise.all([loadResourcePacks(id), loadShaders(id, rendererId, gpuProfileId)]);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [loadResourcePacks, loadShaders, rendererId, gpuProfileId]
+  );
+
   useEffect(() => {
     void loadInstances();
   }, [loadInstances]);
 
   useEffect(() => {
     if (!selectedInstanceId) return;
-    void loadResourcePacks(selectedInstanceId);
-    void loadShaders(selectedInstanceId, rendererId, gpuProfileId);
-  }, [selectedInstanceId, rendererId, gpuProfileId, loadResourcePacks, loadShaders]);
+    void reloadAll(selectedInstanceId);
+  }, [selectedInstanceId, reloadAll]);
 
   const handleImportFile = async (kind: 'resourcepack' | 'shader', file: File) => {
     if (!activeInstance) return;
@@ -506,123 +548,23 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
     }
   };
 
-  const renderCompatBadge = (status: 'compatible' | 'warning' | 'limited' | 'unsupported' | 'incompatible') => {
-    if (status === 'compatible') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-          <CheckCircle2 className="w-3 h-3" /> Kompatibel
-        </span>
-      );
-    }
-    if (status === 'warning' || status === 'limited') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-          <AlertTriangle className="w-3 h-3" /> {status === 'limited' ? 'Terbatas' : 'Peringatan'}
-        </span>
-      );
-    }
+  const renderCompatInline = (status: 'compatible' | 'warning' | 'limited' | 'unsupported' | 'incompatible') => {
+    const meta = compatMeta(status);
+    const Icon = meta.Icon;
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded bg-red-500/15 text-red-300 border border-red-500/30">
-        <XCircle className="w-3 h-3" /> {status === 'incompatible' ? 'Tidak Kompatibel' : 'Tidak Didukung'}
+      <span className={`inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap ${meta.textClass}`}>
+        <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>{meta.label}</span>
       </span>
     );
   };
 
+  const activePacksCount = packs.filter((p) => p.enabled).length;
+  const activeShaderObj = shaders.find((s) => s.active) || null;
+  const baselineMeta = baselineCompat ? compatMeta(baselineCompat.status) : null;
+
   return (
-    <div className="space-y-6">
-      {/* Top Toolbar: Instance + Sub-tab Switch */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#111827] border border-slate-800 rounded-lg p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="text-xs font-medium text-slate-400">Instance</label>
-          <select
-            value={selectedInstanceId}
-            onChange={(e) => setSelectedInstanceId(e.target.value)}
-            className="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-emerald-400"
-          >
-            {instances.map((inst) => (
-              <option key={inst.id} value={inst.id}>
-                {inst.name} ({inst.versionId} · {inst.modLoader})
-              </option>
-            ))}
-          </select>
-
-          <div className="inline-flex rounded-md border border-slate-700 bg-[#0b0f17] p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSubTab('resourcepacks');
-                setSearchResults([]);
-                setSearchError(null);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                subTab === 'resourcepacks'
-                  ? 'bg-emerald-400 text-[#04130d]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" /> Resource Packs ({packs.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSubTab('shaders');
-                setSearchResults([]);
-                setSearchError(null);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                subTab === 'shaders'
-                  ? 'bg-emerald-400 text-[#04130d]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Shaders ({shaders.length})
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
-            className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
-          >
-            JavaContentManager.kt
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/packs/PackShaderBridge.kt')}
-            className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
-          >
-            PackShaderBridge.kt
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!activeInstance) return;
-              void loadResourcePacks(activeInstance.id);
-              void loadShaders(activeInstance.id);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 hover:border-slate-500 rounded-md cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
-          </button>
-        </div>
-      </div>
-
-      {banner && (
-        <div
-          className={`px-4 py-3 rounded-lg border text-xs ${
-            banner.kind === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-              : banner.kind === 'error'
-              ? 'bg-red-500/10 border-red-500/30 text-red-200'
-              : 'bg-slate-800 border-slate-700 text-slate-200'
-          }`}
-        >
-          {banner.text}
-        </div>
-      )}
-
+    <div className="space-y-5">
       {/* Hidden File Pickers */}
       <input
         ref={rpInputRef}
@@ -647,154 +589,368 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         }}
       />
 
+      {/* Unified Xora Header Toolbar */}
+      <header className="rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h1 className="font-display text-xl font-bold text-white tracking-tight">
+                {subTab === 'resourcepacks' ? 'Resource Packs' : 'Shader Packs'}
+              </h1>
+              <span className="text-xs text-zinc-500">·</span>
+              <span className="text-xs text-zinc-400">
+                {activeInstance ? `Minecraft ${activeInstance.versionId}` : 'Visual Instance'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-zinc-400">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate max-w-full">
+                <FolderOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {subTab === 'resourcepacks'
+                    ? optionsTxtPath || `${activeInstance?.gameDir || ''}/options.txt`
+                    : shaderConfig?.irisPropertiesPath || `${activeInstance?.gameDir || ''}/config/iris.properties`}
+                </span>
+              </span>
+              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
+                className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                JavaContentManager.kt
+              </button>
+              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/packs/PackShaderBridge.kt')}
+                className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                PackShaderBridge.kt
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={selectedInstanceId}
+              onChange={(e) => setSelectedInstanceId(e.target.value)}
+              className="h-9 px-3 text-xs font-medium bg-black/40 border border-white/12 rounded-xl text-zinc-100 max-w-[240px] truncate cursor-pointer"
+              aria-label="Pilih instance game"
+            >
+              {instances.map((inst) => (
+                <option key={inst.id} value={inst.id}>
+                  {inst.name} · {inst.versionId} ({inst.modLoader})
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/35 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab('resourcepacks');
+                  setSearchResults([]);
+                  setSearchError(null);
+                  setExpandedId(null);
+                }}
+                className={`h-7 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  subTab === 'resourcepacks'
+                    ? 'bg-[#e85d00] text-white'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Packs ({packs.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab('shaders');
+                  setSearchResults([]);
+                  setSearchError(null);
+                  setExpandedId(null);
+                }}
+                className={`h-7 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  subTab === 'shaders'
+                    ? 'bg-[#e85d00] text-white'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Shaders ({shaders.length})</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={loadingData || !activeInstance}
+              onClick={() => activeInstance && void reloadAll(activeInstance.id)}
+              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              title="Muat ulang data"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin text-amber-300' : ''}`} aria-hidden="true" />
+              <span className="hidden sm:inline">Muat Ulang</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Clean Single-Row Summary Metrics */}
+        {subTab === 'resourcepacks' ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3 -mx-1">
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Pack Terpasang</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{packs.length}</div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Sedang Aktif</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-emerald-300">
+                {activePacksCount}
+                <span className="text-zinc-500 font-normal"> / {packs.length}</span>
+              </div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Loader Instance</div>
+              <div className="mt-0.5 text-sm font-semibold text-amber-200 capitalize truncate">
+                {activeInstance?.modLoader || 'vanilla'}
+              </div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Riwayat Backup</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{packBackups.length}</div>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3 -mx-1">
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Shader Terpasang</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{shaders.length}</div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Shader Aktif</div>
+              <div className="mt-0.5 text-sm font-semibold text-amber-200 truncate">
+                {activeShaderObj ? activeShaderObj.canonicalName : 'Tidak ada'}
+              </div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Status GPU/Renderer</div>
+              <div className={`mt-0.5 text-sm font-semibold ${baselineMeta?.textClass || 'text-zinc-300'}`}>
+                {baselineMeta?.label || 'Memeriksa…'}
+              </div>
+            </div>
+            <div className="px-3 py-1">
+              <div className="text-[11px] text-zinc-400">Renderer</div>
+              <div className="mt-0.5 text-sm font-semibold text-white truncate">
+                {RENDERER_CHOICES.find((r) => r.id === rendererId)?.label || rendererId}
+              </div>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Dismissible Notification Banner */}
+      {banner && (
+        <div
+          className={`flex items-start justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs ${
+            banner.kind === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+              : banner.kind === 'error'
+                ? 'bg-red-500/10 border-red-500/35 text-red-200'
+                : 'bg-white/[0.05] border-white/15 text-zinc-200'
+          }`}
+        >
+          <span className="leading-relaxed">{banner.text}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-current opacity-70 hover:opacity-100 cursor-pointer shrink-0 mt-0.5"
+            aria-label="Tutup pemberitahuan"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* RESOURCE PACKS SECTION */}
       {subTab === 'resourcepacks' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          {/* Installed Resource Packs */}
-          <div className="xl:col-span-7 space-y-4">
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Left: Installed Resource Packs */}
+          <div className="xl:col-span-7 space-y-5">
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-100">Resource Packs Terpasang</h2>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5 break-all">
-                    {optionsTxtPath || `${activeInstance?.gameDir || ''}/options.txt`}
+                  <h2 className="text-sm font-semibold text-white">Resource Packs Terpasang</h2>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Urutan pack aktif ditulis langsung ke <span className="font-mono text-zinc-300">options.txt</span>.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => rpInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#04130d] bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 rounded-md cursor-pointer"
+                    className="xora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
-                    <Upload className="w-3.5 h-3.5" /> Import .zip
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Import .zip</span>
                   </button>
                   <button
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => void handleBackupPacks()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 hover:border-slate-500 rounded-md cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
-                    <Archive className="w-3.5 h-3.5" /> Backup
+                    <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Backup</span>
                   </button>
                 </div>
               </div>
 
               {packs.length === 0 ? (
-                <div className="border border-dashed border-slate-700 rounded-lg p-8 text-center text-xs text-slate-400">
-                  Belum ada resource pack `.zip` di folder `resourcepacks/` instance ini. Import file `.zip` atau pasang dari Modrinth/CurseForge.
+                <div className="px-6 py-12 text-center space-y-3">
+                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400">
+                    <Layers className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-zinc-200">Belum ada resource pack</p>
+                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                      Import file <span className="font-mono text-zinc-200">.zip</span> lokal atau cari pack resmi di panel kanan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || !activeInstance}
+                    onClick={() => rpInputRef.current?.click()}
+                    className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Import .zip Pertama</span>
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {packs.map((pack, idx) => {
-                    const activeCount = packs.filter((p) => p.enabled).length;
-                    return (
-                      <div
-                        key={pack.fileName}
-                        className="flex flex-col sm:flex-row sm:items-center gap-4 p-3.5 rounded-lg bg-[#0b0f17] border border-slate-800"
-                      >
-                        <div className="w-12 h-12 rounded-md bg-slate-900 border border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
-                          {pack.iconDataUrl ? (
-                            <img src={pack.iconDataUrl} alt={pack.canonicalName} className="w-full h-full object-cover" />
-                          ) : (
-                            <ImageIcon className="w-5 h-5 text-slate-500" />
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-slate-100 truncate">{pack.canonicalName}</span>
-                            {renderCompatBadge(pack.compatibility.status)}
-                            <span className="text-[11px] font-mono text-slate-400">
-                              format {pack.packFormat ?? '—'} · {formatBytes(pack.sizeBytes)}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-400 line-clamp-2">
-                            {pack.description || 'Tidak ada deskripsi di pack.mcmeta.'}
-                          </p>
-                          <p className="text-[11px] text-slate-500">{pack.compatibility.message}</p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {pack.enabled && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busy || idx === 0}
-                                onClick={() => void handleMovePack(pack.canonicalName, -1)}
-                                title="Naikkan prioritas"
-                                className="p-1.5 rounded border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy || idx >= activeCount - 1}
-                                onClick={() => void handleMovePack(pack.canonicalName, 1)}
-                                title="Turunkan prioritas"
-                                className="p-1.5 rounded border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleTogglePack(pack)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border cursor-pointer ${
-                              pack.enabled
-                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                : 'bg-slate-800 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            <Power className="w-3 h-3" /> {pack.enabled ? 'Aktif' : 'Nonaktif'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleDeletePack(pack)}
-                            title="Hapus"
-                            className="p-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                <div className="divide-y divide-white/[0.07]">
+                  {packs.map((pack, idx) => (
+                    <div
+                      key={pack.fileName}
+                      className={`px-5 py-3.5 flex flex-col sm:flex-row sm:items-center gap-3.5 transition-colors ${
+                        pack.enabled ? 'bg-orange-500/[0.03] hover:bg-orange-500/[0.055]' : 'hover:bg-white/[0.025]'
+                      }`}
+                    >
+                      <div className="w-12 h-12 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+                        {pack.iconDataUrl && !brokenIcons[pack.fileName] ? (
+                          <img
+                            src={pack.iconDataUrl}
+                            alt={pack.canonicalName}
+                            className="w-full h-full object-cover"
+                            onError={() => setBrokenIcons((prev) => ({ ...prev, [pack.fileName]: true }))}
+                          />
+                        ) : (
+                          <ImageIcon className="w-5 h-5 text-zinc-500" aria-hidden="true" />
+                        )}
                       </div>
-                    );
-                  })}
+
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <span className="text-sm font-semibold text-white truncate">{pack.canonicalName}</span>
+                          {renderCompatInline(pack.compatibility.status)}
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
+                            fmt {pack.packFormat ?? '—'} · {formatBytes(pack.sizeBytes)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-300/85 line-clamp-2 leading-relaxed">
+                          {pack.description || 'Tidak ada deskripsi di pack.mcmeta.'}
+                        </p>
+                        <p className="text-[11px] text-zinc-500">{pack.compatibility.message}</p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {pack.enabled && (
+                          <div className="inline-flex items-center gap-1 mr-0.5">
+                            <button
+                              type="button"
+                              disabled={busy || idx === 0}
+                              onClick={() => void handleMovePack(pack.canonicalName, -1)}
+                              title="Naikkan prioritas"
+                              aria-label={`Naikkan prioritas ${pack.canonicalName}`}
+                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || idx >= activePacksCount - 1}
+                              onClick={() => void handleMovePack(pack.canonicalName, 1)}
+                              title="Turunkan prioritas"
+                              aria-label={`Turunkan prioritas ${pack.canonicalName}`}
+                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleTogglePack(pack)}
+                          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
+                            pack.enabled
+                              ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20'
+                              : 'bg-white/[0.04] border-white/12 text-zinc-300 hover:text-white hover:bg-white/[0.1]'
+                          }`}
+                        >
+                          <Power className="w-3 h-3" aria-hidden="true" />
+                          <span>{pack.enabled ? 'Aktif' : 'Nonaktif'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDeletePack(pack)}
+                          title="Hapus resource pack"
+                          aria-label={`Hapus ${pack.canonicalName}`}
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-zinc-400 hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 
               {packBackups.length > 0 && (
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <h3 className="text-xs font-semibold text-slate-300">Riwayat Backup Resource Pack</h3>
-                  <div className="space-y-1.5">
+                <div className="border-t border-white/[0.08] bg-black/20">
+                  <div className="px-5 py-2.5 text-[11px] font-semibold text-zinc-400 border-b border-white/[0.06]">
+                    Riwayat Backup Resource Pack ({packBackups.length})
+                  </div>
+                  <div className="divide-y divide-white/[0.06]">
                     {packBackups.map((bk) => (
                       <div
                         key={bk.fileName}
-                        className="flex items-center justify-between gap-3 text-xs bg-[#0b0f17] border border-slate-800 rounded px-3 py-2"
+                        className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.02]"
                       >
                         <div className="min-w-0">
-                          <span className="font-mono text-slate-200 truncate block">{bk.fileName}</span>
-                          <span className="text-slate-500">
+                          <div className="font-mono text-zinc-200 truncate">{bk.fileName}</div>
+                          <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                             {bk.itemCount} pack · {formatBytes(bk.sizeBytes)}
-                          </span>
+                          </div>
                         </div>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleRestorePackBackup(bk.fileName)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 text-slate-200 hover:border-emerald-400 cursor-pointer shrink-0"
+                          className="h-7 px-2.5 rounded-lg border border-white/12 bg-white/[0.05] hover:bg-orange-500/20 hover:border-orange-500/40 text-xs text-zinc-200 hover:text-amber-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
                         >
-                          <RotateCcw className="w-3 h-3" /> Pulihkan
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Pulihkan</span>
                         </button>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-            </div>
+            </section>
           </div>
 
-          {/* Search Official Resource Packs */}
+          {/* Right: Official Browser */}
           <div className="xl:col-span-5">
             <RemoteBrowserPanel
               kind="resourcepack"
@@ -817,29 +973,30 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         </div>
       )}
 
+      {/* SHADERS SECTION */}
       {subTab === 'shaders' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* Left: Compatibility + Installed Shaders + Global Config */}
           <div className="xl:col-span-7 space-y-5">
-            {/* Honest Compatibility Checker */}
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
+            {/* Compatibility Checker */}
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-100">Pemeriksaan Kompatibilitas Shader</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Evaluasi jujur berdasarkan Minecraft version, shader loader (Iris/Sodium/OptiFine), renderer, dan GPU.
+                  <h2 className="text-sm font-semibold text-white">Kompatibilitas Shader</h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Evaluasi jujur berdasarkan versi Minecraft, loader Iris/OptiFine, renderer, dan profil GPU.
                   </p>
                 </div>
-                {baselineCompat && renderCompatBadge(baselineCompat.status)}
+                {baselineCompat && renderCompatInline(baselineCompat.status)}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-slate-400">Renderer</span>
+                <label className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-zinc-400 block">Renderer</span>
                   <select
                     value={rendererId}
                     onChange={(e) => setRendererId(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-zinc-100 cursor-pointer"
                   >
                     {RENDERER_CHOICES.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -848,12 +1005,12 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                     ))}
                   </select>
                 </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-slate-400">Profil GPU</span>
+                <label className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-zinc-400 block">Profil GPU</span>
                   <select
                     value={gpuProfileId}
                     onChange={(e) => setGpuProfileId(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-zinc-100 cursor-pointer"
                   >
                     {GPU_PROFILE_CHOICES.map((g) => (
                       <option key={g.id} value={g.id}>
@@ -865,80 +1022,99 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
               </div>
 
               {baselineCompat && (
-                <div className="bg-[#0b0f17] border border-slate-800 rounded-md p-3.5 space-y-2 text-xs">
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-300">
-                    <span>MC: <strong className="text-slate-100">{baselineCompat.mcVersion}</strong></span>
-                    <span>Loader: <strong className="text-slate-100">{baselineCompat.detectedLoaderLabel}</strong></span>
-                    <span>Renderer: <strong className="text-slate-100">{baselineCompat.rendererLabel}</strong></span>
-                    <span>GPU: <strong className="text-slate-100">{baselineCompat.glesVersion}</strong></span>
-                    <span>Vulkan: <strong className="text-slate-100">{baselineCompat.vulkanSupported ? 'Ya' : 'Tidak'}</strong></span>
+                <div className="rounded-xl bg-black/30 border border-white/[0.08] p-3.5 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-zinc-400 font-mono text-[11px]">
+                    <span>MC <strong className="text-zinc-100 font-semibold">{baselineCompat.mcVersion}</strong></span>
+                    <span>Loader <strong className="text-zinc-100 font-semibold">{baselineCompat.detectedLoaderLabel}</strong></span>
+                    <span>Renderer <strong className="text-zinc-100 font-semibold">{baselineCompat.rendererLabel}</strong></span>
+                    <span>GPU <strong className="text-zinc-100 font-semibold">{baselineCompat.glesVersion}</strong></span>
+                    <span>Vulkan <strong className="text-zinc-100 font-semibold">{baselineCompat.vulkanSupported ? 'Ya' : 'Tidak'}</strong></span>
                   </div>
-                  <ul className="space-y-1 text-slate-400 list-disc pl-4">
+                  <ul className="space-y-1 text-zinc-300/90 list-disc pl-4 leading-relaxed">
                     {baselineCompat.notes.map((n, i) => (
                       <li key={i}>{n}</li>
                     ))}
                   </ul>
-                  <p className="text-[11px] text-amber-300/90 pt-1 border-t border-slate-800">
+                  <p className="text-[11px] text-amber-200/90 pt-2 border-t border-white/[0.08] leading-relaxed">
                     {baselineCompat.disclaimer}
                   </p>
                 </div>
               )}
-            </div>
+            </section>
 
             {/* Installed Shader Packs */}
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-100">Shader Packs Terpasang</h2>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5 break-all">
-                    {shaderConfig?.irisPropertiesPath || `${activeInstance?.gameDir || ''}/config/iris.properties`}
+                  <h2 className="text-sm font-semibold text-white">Shader Packs Terpasang</h2>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Pilih profil kualitas atau atur konfigurasi <span className="font-mono text-zinc-300">.zip.txt</span> per shader.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => shaderInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#04130d] bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 rounded-md cursor-pointer"
+                    className="xora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
-                    <Upload className="w-3.5 h-3.5" /> Import Shader .zip
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Import .zip</span>
                   </button>
                   <button
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => void handleBackupShaders()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 hover:border-slate-500 rounded-md cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
-                    <Archive className="w-3.5 h-3.5" /> Backup
+                    <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Backup</span>
                   </button>
                 </div>
               </div>
 
               {shaders.length === 0 ? (
-                <div className="border border-dashed border-slate-700 rounded-lg p-8 text-center text-xs text-slate-400">
-                  Belum ada shader `.zip` di folder `shaderpacks/` instance ini.
+                <div className="px-6 py-12 text-center space-y-3">
+                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400">
+                    <Sparkles className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-zinc-200">Belum ada shader pack</p>
+                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                      Import file <span className="font-mono text-zinc-200">.zip</span> ke folder <span className="font-mono text-zinc-200">shaderpacks/</span> atau unduh dari panel kanan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || !activeInstance}
+                    onClick={() => shaderInputRef.current?.click()}
+                    className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Import Shader .zip</span>
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-white/[0.07]">
                   {shaders.map((sh) => (
                     <div
                       key={sh.fileName}
-                      className={`p-4 rounded-lg bg-[#0b0f17] border space-y-3 ${
-                        sh.active ? 'border-emerald-500/50' : 'border-slate-800'
+                      className={`p-5 space-y-3 transition-colors ${
+                        sh.active ? 'bg-orange-500/[0.055]' : 'hover:bg-white/[0.02]'
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-semibold text-slate-100 truncate">{sh.canonicalName}</span>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                            <span className="text-sm font-semibold text-white truncate">{sh.canonicalName}</span>
                             {sh.active && (
-                              <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                                Aktif di Game
+                              <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
+                                · Aktif di Game
                               </span>
                             )}
-                            {renderCompatBadge(sh.compatibility.status)}
+                            {renderCompatInline(sh.compatibility.status)}
                           </div>
-                          <p className="text-[11px] font-mono text-slate-400">
+                          <p className="text-[11px] font-mono tabular-nums text-zinc-400">
                             {formatBytes(sh.sizeBytes)} · vsh:{sh.stageCounts.vsh} fsh:{sh.stageCounts.fsh} gsh:{sh.stageCounts.gsh} csh:{sh.stageCounts.csh}
                             {sh.activeProfile ? ` · Profil: ${sh.activeProfile}` : ''}
                           </p>
@@ -949,13 +1125,14 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             type="button"
                             disabled={busy}
                             onClick={() => void handleActivateShader(sh.fileName, !sh.active)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border cursor-pointer ${
+                            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
                               sh.active
-                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                : 'bg-slate-800 border-slate-700 text-slate-200 hover:border-emerald-400'
+                                ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20'
+                                : 'bg-white/[0.05] border-white/12 text-zinc-200 hover:border-orange-500/40 hover:text-amber-200'
                             }`}
                           >
-                            <Power className="w-3 h-3" /> {sh.active ? 'Nonaktifkan' : 'Aktifkan'}
+                            <Power className="w-3 h-3" aria-hidden="true" />
+                            <span>{sh.active ? 'Nonaktifkan' : 'Aktifkan'}</span>
                           </button>
                           <button
                             type="button"
@@ -967,35 +1144,42 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                                 setOverrideDraft({ ...sh.currentOverrides });
                               }
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
+                              editingShader === sh.fileName
+                                ? 'bg-orange-500/20 border-orange-500/40 text-amber-200'
+                                : 'bg-white/[0.04] border-white/12 text-zinc-300 hover:text-white hover:bg-white/[0.1]'
+                            }`}
                           >
-                            <Settings2 className="w-3 h-3" /> Konfigurasi
+                            <Settings2 className="w-3 h-3" aria-hidden="true" />
+                            <span>Konfigurasi</span>
                           </button>
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeleteShader(sh)}
-                            className="p-1.5 rounded border border-red-500/30 text-red-300 hover:bg-red-500/15 cursor-pointer"
+                            title="Hapus shader"
+                            aria-label={`Hapus ${sh.canonicalName}`}
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-zinc-400 hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
 
-                      {/* Shader Profiles from shaders.properties */}
+                      {/* Shader Profiles */}
                       {sh.profiles.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
-                          <span className="text-[11px] text-slate-400 mr-1">Profil:</span>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.07]">
+                          <span className="text-[11px] text-zinc-400 mr-1">Profil:</span>
                           {sh.profiles.map((prof) => (
                             <button
                               key={prof.name}
                               type="button"
                               disabled={busy}
                               onClick={() => void handleApplyProfile(sh, prof.name)}
-                              className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer ${
+                              className={`h-6 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer whitespace-nowrap transition-colors ${
                                 sh.activeProfile === prof.name
-                                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                  ? 'bg-[#e85d00] border-orange-400/50 text-white'
+                                  : 'bg-black/30 border-white/12 text-zinc-300 hover:border-white/25 hover:text-white'
                               }`}
                             >
                               {prof.name}
@@ -1006,36 +1190,38 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
                       {/* Per-shader .zip.txt Configuration Editor */}
                       {editingShader === sh.fileName && (
-                        <div className="pt-3 border-t border-slate-800 space-y-3">
-                          <p className="text-[11px] font-mono text-slate-400">
+                        <div className="rounded-xl bg-black/30 border border-white/10 p-3.5 space-y-3">
+                          <p className="text-[11px] font-mono text-zinc-400 truncate">
                             {sh.configFilePath}
                           </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {Object.entries(overrideDraft).map(([k, v]) => (
-                              <div key={k} className="flex items-center gap-1.5">
-                                <span className="text-[11px] font-mono text-slate-300 truncate flex-1">{k}</span>
-                                <input
-                                  value={v}
-                                  onChange={(e) =>
-                                    setOverrideDraft((prev) => ({ ...prev, [k]: e.target.value }))
-                                  }
-                                  className="w-24 bg-[#111827] border border-slate-700 rounded px-2 py-1 text-[11px] font-mono text-slate-100"
-                                />
-                              </div>
-                            ))}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
+                          {Object.keys(overrideDraft).length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {Object.entries(overrideDraft).map(([k, v]) => (
+                                <div key={k} className="flex items-center gap-2">
+                                  <span className="text-[11px] font-mono text-zinc-300 truncate flex-1">{k}</span>
+                                  <input
+                                    value={v}
+                                    onChange={(e) =>
+                                      setOverrideDraft((prev) => ({ ...prev, [k]: e.target.value }))
+                                    }
+                                    className="w-24 h-7 bg-black/45 border border-white/12 rounded-lg px-2 text-[11px] font-mono text-zinc-100"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
                             <input
                               placeholder="Kunci (mis. SHADOW_MAP_RESOLUTION)"
                               value={newOverrideKey}
                               onChange={(e) => setNewOverrideKey(e.target.value)}
-                              className="flex-1 min-w-[160px] bg-[#111827] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100"
+                              className="flex-1 min-w-[160px] h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500"
                             />
                             <input
                               placeholder="Nilai"
                               value={newOverrideVal}
                               onChange={(e) => setNewOverrideVal(e.target.value)}
-                              className="w-28 bg-[#111827] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100"
+                              className="w-28 h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500"
                             />
                             <button
                               type="button"
@@ -1048,7 +1234,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                                 setNewOverrideKey('');
                                 setNewOverrideVal('');
                               }}
-                              className="px-2.5 py-1 text-xs border border-slate-700 text-slate-200 rounded cursor-pointer"
+                              className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
                             >
                               Tambah
                             </button>
@@ -1056,7 +1242,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                               type="button"
                               disabled={busy}
                               onClick={() => void handleSaveShaderOverrides(sh.fileName)}
-                              className="px-3 py-1 text-xs font-semibold bg-emerald-400 text-[#04130d] rounded cursor-pointer"
+                              className="xora-btn-primary h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
                             >
                               Simpan .txt
                             </button>
@@ -1067,18 +1253,18 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                   ))}
                 </div>
               )}
-            </div>
+            </section>
 
             {/* Global Iris & OptiFine Config */}
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
-              <div className="flex items-center justify-between gap-3">
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-100">
+                  <h3 className="text-sm font-semibold text-white">
                     Konfigurasi Standar Iris &amp; OptiFine
                   </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Disimpan langsung ke <span className="font-mono">config/iris.properties</span> dan{' '}
-                    <span className="font-mono">optionsshaders.txt</span>.
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Ditulis ke <span className="font-mono text-zinc-300">config/iris.properties</span> dan{' '}
+                    <span className="font-mono text-zinc-300">optionsshaders.txt</span>.
                   </p>
                 </div>
                 <button
@@ -1090,61 +1276,61 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                       Boolean(shaderConfig?.shadersEnabled && shaderConfig?.activeShader)
                     )
                   }
-                  className="px-3 py-1.5 text-xs font-semibold bg-emerald-400 text-[#04130d] rounded-md cursor-pointer"
+                  className="xora-btn-primary h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
                 >
                   Simpan Konfigurasi
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <label className="space-y-1">
-                  <span className="text-slate-400">Iris Shadow Distance</span>
+                <label className="space-y-1.5">
+                  <span className="text-zinc-400 block">Iris Shadow Distance</span>
                   <input
                     type="number"
                     min={2}
                     max={32}
                     value={maxShadowDist}
                     onChange={(e) => setMaxShadowDist(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-slate-400">OptiFine shadowResMul</span>
+                <label className="space-y-1.5">
+                  <span className="text-zinc-400 block">OptiFine shadowResMul</span>
                   <input
                     value={shadowResMul}
                     onChange={(e) => setShadowResMul(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-slate-400">OptiFine renderResMul</span>
+                <label className="space-y-1.5">
+                  <span className="text-zinc-400 block">OptiFine renderResMul</span>
                   <input
                     value={renderResMul}
                     onChange={(e) => setRenderResMul(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
                   />
                 </label>
               </div>
-              <div className="flex flex-wrap items-center gap-5 text-xs text-slate-300">
+              <div className="flex flex-wrap items-center gap-6 pt-1 text-xs text-zinc-200">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={normalMap}
                     onChange={(e) => setNormalMap(e.target.checked)}
-                    className="accent-emerald-400"
+                    className="accent-orange-500 w-3.5 h-3.5"
                   />
-                  normalMapEnabled
+                  <span className="font-mono text-[11px]">normalMapEnabled</span>
                 </label>
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={specularMap}
                     onChange={(e) => setSpecularMap(e.target.checked)}
-                    className="accent-emerald-400"
+                    className="accent-orange-500 w-3.5 h-3.5"
                   />
-                  specularMapEnabled
+                  <span className="font-mono text-[11px]">specularMapEnabled</span>
                 </label>
               </div>
-            </div>
+            </section>
           </div>
 
           {/* Right: Search Official Shaders + Official Author Links */}
@@ -1167,28 +1353,32 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
               onInstall={handleInstallRemote}
             />
 
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-slate-100">Sumber Resmi Pembuat Shader</h3>
-              <div className="space-y-2">
-                {officialSources.map((src) => (
-                  <a
-                    key={src.id}
-                    href={src.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-start justify-between gap-3 p-3 rounded-md bg-[#0b0f17] border border-slate-800 hover:border-slate-600 transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-slate-100">
-                        {src.name} <span className="text-slate-500">· {src.author}</span>
+            {officialSources.length > 0 && (
+              <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-white/[0.08]">
+                  <h3 className="text-sm font-semibold text-white">Sumber Resmi Pembuat Shader</h3>
+                </div>
+                <div className="divide-y divide-white/[0.07]">
+                  {officialSources.map((src) => (
+                    <a
+                      key={src.id}
+                      href={src.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-start justify-between gap-3 px-5 py-3 hover:bg-white/[0.04] transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-zinc-100">
+                          {src.name} <span className="text-zinc-500 font-normal">· {src.author}</span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">{src.note}</p>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{src.note}</p>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                  </a>
-                ))}
-              </div>
-            </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-amber-300/80 shrink-0 mt-0.5" aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}
@@ -1231,71 +1421,103 @@ function RemoteBrowserPanel({
   onExpandVersions,
   onInstall,
 }: RemoteBrowserPanelProps) {
+  const [failedIcons, setFailedIcons] = useState<Record<string, boolean>>({});
+
   return (
-    <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-slate-100">
-          Cari {kind === 'shader' ? 'Shader' : 'Resource Pack'} Resmi
-        </h2>
-        <div className="inline-flex rounded border border-slate-700 bg-[#0b0f17] p-0.5 text-[11px]">
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+      <div className="p-5 border-b border-white/[0.08] space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white">
+            Cari {kind === 'shader' ? 'Shader' : 'Resource Pack'} Resmi
+          </h2>
+          <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/35 p-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSource('modrinth')}
+              className={`h-6 px-2.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                source === 'modrinth' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Modrinth
+            </button>
+            <button
+              type="button"
+              onClick={() => setSource('curseforge')}
+              className={`h-6 px-2.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                source === 'curseforge' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              CurseForge
+            </button>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') onSearch();
+              }}
+              placeholder={kind === 'shader' ? 'complementary, bsl, bliss...' : 'faithful, fresh animations...'}
+              className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-zinc-100 placeholder:text-zinc-500"
+            />
+          </div>
           <button
             type="button"
-            onClick={() => setSource('modrinth')}
-            className={`px-2.5 py-1 rounded cursor-pointer ${
-              source === 'modrinth' ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-slate-300'
-            }`}
+            disabled={searching}
+            onClick={onSearch}
+            className="xora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            Modrinth
-          </button>
-          <button
-            type="button"
-            onClick={() => setSource('curseforge')}
-            className={`px-2.5 py-1 rounded cursor-pointer ${
-              source === 'curseforge' ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-slate-300'
-            }`}
-          >
-            CurseForge
+            {searching ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>{searching ? 'Cari...' : 'Cari'}</span>
           </button>
         </div>
+
+        {searchError && (
+          <div className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/35 rounded-xl px-3.5 py-2.5">
+            {searchError}
+          </div>
+        )}
       </div>
 
-      <div className="flex gap-2">
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') onSearch();
-          }}
-          placeholder={kind === 'shader' ? 'Cari complementary, bsl, bliss...' : 'Cari faithful, fresh animations...'}
-          className="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-400"
-        />
-        <button
-          type="button"
-          disabled={searching}
-          onClick={onSearch}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-[#04130d] rounded-md cursor-pointer"
-        >
-          <Search className="w-3.5 h-3.5" /> {searching ? 'Mencari...' : 'Cari'}
-        </button>
-      </div>
-
-      {searchError && (
-        <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-md p-3">
-          {searchError}
+      {searchResults.length === 0 && !searching && !searchError ? (
+        <div className="px-5 py-8 text-center text-xs text-zinc-400">
+          Ketik nama {kind === 'shader' ? 'shader' : 'resource pack'} lalu tekan <span className="text-zinc-200 font-medium">Cari</span> untuk menjelajahi katalog resmi ({source === 'modrinth' ? 'Modrinth' : 'CurseForge'}).
         </div>
-      )}
-
-      {searchResults.length > 0 && (
-        <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+      ) : (
+        <div className="divide-y divide-white/[0.07] max-h-[540px] overflow-y-auto xora-scroll">
           {searchResults.map((item) => {
             const versions = versionsByProject[item.projectId] || [];
+            const iconKey = `${item.source}-${item.projectId}`;
             return (
-              <div key={`${item.source}-${item.projectId}`} className="bg-[#0b0f17] border border-slate-800 rounded-md p-3 space-y-2">
+              <div key={iconKey} className="p-4 space-y-2.5 hover:bg-white/[0.02] transition-colors">
                 <div className="flex items-start gap-3">
-                  {item.iconUrl ? (
-                    <img src={item.iconUrl} alt={item.name} className="w-10 h-10 rounded object-cover shrink-0 bg-slate-900" />
+                  {item.iconUrl && !failedIcons[iconKey] ? (
+                    <img
+                      src={item.iconUrl}
+                      alt={item.name}
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedIcons((prev) => ({ ...prev, [iconKey]: true }))}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 bg-black/40 border border-white/10"
+                    />
                   ) : (
-                    <div className="w-10 h-10 rounded bg-slate-900 border border-slate-800 shrink-0" />
+                    <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center shrink-0 text-zinc-500">
+                      {kind === 'shader' ? (
+                        <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <ImageIcon className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </div>
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
@@ -1303,25 +1525,28 @@ function RemoteBrowserPanel({
                         href={item.projectUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-xs font-semibold text-slate-100 hover:text-emerald-300 truncate"
+                        className="text-xs font-semibold text-white hover:text-amber-200 truncate transition-colors"
                       >
                         {item.name}
                       </a>
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                        {item.downloads.toLocaleString()} dl
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-500 shrink-0">
+                        {item.downloads.toLocaleString('id-ID')} dl
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400">oleh {item.developer}</p>
-                    <p className="text-[11px] text-slate-500 line-clamp-2 mt-0.5">{item.description}</p>
+                    <p className="text-[11px] text-zinc-400">oleh {item.developer}</p>
+                    <p className="text-[11px] text-zinc-400/80 line-clamp-2 mt-0.5 leading-relaxed">
+                      {item.description}
+                    </p>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[10px] text-slate-500 font-mono">MC {mcVersion}</span>
+
+                <div className="flex items-center justify-between gap-2 pl-13">
+                  <span className="text-[11px] text-zinc-500 font-mono">MC {mcVersion}</span>
                   {item.source === 'modrinth' ? (
                     <button
                       type="button"
                       onClick={() => onExpandVersions(item)}
-                      className="text-[11px] font-medium text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                      className="text-xs font-medium text-amber-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
                     >
                       {expandedId === item.projectId ? 'Tutup Versi' : 'Pilih Versi'}
                     </button>
@@ -1330,25 +1555,30 @@ function RemoteBrowserPanel({
                       href={item.projectUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-emerald-300"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 whitespace-nowrap"
                     >
-                      Buka CurseForge <ExternalLink className="w-3 h-3" />
+                      <span>Buka CurseForge</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
                     </a>
                   )}
                 </div>
+
                 {expandedId === item.projectId && (
-                  <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="rounded-xl bg-black/30 border border-white/10 divide-y divide-white/[0.06] overflow-hidden">
                     {versions.length === 0 ? (
-                      <p className="text-[11px] text-slate-500">Memuat versi untuk MC {mcVersion}...</p>
+                      <div className="px-3 py-2.5 flex items-center gap-2 text-[11px] text-zinc-400">
+                        <Loader2 className="w-3 h-3 animate-spin text-amber-300" aria-hidden="true" />
+                        <span>Memuat versi untuk MC {mcVersion}…</span>
+                      </div>
                     ) : (
                       versions.slice(0, 5).map((ver) => (
                         <div
                           key={ver.versionId}
-                          className="flex items-center justify-between gap-2 text-[11px] bg-[#111827] border border-slate-800 rounded px-2.5 py-1.5"
+                          className="flex items-center justify-between gap-2 text-[11px] px-3 py-2"
                         >
                           <div className="min-w-0">
-                            <div className="text-slate-200 font-medium truncate">{ver.versionNumber}</div>
-                            <div className="text-slate-500 font-mono truncate">
+                            <div className="text-zinc-100 font-medium truncate">{ver.versionNumber}</div>
+                            <div className="text-zinc-500 font-mono tabular-nums truncate">
                               {ver.fileName} · {formatBytes(ver.sizeBytes)}
                             </div>
                           </div>
@@ -1356,9 +1586,10 @@ function RemoteBrowserPanel({
                             type="button"
                             disabled={busy}
                             onClick={() => onInstall(kind, ver)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-emerald-400 text-[#04130d] rounded cursor-pointer shrink-0"
+                            className="xora-btn-primary h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap"
                           >
-                            <Download className="w-3 h-3" /> Pasang
+                            <Download className="w-3 h-3" aria-hidden="true" />
+                            <span>Pasang</span>
                           </button>
                         </div>
                       ))
@@ -1370,6 +1601,6 @@ function RemoteBrowserPanel({
           })}
         </div>
       )}
-    </div>
+    </section>
   );
 }

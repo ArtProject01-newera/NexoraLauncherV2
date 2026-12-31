@@ -279,7 +279,7 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
 
         binding.setupOverlay.tvSetupHeaderSummary.text =
-            "${snapshot.installedRequiredCount}/${snapshot.totalRequiredCount} wajib terpasang · Java ${compat.requiredJavaMajor} · MC ${compat.mcVersion}"
+            "${snapshot.installedRequiredCount}/${snapshot.totalRequiredCount} wajib terpasang · Java ${compat.requiredJavaMajor}"
 
         val onlineText = if (compat.internetConnected) "Terhubung" else "Offline"
         binding.setupOverlay.tvSetupCompatInfo.text =
@@ -376,7 +376,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val reqTag = if (comp.required) " · WAJIB" else ""
+        val reqTag = if (comp.required && comp.id != "java21") " · WAJIB" else ""
         val title = TextView(this).apply {
             text = "${comp.name}${if (isOk) " ✓" else ""}"
             setTextColor(Color.WHITE)
