@@ -306,10 +306,19 @@
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
+            <!-- Subtle separator below header title -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_gravity="top"
+                android:layout_marginTop="60dp"
+                android:background="#22FFFFFF" />
+
             <ScrollView
                 android:id="@+id/panelMenuScroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:layout_marginTop="62dp"
                 android:fillViewport="true">
 
                 <LinearLayout
@@ -318,7 +327,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingStart="14dp"
-                    android:paddingTop="68dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
                     android:paddingBottom="14dp">
 
@@ -451,6 +460,7 @@
                 android:id="@+id/panelVersionsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:layout_marginTop="62dp"
                 android:visibility="gone">
 
                 <LinearLayout
@@ -458,7 +468,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingStart="14dp"
-                    android:paddingTop="68dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
                     android:paddingBottom="14dp">
 

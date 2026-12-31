@@ -170,19 +170,37 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            val app = application as NexoraApplication
             lifecycleScope.launch {
-                val bmp = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)
+                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: return@runCatching Pair<Bitmap?, String?>(null, "File skin tidak bisa dibaca, pilih PNG lain")
+                        val opts = BitmapFactory.Options().apply {
+                            inScaled = false
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
                         }
-                    }.getOrNull()
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                            ?: return@runCatching Pair<Bitmap?, String?>(null, "Format file harus gambar PNG yang valid")
+                        val validRatio = bmp.width >= 64 && (bmp.height == bmp.width || bmp.height * 2 == bmp.width)
+                        if (!validRatio) {
+                            return@runCatching Pair<Bitmap?, String?>(null, "Ukuran PNG tidak sesuai (gunakan 64×64 atau 64×32)")
+                        }
+                        val outFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeBytes(bytes)
+                        Pair(bmp, null)
+                    }.getOrElse {
+                        Pair(null, "File skin tidak bisa dibaca, pilih PNG lain")
+                    }
                 }
+                val (bmp, err) = result
                 if (bmp != null) {
                     binding.accDrawer.xoraSkinPreview.setSkinBitmap(bmp)
-                    showToast("Skin berhasil dimuat")
+                    binding.accDrawer.btnAccResetSkin.visibility = View.VISIBLE
+                    showToast("Skin PNG (${bmp.width}×${bmp.height}) diterapkan")
                 } else {
-                    showToast("File skin tidak bisa dibaca, pilih PNG lain")
+                    showToast(err ?: "File skin tidak bisa dibaca, pilih PNG lain")
                 }
             }
         }
@@ -205,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         loadLocalPreferences()
         setupSpinners()
         bindControls(app)
+        loadSavedCustomSkin(app)
         observeState()
         observeDownloadFirstQueue()
 
@@ -969,6 +988,28 @@ class MainActivity : AppCompatActivity() {
         return total
     }
 
+    private fun loadSavedCustomSkin(app: NexoraApplication) {
+        lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                val savedFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+                if (!savedFile.exists()) return@withContext null
+                runCatching {
+                    val opts = BitmapFactory.Options().apply {
+                        inScaled = false
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    BitmapFactory.decodeFile(savedFile.absolutePath, opts)
+                }.getOrNull()
+            }
+            if (bmp != null) {
+                binding.accDrawer.xoraSkinPreview.setSkinBitmap(bmp)
+                binding.accDrawer.btnAccResetSkin.visibility = View.VISIBLE
+            } else {
+                binding.accDrawer.btnAccResetSkin.visibility = View.GONE
+            }
+        }
+    }
+
     private fun updateChipUsername(name: String) {
         val clean = name.trim().ifBlank { "Player" }
         binding.tvChipUsername.text = clean
@@ -1221,6 +1262,13 @@ class MainActivity : AppCompatActivity() {
         }
         binding.accDrawer.btnAccImportSkin.setOnClickListener {
             pickSkinLauncher.launch(arrayOf("image/png"))
+        }
+        binding.accDrawer.btnAccResetSkin.setOnClickListener {
+            val savedFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+            if (savedFile.exists()) savedFile.delete()
+            binding.accDrawer.xoraSkinPreview.setSkinBitmap(null)
+            binding.accDrawer.btnAccResetSkin.visibility = View.GONE
+            showToast("Skin dikembalikan ke Steve resmi")
         }
         binding.accDrawer.btnAccApply.setOnClickListener {
             val newName = binding.accDrawer.etAccUsername.text?.toString()?.trim().orEmpty().ifBlank { "Player" }
@@ -1829,6 +1877,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Animated panel title (#ptitle): left-aligned in SET/VER, slides next to left gear in DASH
+        binding.tvPanelTitle.text = if (state == StageState.VER) {
+            "Versi"
+        } else {
+            getString(R.string.xora_settings_title)
+        }
         val titleTargetX = when (state) {
             StageState.DASH -> gearSize + 16f * dp
             else -> 16f * dp

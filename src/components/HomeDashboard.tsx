@@ -45,10 +45,9 @@ import type {
 import {
   ACCENT_OPTIONS,
   BANNER_OPTIONS,
-  drawDefaultSkin,
-  drawSkinFromDataUrl,
   getBannerUrl,
 } from './NexoraUI';
+import { SkinViewer3D } from './SkinViewer3D';
 import { XoraBrowsePane } from './XoraBrowsePane';
 import { XoraSetupOverlay } from './XoraSetupOverlay';
 import { VersionLoaderSelectorModal } from './VersionLoaderSelectorModal';
@@ -592,12 +591,14 @@ export function HomeDashboard({
   const [profileSaving, setProfileSaving] = useState(false);
   const [skinDataUrl, setSkinDataUrl] = useState<string | null>(() => {
     try {
-      return window.localStorage.getItem(SKIN_DATA_STORAGE_KEY);
+      return (
+        window.localStorage.getItem('nexora_skin_data_v1') ||
+        window.localStorage.getItem(SKIN_DATA_STORAGE_KEY)
+      );
     } catch {
       return null;
     }
   });
-  const skinCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Add-account & export/import/gamepad modal state (real Microsoft OAuth, real Offline, real settings JSON)
   const [modalMode, setModalMode] = useState<
@@ -752,16 +753,6 @@ export function HomeDashboard({
       setOverlaySubPage(activePage);
     }
   }, [activePage]);
-
-  useEffect(() => {
-    const canvas = skinCanvasRef.current;
-    if (!canvas) return;
-    if (skinDataUrl) {
-      drawSkinFromDataUrl(canvas, skinDataUrl, () => drawDefaultSkin(canvas));
-    } else {
-      drawDefaultSkin(canvas);
-    }
-  }, [skinDataUrl, accView, viewState]);
 
   useEffect(() => {
     if (setupInitialCheckDone.current) return;
@@ -1074,6 +1065,11 @@ export function HomeDashboard({
   const handleSkinUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.png') && file.type !== 'image/png') {
+      showToast('Format skin harus berupa file PNG (.png)');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : null;
@@ -1081,13 +1077,26 @@ export function HomeDashboard({
         showToast('File skin tidak bisa dibaca, pilih PNG lain');
         return;
       }
-      setSkinDataUrl(result);
-      try {
-        window.localStorage.setItem(SKIN_DATA_STORAGE_KEY, result);
-      } catch {
-        // ignore quota errors
-      }
-      showToast('Skin berhasil dimuat');
+      const probe = new window.Image();
+      probe.onload = () => {
+        const w = probe.naturalWidth || probe.width;
+        const h = probe.naturalHeight || probe.height;
+        const validRatio = w >= 64 && (h === w || h * 2 === w);
+        if (!validRatio) {
+          showToast('Ukuran PNG tidak sesuai (gunakan 64×64, 64×32, atau rasio 1:1 / 2:1)');
+          return;
+        }
+        setSkinDataUrl(result);
+        try {
+          window.localStorage.setItem('nexora_skin_data_v1', result);
+          window.localStorage.setItem(SKIN_DATA_STORAGE_KEY, result);
+        } catch {
+          // ignore quota errors
+        }
+        showToast(`Skin PNG (${w}×${h}) berhasil diterapkan`);
+      };
+      probe.onerror = () => showToast('File skin tidak bisa dibaca, pilih PNG lain');
+      probe.src = result;
     };
     reader.onerror = () => showToast('File skin tidak bisa dibaca, pilih PNG lain');
     reader.readAsDataURL(file);
@@ -1097,6 +1106,7 @@ export function HomeDashboard({
   const handleResetSkinToSteve = () => {
     setSkinDataUrl(null);
     try {
+      window.localStorage.removeItem('nexora_skin_data_v1');
       window.localStorage.removeItem(SKIN_DATA_STORAGE_KEY);
     } catch {
       // ignore storage errors
@@ -1421,13 +1431,15 @@ export function HomeDashboard({
           {accView === 'char' && (
             <div className="flex flex-col gap-2.5 flex-1 min-h-0">
               <div className="relative flex-1 min-h-0 flex">
-                <canvas
-                  ref={skinCanvasRef}
-                  width={16}
-                  height={32}
-                  className="xora-skin-canvas"
-                  aria-label={skinDataUrl ? 'Pratinjau skin karakter kustom' : 'Pratinjau skin resmi Steve'}
+                <SkinViewer3D
+                  skinSrc={skinDataUrl}
+                  slim={accPrefs.skinModel === 'Ramping'}
+                  ariaLabel={skinDataUrl ? 'Pratinjau skin karakter PNG 3D' : 'Pratinjau skin resmi Steve 3D'}
+                  onError={() => showToast('Skin PNG tidak valid, kembali ke Steve')}
                 />
+                <span className="pointer-events-none absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-black/45 text-[10px] text-white/60">
+                  Geser untuk putar
+                </span>
                 {skinDataUrl && (
                   <button
                     type="button"
@@ -1617,8 +1629,10 @@ export function HomeDashboard({
 
         {/* Expanding Glass Menu / Version Picker Panel */}
         <aside className="xora-panel xora-morph" aria-label="Panel menu launcher">
-          <span className="xora-ptitle">Pengaturan</span>
-          <nav className="h-full overflow-y-auto xora-scroll pt-[80px] pb-4 px-4 flex flex-col gap-2.5">
+          <div className="xora-panel-head">
+            <span className="xora-ptitle">{viewState === 'ver' ? 'Versi' : 'Pengaturan'}</span>
+          </div>
+          <nav className="flex-1 min-h-0 overflow-y-auto xora-scroll pt-3 pb-4 px-4 flex flex-col gap-2.5">
             {viewState === 'ver' ? (
               <>
                 <button
