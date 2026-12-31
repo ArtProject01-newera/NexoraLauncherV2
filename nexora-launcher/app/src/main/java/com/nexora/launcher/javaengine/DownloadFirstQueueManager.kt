@@ -215,7 +215,8 @@ class DownloadFirstQueueManager private constructor(
             pendingOrder = queueOrder.toList()
             version = activeMcVersion
         }
-        if (!setupManager.isInternetCurrentlyAvailable()) {
+        val anyNeedsNetwork = pendingOrder.any { !setupManager.isComponentBundledOffline(it, version) }
+        if (anyNeedsNetwork && !setupManager.isInternetCurrentlyAvailable()) {
             pausedOffline = true
             pendingOrder.forEach { id ->
                 if (!setupManager.isComponentInstalledAndValid(id, version)) {
@@ -347,8 +348,8 @@ class DownloadFirstQueueManager private constructor(
                     continue
                 }
 
-                // Pause cleanly if connectivity drops (except purely local renderer check)
-                val needsNetwork = componentId != "renderer-deps"
+                // Pause cleanly if connectivity drops (except offline-bundled APK components & local renderer check)
+                val needsNetwork = !setupManager.isComponentBundledOffline(componentId, mcVersion)
                 if (needsNetwork && !setupManager.isInternetCurrentlyAvailable()) {
                     val remaining = synchronized(lock) { queueOrder.subList(idx, queueOrder.size).toList() }
                     pausedOffline = true

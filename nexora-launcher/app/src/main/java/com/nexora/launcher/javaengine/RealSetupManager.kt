@@ -146,7 +146,21 @@ class RealSetupManager(
     @Volatile private var queueActivePhaseOverride: String? = null
 
     @Volatile private var cachedCatalog: CachedCatalog? = null
+    @Volatile private var cachedOfflinePack: OfflinePackManifest? = null
+    @Volatile private var offlinePackLoaded: Boolean = false
     @Volatile private var stateJson: JSONObject = JSONObject()
+
+    private data class OfflineComponentBundle(
+        val version: String,
+        val sourceLabel: String,
+        val artifacts: List<SetupArtifact>,
+        val totalBytes: Long
+    )
+
+    private data class OfflinePackManifest(
+        val abi: String,
+        val components: Map<String, OfflineComponentBundle>
+    )
 
     private data class CatalogEntry(
         val id: String,
@@ -366,78 +380,124 @@ class RealSetupManager(
         val errors = mutableListOf<String>()
         val targetSuffix = if (abi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
 
-        // 1. Live Android OpenJDK builds from AngelAuraMC/angelauramc-openjdk-build
-        data class JreMeta(val version: String, val tag: String, val url: String, val size: Long, val sha256: String?, val error: String?)
+        val offlinePack = loadOfflinePack(abi)
+
+        // 1. Android OpenJDK builds — prefer bundled APK offline-pack first, fall back to AngelAuraMC API/releases
+        data class JreMeta(val version: String, val tag: String, val url: String, val size: Long, val sha256: String?, val sourceLabel: String, val error: String?)
         val jreMap = mutableMapOf<Int, JreMeta>()
-        runCatching {
-            val body = fetchText(
-                OPENJDK_RELEASES_API_URL,
-                "application/vnd.github+json"
-            )
-            val releases = JSONArray(body)
-            for (major in listOf(8, 17, 21, 25)) {
-                val assetName = "jre$major-$targetSuffix"
-                val preferredTag = "download_jre$major"
-                val orderedIndices = (0 until releases.length()).sortedByDescending { idx ->
-                    if (releases.getJSONObject(idx).optString("tag_name") == preferredTag) 1 else 0
-                }
-                var found: JreMeta? = null
-                for (i in orderedIndices) {
-                    val rel = releases.getJSONObject(i)
-                    val tag = rel.optString("tag_name")
-                    val published = rel.optString("published_at").take(10)
-                    val assets = rel.optJSONArray("assets") ?: continue
-                    for (j in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(j)
-                        if (asset.optString("name") == assetName) {
-                            val digestRaw = asset.optString("digest", "")
-                            val sha256 = if (digestRaw.startsWith("sha256:")) digestRaw.removePrefix("sha256:").lowercase() else null
-                            found = JreMeta(
-                                version = "OpenJDK $major ($abi${if (published.isNotBlank()) ", $published" else ""})",
-                                tag = tag,
-                                url = asset.getString("browser_download_url"),
-                                size = asset.optLong("size", 0L),
-                                sha256 = sha256,
-                                error = null
-                            )
-                            break
-                        }
-                    }
-                    if (found != null) break
-                }
-                if (found != null) {
-                    jreMap[major] = found
-                }
-            }
-        }.onFailure { err ->
-            errors.add("OpenJDK API: ${err.message}")
-        }
-        // Always fall back to canonical direct GitHub release URLs when API is unavailable or rate-limited
         for (major in listOf(8, 17, 21, 25)) {
-            if (!jreMap.containsKey(major)) {
-                val assetName = "jre$major-$targetSuffix"
-                val tag = "download_jre$major"
-                val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
+            val bundled = offlinePack?.components?.get("java$major")?.artifacts?.firstOrNull()
+            if (bundled != null) {
                 jreMap[major] = JreMeta(
-                    version = "OpenJDK $major ($abi)",
-                    tag = tag,
-                    url = directUrl,
-                    size = probeContentLength(directUrl),
-                    sha256 = null,
+                    version = offlinePack.components["java$major"]?.version ?: "OpenJDK $major ($abi, offline-pack)",
+                    tag = "offline-pack-jre$major",
+                    url = bundled.url,
+                    size = bundled.sizeBytes,
+                    sha256 = bundled.sha256,
+                    sourceLabel = "Bundled Offline (APK)",
                     error = null
                 )
             }
         }
+        val missingJreMajors = listOf(8, 17, 21, 25).filter { !jreMap.containsKey(it) }
+        if (missingJreMajors.isNotEmpty()) {
+            runCatching {
+                val body = fetchText(
+                    OPENJDK_RELEASES_API_URL,
+                    "application/vnd.github+json"
+                )
+                val releases = JSONArray(body)
+                for (major in missingJreMajors) {
+                    val assetName = "jre$major-$targetSuffix"
+                    val preferredTag = "download_jre$major"
+                    val orderedIndices = (0 until releases.length()).sortedByDescending { idx ->
+                        if (releases.getJSONObject(idx).optString("tag_name") == preferredTag) 1 else 0
+                    }
+                    var found: JreMeta? = null
+                    for (i in orderedIndices) {
+                        val rel = releases.getJSONObject(i)
+                        val tag = rel.optString("tag_name")
+                        val published = rel.optString("published_at").take(10)
+                        val assets = rel.optJSONArray("assets") ?: continue
+                        for (j in 0 until assets.length()) {
+                            val asset = assets.getJSONObject(j)
+                            if (asset.optString("name") == assetName) {
+                                val digestRaw = asset.optString("digest", "")
+                                val sha256 = if (digestRaw.startsWith("sha256:")) digestRaw.removePrefix("sha256:").lowercase() else null
+                                found = JreMeta(
+                                    version = "OpenJDK $major ($abi${if (published.isNotBlank()) ", $published" else ""})",
+                                    tag = tag,
+                                    url = asset.getString("browser_download_url"),
+                                    size = asset.optLong("size", 0L),
+                                    sha256 = sha256,
+                                    sourceLabel = "AngelAuraMC OpenJDK",
+                                    error = null
+                                )
+                                break
+                            }
+                        }
+                        if (found != null) break
+                    }
+                    if (found != null) {
+                        jreMap[major] = found
+                    }
+                }
+            }.onFailure { err ->
+                errors.add("OpenJDK API: ${err.message}")
+            }
+            // Fall back to canonical direct GitHub release URLs when API is unavailable or rate-limited
+            for (major in missingJreMajors) {
+                if (!jreMap.containsKey(major)) {
+                    val assetName = "jre$major-$targetSuffix"
+                    val tag = "download_jre$major"
+                    val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
+                    jreMap[major] = JreMeta(
+                        version = "OpenJDK $major ($abi)",
+                        tag = tag,
+                        url = directUrl,
+                        size = probeContentLength(directUrl),
+                        sha256 = null,
+                        sourceLabel = "AngelAuraMC OpenJDK",
+                        error = null
+                    )
+                }
+            }
+        }
 
-        // 2. Mojang official version manifest for version-specific LWJGL/JNA/Java requirement
+        // 2. LWJGL/JNA & required Java version — prefer bundled offline-pack first, fall back to Mojang manifest
         var requiredJavaMajor = 21
         var lwjglVersion = "unknown"
         var jnaVersion = "unknown"
         val lwjglArtifacts = mutableListOf<SetupArtifact>()
         val jnaArtifacts = mutableListOf<SetupArtifact>()
         var mojangErr: String? = null
+        var lwjglSourceLabel = "Mojang Official + PojavLauncher"
+        var jnaSourceLabel = "Mojang Official"
 
-        runCatching {
+        val offlineLwjgl = offlinePack?.components?.get("lwjgl")
+        val offlineJna = offlinePack?.components?.get("jna")
+        if (offlineLwjgl != null && offlineLwjgl.artifacts.isNotEmpty()) {
+            lwjglVersion = offlineLwjgl.version
+            lwjglArtifacts.addAll(offlineLwjgl.artifacts)
+            lwjglSourceLabel = offlineLwjgl.sourceLabel
+        }
+        if (offlineJna != null && offlineJna.artifacts.isNotEmpty()) {
+            jnaVersion = offlineJna.version
+            jnaArtifacts.addAll(offlineJna.artifacts)
+            jnaSourceLabel = offlineJna.sourceLabel
+        }
+
+        val cachedMetaFile = File(versionsDir, "$cleanMc.json")
+        if (cachedMetaFile.exists()) {
+            runCatching {
+                val meta = JSONObject(cachedMetaFile.readText(Charsets.UTF_8))
+                requiredJavaMajor = meta.optJSONObject("javaVersion")?.optInt("majorVersion", 21) ?: 21
+            }
+        }
+
+        val needLwjglFallback = lwjglArtifacts.isEmpty()
+        val needJnaFallback = jnaArtifacts.isEmpty()
+        if (needLwjglFallback || needJnaFallback) runCatching {
             val manifest = JSONObject(fetchText(JavaCoreEngine.MOJANG_MANIFEST_URL))
             val versions = manifest.getJSONArray("versions")
             var chosenUrl: String? = null
@@ -479,7 +539,7 @@ class RealSetupManager(
 
                 val parts = name.split(":")
                 val parsedVer = if (parts.size >= 3) parts[2] else "unknown"
-                if (name.startsWith("org.lwjgl:") || name.startsWith("org.lwjgl.lwjgl:")) {
+                if (needLwjglFallback && (name.startsWith("org.lwjgl:") || name.startsWith("org.lwjgl.lwjgl:"))) {
                     if (lwjglVersion == "unknown") lwjglVersion = parsedVer
                     lwjglArtifacts.add(
                         SetupArtifact(
@@ -492,7 +552,7 @@ class RealSetupManager(
                             validateZip = true
                         )
                     )
-                } else if (name.startsWith("net.java.dev.jna:")) {
+                } else if (needJnaFallback && name.startsWith("net.java.dev.jna:")) {
                     if (jnaVersion == "unknown") jnaVersion = parsedVer
                     jnaArtifacts.add(
                         SetupArtifact(
@@ -508,7 +568,7 @@ class RealSetupManager(
                 }
             }
 
-            if (lwjglVersion.startsWith("3.")) {
+            if (needLwjglFallback && lwjglVersion.startsWith("3.")) {
                 val glfwUrl = "$POJAV_BASE/lwjgl3/lwjgl-glfw-classes.jar"
                 lwjglArtifacts.add(
                     SetupArtifact(
@@ -533,46 +593,60 @@ class RealSetupManager(
             }
         }
 
-        // 3. authlib-injector latest release
+        // 3. authlib-injector — prefer bundled APK offline-pack first, fall back to yushi.moe
         var authlibVer = "unknown"
         val authlibArtifacts = mutableListOf<SetupArtifact>()
         var authlibErr: String? = null
-        runCatching {
-            val authJson = JSONObject(fetchText("https://authlib-injector.yushi.moe/artifact/latest.json"))
-            val ver = authJson.getString("version")
-            val buildNum = authJson.optInt("build_number", 0)
-            val dlUrl = authJson.getString("download_url")
-            val sha256 = authJson.optJSONObject("checksums")?.optString("sha256")?.takeIf { it.isNotBlank() }?.lowercase()
-            authlibVer = "v$ver (build $buildNum)"
-            authlibArtifacts.add(
-                SetupArtifact(
-                    id = "authlib-injector",
-                    fileName = "authlib-injector-$ver.jar",
-                    url = dlUrl,
-                    relativePath = "libraries/authlib-injector/authlib-injector-$ver.jar",
-                    sizeBytes = probeContentLength(dlUrl),
-                    sha256 = sha256,
-                    validateZip = true
+        var authlibSourceLabel = "yushi.moe Official"
+        val offlineAuth = offlinePack?.components?.get("authlib-injector")
+        if (offlineAuth != null && offlineAuth.artifacts.isNotEmpty()) {
+            authlibVer = offlineAuth.version
+            authlibArtifacts.addAll(offlineAuth.artifacts)
+            authlibSourceLabel = offlineAuth.sourceLabel
+        } else {
+            runCatching {
+                val authJson = JSONObject(fetchText("https://authlib-injector.yushi.moe/artifact/latest.json"))
+                val ver = authJson.getString("version")
+                val buildNum = authJson.optInt("build_number", 0)
+                val dlUrl = authJson.getString("download_url")
+                val sha256 = authJson.optJSONObject("checksums")?.optString("sha256")?.takeIf { it.isNotBlank() }?.lowercase()
+                authlibVer = "v$ver (build $buildNum)"
+                authlibArtifacts.add(
+                    SetupArtifact(
+                        id = "authlib-injector",
+                        fileName = "authlib-injector-$ver.jar",
+                        url = dlUrl,
+                        relativePath = "libraries/authlib-injector/authlib-injector-$ver.jar",
+                        sizeBytes = probeContentLength(dlUrl),
+                        sha256 = sha256,
+                        validateZip = true
+                    )
                 )
-            )
-        }.onFailure { err ->
-            authlibErr = err.message
-            errors.add("authlib-injector: ${err.message}")
+            }.onFailure { err ->
+                authlibErr = err.message
+                errors.add("authlib-injector: ${err.message}")
+            }
         }
 
-        // 4. PojavLauncher caciocavallo / caciocavallo17 / launcher security pack
-        val cacio8Artifacts = CACIOCAVALLO_FILES.map { file ->
-            val url = "$POJAV_BASE/caciocavallo/$file"
-            SetupArtifact("caciocavallo:$file", file, url, "libraries/caciocavallo/$file", 0L, validateZip = true)
-        }
-        val cacio17Artifacts = CACIOCAVALLO17_FILES.map { file ->
-            val url = "$POJAV_BASE/caciocavallo17/$file"
-            SetupArtifact("caciocavallo17:$file", file, url, "libraries/caciocavallo17/$file", 0L, validateZip = true)
-        }
-        val coreArtifacts = SECURITY_FILES.map { (file, isJar) ->
-            val url = "$POJAV_BASE/security/$file"
-            SetupArtifact("security:$file", file, url, "libraries/launcher-core/$file", 0L, validateZip = isJar)
-        }
+        // 4. caciocavallo / caciocavallo17 / launcher security pack — prefer bundled APK offline-pack
+        val offlineCacio8 = offlinePack?.components?.get("caciocavallo")
+        val cacio8Artifacts = offlineCacio8?.artifacts?.takeIf { it.isNotEmpty() }
+            ?: CACIOCAVALLO_FILES.map { file ->
+                val url = "$POJAV_BASE/caciocavallo/$file"
+                SetupArtifact("caciocavallo:$file", file, url, "libraries/caciocavallo/$file", 0L, validateZip = true)
+            }
+        val offlineCacio17 = offlinePack?.components?.get("caciocavallo17")
+        val cacio17Artifacts = offlineCacio17?.artifacts?.takeIf { it.isNotEmpty() }
+            ?: CACIOCAVALLO17_FILES.map { file ->
+                val url = "$POJAV_BASE/caciocavallo17/$file"
+                SetupArtifact("caciocavallo17:$file", file, url, "libraries/caciocavallo17/$file", 0L, validateZip = true)
+            }
+        val offlineCore = offlinePack?.components?.get("launcher-core")
+        val coreArtifacts = offlineCore?.artifacts?.takeIf { it.isNotEmpty() }
+            ?: SECURITY_FILES.map { (file, isJar) ->
+                val url = "$POJAV_BASE/security/$file"
+                SetupArtifact("security:$file", file, url, "libraries/launcher-core/$file", 0L, validateZip = isJar)
+            }
 
         val reqJavaId = when {
             requiredJavaMajor <= 8 -> "java8"
@@ -604,7 +678,7 @@ class RealSetupManager(
                 description = desc,
                 version = info?.version ?: "OpenJDK $major ($abi)",
                 sourceKey = "$abi:${info?.sha256 ?: info?.tag ?: "jre$major"}",
-                sourceLabel = "AngelAuraMC OpenJDK",
+                sourceLabel = info?.sourceLabel ?: "AngelAuraMC OpenJDK",
                 required = reqJavaId == id,
                 compatible = avail,
                 incompatibilityReason = if (avail) null else info?.error ?: "Metadata runtime tidak tersedia.",
@@ -620,11 +694,11 @@ class RealSetupManager(
 
         entries["lwjgl"] = CatalogEntry(
             id = "lwjgl",
-            name = if (lwjglVersion != "unknown") "LWJGL $lwjglVersion" else "LWJGL",
+            name = if (lwjglVersion != "unknown") "LWJGL ${lwjglVersion.substringBefore(" ")}" else "LWJGL",
             description = "Grafis, suara & input (MC $cleanMc)",
-            version = if (lwjglVersion != "unknown") "$lwjglVersion (MC $cleanMc)" else "MC $cleanMc",
+            version = if (lwjglVersion != "unknown") lwjglVersion else "MC $cleanMc",
             sourceKey = "$cleanMc:$lwjglVersion:${lwjglArtifacts.size}",
-            sourceLabel = "Mojang Official + PojavLauncher",
+            sourceLabel = lwjglSourceLabel,
             required = true,
             compatible = lwjglArtifacts.isNotEmpty(),
             incompatibilityReason = if (lwjglArtifacts.isNotEmpty()) null else mojangErr ?: "Metadata LWJGL tidak tersedia.",
@@ -635,9 +709,9 @@ class RealSetupManager(
             id = "jna",
             name = "JNA",
             description = "Akses fungsi native (MC $cleanMc)",
-            version = if (jnaVersion != "unknown") "$jnaVersion (MC $cleanMc)" else "MC $cleanMc",
+            version = if (jnaVersion != "unknown") jnaVersion else "MC $cleanMc",
             sourceKey = "$cleanMc:$jnaVersion:${jnaArtifacts.size}",
-            sourceLabel = "Mojang Official",
+            sourceLabel = jnaSourceLabel,
             required = true,
             compatible = jnaArtifacts.isNotEmpty(),
             incompatibilityReason = if (jnaArtifacts.isNotEmpty()) null else mojangErr ?: "Metadata JNA tidak tersedia.",
@@ -650,7 +724,7 @@ class RealSetupManager(
             description = "Login akun eksternal",
             version = authlibVer,
             sourceKey = authlibArtifacts.firstOrNull()?.sha256 ?: authlibVer,
-            sourceLabel = "yushi.moe Official",
+            sourceLabel = authlibSourceLabel,
             required = true,
             compatible = authlibArtifacts.isNotEmpty(),
             incompatibilityReason = if (authlibArtifacts.isNotEmpty()) null else authlibErr ?: "Metadata authlib-injector tidak tersedia.",
@@ -661,40 +735,40 @@ class RealSetupManager(
             id = "caciocavallo",
             name = "caciocavallo",
             description = "Tampilan AWT Java 8",
-            version = "1.10-SNAPSHOT",
+            version = offlineCacio8?.version ?: "1.10-SNAPSHOT",
             sourceKey = "cacio8:${CACIOCAVALLO_FILES.joinToString(",")}",
-            sourceLabel = "PojavLauncher Official",
+            sourceLabel = offlineCacio8?.sourceLabel ?: "PojavLauncher Official",
             required = requiredJavaMajor <= 8,
             compatible = true,
             incompatibilityReason = null,
             artifacts = cacio8Artifacts,
-            totalBytes = 0L
+            totalBytes = offlineCacio8?.totalBytes ?: 0L
         )
         entries["caciocavallo17"] = CatalogEntry(
             id = "caciocavallo17",
             name = "caciocavallo 17",
             description = "Tampilan AWT Java 17+",
-            version = "1.18-SNAPSHOT",
+            version = offlineCacio17?.version ?: "1.18-SNAPSHOT",
             sourceKey = "cacio17:${CACIOCAVALLO17_FILES.joinToString(",")}",
-            sourceLabel = "PojavLauncher Official",
+            sourceLabel = offlineCacio17?.sourceLabel ?: "PojavLauncher Official",
             required = requiredJavaMajor >= 17,
             compatible = true,
             incompatibilityReason = null,
             artifacts = cacio17Artifacts,
-            totalBytes = 0L
+            totalBytes = offlineCacio17?.totalBytes ?: 0L
         )
         entries["launcher-core"] = CatalogEntry(
             id = "launcher-core",
             name = "Komponen launcher",
             description = "Policy keamanan & patch Log4j",
-            version = "v3_openjdk security pack",
+            version = offlineCore?.version ?: "v3_openjdk security pack",
             sourceKey = "sec:${SECURITY_FILES.joinToString(",") { it.first }}",
-            sourceLabel = "PojavLauncher Official",
+            sourceLabel = offlineCore?.sourceLabel ?: "PojavLauncher Official",
             required = true,
             compatible = true,
             incompatibilityReason = null,
             artifacts = coreArtifacts,
-            totalBytes = 0L
+            totalBytes = offlineCore?.totalBytes ?: 0L
         )
         val rendererCheck = runCatching { probeRendererDependencies(abi) }.getOrNull()
         val rendererCompat = rendererCheck?.first != false
@@ -903,6 +977,108 @@ class RealSetupManager(
     }
 
     fun isInternetCurrentlyAvailable(): Boolean = isInternetAvailable()
+
+    fun isComponentBundledOffline(componentId: String, mcVersion: String): Boolean {
+        if (componentId == "renderer-deps") return true
+        val catalog = resolveCatalog(mcVersion, false)
+        val entry = catalog.entries[componentId] ?: return false
+        return entry.artifacts.isNotEmpty() && entry.artifacts.all { it.url.startsWith("asset://") }
+    }
+
+    private fun loadOfflinePack(abi: String): OfflinePackManifest? {
+        if (!offlinePackLoaded) {
+            synchronized(this) {
+                if (!offlinePackLoaded) {
+                    cachedOfflinePack = runCatching {
+                        val raw = context.assets.open("offline-pack/offline_manifest.json")
+                            .bufferedReader(Charsets.UTF_8)
+                            .use { it.readText() }
+                        val obj = JSONObject(raw)
+                        val packAbi = obj.optString("abi")
+                        val compsObj = obj.optJSONObject("components") ?: JSONObject()
+                        val compMap = linkedMapOf<String, OfflineComponentBundle>()
+                        val keys = compsObj.keys()
+                        while (keys.hasNext()) {
+                            val id = keys.next()
+                            val c = compsObj.optJSONObject(id) ?: continue
+                            val artsArr = c.optJSONArray("artifacts") ?: JSONArray()
+                            val arts = mutableListOf<SetupArtifact>()
+                            for (i in 0 until artsArr.length()) {
+                                val a = artsArr.optJSONObject(i) ?: continue
+                                val assetPath = a.optString("assetPath")
+                                if (!assetPath.startsWith("offline-pack/")) continue
+                                val relPath = a.optString("relativePath")
+                                if (relPath.isBlank()) continue
+                                arts.add(
+                                    SetupArtifact(
+                                        id = a.optString("id", id),
+                                        fileName = a.optString("fileName", File(relPath).name),
+                                        url = "asset://$assetPath",
+                                        relativePath = relPath,
+                                        sizeBytes = a.optLong("sizeBytes", 0L),
+                                        sha256 = a.optString("sha256").takeIf { it.isNotBlank() }?.lowercase(),
+                                        extractTarXzTo = if (a.isNull("extractTarXzTo")) null else a.optString("extractTarXzTo").takeIf { it.isNotBlank() },
+                                        validateZip = a.optBoolean("validateZip", false)
+                                    )
+                                )
+                            }
+                            if (arts.isNotEmpty()) {
+                                compMap[id] = OfflineComponentBundle(
+                                    version = c.optString("version", "offline-pack"),
+                                    sourceLabel = c.optString("sourceLabel", "Bundled Offline (APK)"),
+                                    artifacts = arts,
+                                    totalBytes = c.optLong("totalBytes", arts.sumOf { it.sizeBytes })
+                                )
+                            }
+                        }
+                        OfflinePackManifest(abi = packAbi, components = compMap)
+                    }.getOrNull()
+                    offlinePackLoaded = true
+                }
+            }
+        }
+        return cachedOfflinePack?.takeIf { it.abi == abi }
+    }
+
+    private fun copyAssetWithProgress(
+        assetPath: String,
+        destFile: File,
+        expectedSize: Long,
+        cancel: AtomicBoolean,
+        onProgress: (done: Long, total: Long, speed: Long, eta: Long?) -> Unit
+    ): Long {
+        require(assetPath.startsWith("offline-pack/")) { "Asset path tidak diizinkan: $assetPath" }
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
+        var done = 0L
+        val startedAt = System.currentTimeMillis()
+        context.assets.open(assetPath).use { input ->
+            FileOutputStream(tmpFile).use { output ->
+                val buf = ByteArray(128 * 1024)
+                while (true) {
+                    if (cancel.get()) {
+                        tmpFile.delete()
+                        throw IllegalStateException("Instalasi offline dibatalkan.")
+                    }
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    output.write(buf, 0, read)
+                    done += read
+                    val elapsedSec = ((System.currentTimeMillis() - startedAt).coerceAtLeast(1L)) / 1000.0
+                    val speed = (done / elapsedSec).toLong()
+                    val tot = maxOf(expectedSize, done)
+                    val eta = if (speed > 0L && tot > done) (tot - done) / speed else null
+                    onProgress(done, tot, speed, eta)
+                }
+                output.fd.sync()
+            }
+        }
+        if (destFile.exists()) destFile.delete()
+        if (!tmpFile.renameTo(destFile)) {
+            tmpFile.delete()
+            throw IllegalStateException("Gagal menyalin paket offline ke ${destFile.name}")
+        }
+        return done
+    }
 
     fun isComponentInstalledAndValid(componentId: String, mcVersion: String): Boolean {
         val catalog = resolveCatalog(mcVersion, false)
@@ -1323,26 +1499,50 @@ class RealSetupManager(
                 val targetFile = safeChild(artifact.relativePath)
                 targetFile.parentFile?.mkdirs()
 
-                val fileSize = downloadWithResume(
-                    artifact = artifact,
-                    destFile = targetFile,
-                    cancel = cancel,
-                    allowInnerRetry = false
-                ) { done, fileTotal, speed, eta ->
-                    totalExpected = maxOf(totalExpected, baseBytes + fileTotal)
-                    liveProgress[componentId] = LiveProgress(
-                        status = startDlStatus,
-                        downloadedBytes = baseBytes + done,
-                        totalBytes = totalExpected,
-                        speedBytesPerSec = speed,
-                        etaSeconds = eta,
-                        error = null,
-                        attempt = attempt,
-                        maxAttempts = maxAttempts,
-                        retryable = true,
-                        phaseNote = if (attempt > 1) "Mengunduh ulang ($attempt/$maxAttempts)" else "Mengunduh ${artifact.fileName}"
-                    )
-                    emit(false)
+                val fileSize = if (artifact.url.startsWith("asset://")) {
+                    copyAssetWithProgress(
+                        assetPath = artifact.url.removePrefix("asset://"),
+                        destFile = targetFile,
+                        expectedSize = artifact.sizeBytes,
+                        cancel = cancel
+                    ) { done, fileTotal, speed, eta ->
+                        totalExpected = maxOf(totalExpected, baseBytes + fileTotal)
+                        liveProgress[componentId] = LiveProgress(
+                            status = RealSetupStatus.DOWNLOADING,
+                            downloadedBytes = baseBytes + done,
+                            totalBytes = totalExpected,
+                            speedBytesPerSec = speed,
+                            etaSeconds = eta,
+                            error = null,
+                            attempt = attempt,
+                            maxAttempts = maxAttempts,
+                            retryable = true,
+                            phaseNote = "Menyalin dari APK offline: ${artifact.fileName}"
+                        )
+                        emit(false)
+                    }
+                } else {
+                    downloadWithResume(
+                        artifact = artifact,
+                        destFile = targetFile,
+                        cancel = cancel,
+                        allowInnerRetry = false
+                    ) { done, fileTotal, speed, eta ->
+                        totalExpected = maxOf(totalExpected, baseBytes + fileTotal)
+                        liveProgress[componentId] = LiveProgress(
+                            status = startDlStatus,
+                            downloadedBytes = baseBytes + done,
+                            totalBytes = totalExpected,
+                            speedBytesPerSec = speed,
+                            etaSeconds = eta,
+                            error = null,
+                            attempt = attempt,
+                            maxAttempts = maxAttempts,
+                            retryable = true,
+                            phaseNote = if (attempt > 1) "Mengunduh ulang ($attempt/$maxAttempts)" else "Mengunduh ${artifact.fileName}"
+                        )
+                        emit(false)
+                    }
                 }
 
                 baseBytes += fileSize

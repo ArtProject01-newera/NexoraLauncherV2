@@ -2,6 +2,7 @@
 build/
 app/build/
 app/src/main/jniLibs/
+app/src/main/assets/offline-pack/
 local.properties
 *.iml
 .idea/

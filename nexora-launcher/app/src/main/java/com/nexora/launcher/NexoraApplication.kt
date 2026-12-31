@@ -43,6 +43,12 @@ class NexoraApplication : Application() {
             "config/launcher_defaults.json",
             File(storageManager.baseDir, "config/launcher_defaults.json")
         )
+        // Seed bundled offline Mojang version manifest metadata (never installs any Minecraft JAR/instance).
+        copyAssetFileIfMissing(
+            "offline-pack/files/version_manifest_cache.json",
+            File(storageManager.baseDir, "version_manifest_cache.json")
+        )
+        copyAssetTreeIfMissing("offline-pack/files/versions", File(filesRoot, "versions"))
     }
 
     private fun copyAssetTreeIfMissing(assetPath: String, destDir: File) {

@@ -188,7 +188,7 @@ for name in apks:
                     assets_comp += info.compress_size
                     if fn.startswith("assets/launcher-core/"):
                         core_assets_raw += info.file_size
-                    if fn.startswith("assets/runtime/"):
+                    if fn.startswith("assets/runtime/") or fn.startswith("assets/offline-pack/"):
                         runtime_assets_raw += info.file_size
                 elif fn.startswith(f"lib/{forbidden_abi}/") or (
                     fn.startswith("lib/") and not fn.startswith(f"lib/{expected_abi}/") and fn.endswith(".so")
