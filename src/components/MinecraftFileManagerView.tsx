@@ -1,24 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowDownAZ,
-  ArrowUpAZ,
-  ArrowUp,
   ClipboardCopy,
   Copy,
   Download,
-  FilePlus2,
-  FileText,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  HardDrive,
-  RefreshCw,
   Save,
   Scissors,
-  Search,
   Trash2,
-  Upload,
-  Pencil,
 } from 'lucide-react';
 import type { GameInstanceRecord, McFileEntry } from '../types';
 import { formatBytes, NexoraModal } from './NexoraUI';
@@ -27,31 +14,58 @@ interface MinecraftFileManagerViewProps {
   instances: GameInstanceRecord[];
   selectedInstanceId: string;
   onSelectInstance: (id: string) => void;
-  onOpenProjectFiles: () => void;
+  scope: 'minecraft' | 'instance';
+  onChangeScope: (scope: 'minecraft' | 'instance') => void;
+  currentPath: string;
+  onChangePath: (path: string) => void;
+  onClose: () => void;
 }
 
-const SHORTCUTS = [
-  { label: '.minecraft', path: '' },
-  { label: 'assets', path: 'assets' },
-  { label: 'libraries', path: 'libraries' },
-  { label: 'versions', path: 'versions' },
-  { label: 'mods', path: 'mods' },
-  { label: 'resourcepacks', path: 'resourcepacks' },
-  { label: 'shaderpacks', path: 'shaderpacks' },
-  { label: 'saves', path: 'saves' },
-  { label: 'screenshots', path: 'screenshots' },
-  { label: 'config', path: 'config' },
-  { label: 'logs', path: 'logs' },
-];
+function EntryIcon({ entry }: { entry: McFileEntry }) {
+  if (!entry.isDir) {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6" />
+      </svg>
+    );
+  }
+  const key = entry.name.toLowerCase();
+  if (key === 'mods') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 5a3 3 0 0 1 6 0h4v5a3 3 0 0 0 0 6v4H5v-4a3 3 0 0 0 0-6V5z" />
+      </svg>
+    );
+  }
+  if (key === 'resourcepacks') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 6h6l2 2h10v11H3zM15 8v2m0 2v2m0 2v3" />
+      </svg>
+    );
+  }
+  if (key === 'screenshots') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 4h16v16H4zM6 17l4-5 3 3 2-2 3 4z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 6h6l2 2h10v11H3z" />
+    </svg>
+  );
+}
 
 export function MinecraftFileManagerView({
   instances,
   selectedInstanceId,
-  onSelectInstance,
-  onOpenProjectFiles,
+  scope,
+  currentPath,
+  onChangePath,
+  onClose,
 }: MinecraftFileManagerViewProps) {
-  const [scope, setScope] = useState<'minecraft' | 'instance'>('minecraft');
-  const [currentPath, setCurrentPath] = useState('');
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [scopeLabel, setScopeLabel] = useState('.minecraft');
   const [entries, setEntries] = useState<McFileEntry[]>([]);
@@ -62,11 +76,13 @@ export function MinecraftFileManagerView({
   const [notice, setNotice] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<{ mode: 'copy' | 'move'; sourcePath: string; name: string } | null>(null);
 
-  // Dialog states
+  // Dialog states matching prototype Info (ⓘ) and Opsi (⋮) modals
+  const [infoTarget, setInfoTarget] = useState<McFileEntry | null>(null);
+  const [optionsTarget, setOptionsTarget] = useState<McFileEntry | null>(null);
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newName, setNewName] = useState('');
-  const [renameTarget, setRenameTarget] = useState<McFileEntry | null>(null);
+  const [renameValue, setRenameValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<McFileEntry | null>(null);
   const [editorFile, setEditorFile] = useState<{ path: string; name: string; content: string; truncated: boolean } | null>(null);
   const [savingFile, setSavingFile] = useState(false);
@@ -74,7 +90,7 @@ export function MinecraftFileManagerView({
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice((prev) => (prev === msg ? null : prev)), 2600);
+    window.setTimeout(() => setNotice((prev) => (prev === msg ? null : prev)), 2400);
   };
 
   const fetchList = useCallback(async () => {
@@ -109,9 +125,14 @@ export function MinecraftFileManagerView({
     void fetchList();
   }, [fetchList]);
 
+  // Clear search when switching folders via sidebar or clicking a folder
+  useEffect(() => {
+    setQuery('');
+  }, [currentPath, scope]);
+
   const handleOpenItem = async (entry: McFileEntry) => {
     if (entry.isDir) {
-      setCurrentPath(entry.relPath);
+      onChangePath(entry.relPath);
       return;
     }
     setError(null);
@@ -128,7 +149,7 @@ export function MinecraftFileManagerView({
         truncated: Boolean(data.truncated),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'File biner dapat diunduh lewat tombol Ekspor.');
+      setError(err instanceof Error ? err.message : 'File biner dapat diunduh lewat menu Opsi (⋮).');
     }
   };
 
@@ -210,8 +231,13 @@ export function MinecraftFileManagerView({
     }
   };
 
-  const handleRename = async () => {
-    if (!renameTarget || !newName.trim()) return;
+  const handleRenameFromOptions = async () => {
+    if (!optionsTarget) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || /[\\/]/.test(trimmed)) {
+      setError('Nama kosong atau berisi garis miring.');
+      return;
+    }
     setError(null);
     try {
       const res = await fetch('/api/mc-files/rename', {
@@ -220,14 +246,13 @@ export function MinecraftFileManagerView({
         body: JSON.stringify({
           scope,
           instanceId: scope === 'instance' ? selectedInstanceId : undefined,
-          path: renameTarget.relPath,
-          newName: newName.trim(),
+          path: optionsTarget.relPath,
+          newName: trimmed,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Gagal mengganti nama.');
-      setRenameTarget(null);
-      setNewName('');
+      setOptionsTarget(null);
       flashNotice(`Berhasil diubah menjadi "${data.name}".`);
       await fetchList();
     } catch (err) {
@@ -244,8 +269,9 @@ export function MinecraftFileManagerView({
       const res = await fetch(`/api/mc-files/item?${params.toString()}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Gagal menghapus item.');
+      const removedName = deleteTarget.name;
       setDeleteTarget(null);
-      flashNotice(`"${deleteTarget.name}" dihapus.`);
+      flashNotice(`"${removedName}" dihapus.`);
       await fetchList();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus item.');
@@ -282,24 +308,32 @@ export function MinecraftFileManagerView({
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     setError(null);
     try {
-      const params = new URLSearchParams({ scope, path: currentPath });
-      if (scope === 'instance' && selectedInstanceId) params.set('instanceId', selectedInstanceId);
-      const res = await fetch(`/api/mc-files/import?${params.toString()}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'x-file-name': encodeURIComponent(file.name),
-        },
-        body: file,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Gagal mengimpor file.');
-      flashNotice(`"${data.entry?.name}" berhasil diimpor.`);
+      let lastImportedName = '';
+      for (const file of files) {
+        const params = new URLSearchParams({ scope, path: currentPath });
+        if (scope === 'instance' && selectedInstanceId) params.set('instanceId', selectedInstanceId);
+        const res = await fetch(`/api/mc-files/import?${params.toString()}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-file-name': encodeURIComponent(file.name),
+          },
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || `Gagal mengimpor ${file.name}.`);
+        lastImportedName = data.entry?.name || file.name;
+      }
+      flashNotice(
+        files.length === 1
+          ? `"${lastImportedName}" berhasil diimpor.`
+          : `${files.length} file berhasil diimpor.`
+      );
       await fetchList();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengimpor file.');
@@ -312,413 +346,382 @@ export function MinecraftFileManagerView({
     return `/api/mc-files/export?${params.toString()}`;
   };
 
+  const handleBack = () => {
+    if (currentPath && parentPath !== null) {
+      onChangePath(parentPath);
+    } else if (currentPath) {
+      onChangePath('');
+    } else {
+      onClose();
+    }
+  };
+
+  const activeInstanceName =
+    scope === 'instance'
+      ? instances.find((i) => i.id === selectedInstanceId)?.name || 'Instance'
+      : 'Game Folder';
+
   const crumbs = currentPath ? currentPath.split('/').filter(Boolean) : [];
 
   return (
-    <div className="space-y-5 nx-page-enter">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">File Manager</h1>
-          <p className="text-sm text-[#A5A5AE] mt-1">
-            Kelola direktori internal Minecraft (<span className="font-mono text-white/80">{scopeLabel}</span>) secara langsung dan aman.
-          </p>
-        </div>
+    <div className="h-full min-h-0 flex flex-col gap-2">
+      {/* Row 1: Exact prototype toolbar (.bar) */}
+      <div className="xora-fm-bar shrink-0">
+        <button
+          type="button"
+          onClick={handleBack}
+          aria-label={currentPath ? 'Naik satu folder' : 'Tutup File Manager'}
+          title={currentPath ? 'Naik satu folder' : 'Tutup File Manager'}
+          className="xora-fm-bar-btn"
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          onClick={() => setSortDir((s) => (s === 'asc' ? 'desc' : 'asc'))}
+          title={sortDir === 'asc' ? 'Urutkan Z–A' : 'Urutkan A–Z'}
+          className="xora-fm-bar-btn"
+        >
+          {sortDir === 'asc' ? 'A–Z' : 'Z–A'}
+        </button>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Cari file"
+          aria-label="Cari file"
+          className="xora-fm-search"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setNewName('');
+            setMkdirOpen(true);
+          }}
+          className="xora-fm-bar-btn"
+        >
+          + Folder
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setNewName('');
+            setNewFileOpen(true);
+          }}
+          className="xora-fm-bar-btn"
+        >
+          + File
+        </button>
+        <label className="xora-fm-bar-btn">
+          <span>Import</span>
+          <input ref={importRef} type="file" multiple className="hidden" onChange={handleImport} />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            void fetchList();
+            flashNotice('Daftar disegarkan.');
+          }}
+          aria-label="Segarkan"
+          title="Segarkan"
+          className="xora-fm-bar-btn"
+        >
+          ⟳
+        </button>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Row 2: Exact prototype amber breadcrumb path (#path) */}
+      <div className="flex items-center justify-between gap-2 shrink-0 min-w-0">
+        <div className="flex items-center flex-wrap gap-1 text-[12px] font-bold text-[#ffd27a] min-w-0">
           <button
             type="button"
-            onClick={() => {
-              setScope('minecraft');
-              setCurrentPath('');
-            }}
-            className={`h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-              scope === 'minecraft'
-                ? 'bg-[var(--nx-accent)] text-white'
-                : 'bg-white/[0.06] text-white/75 hover:text-white'
-            }`}
+            onClick={() => onChangePath('')}
+            className="hover:underline cursor-pointer truncate max-w-[200px]"
           >
-            .minecraft
+            {activeInstanceName}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (instances.length > 0 && !selectedInstanceId) {
-                onSelectInstance(instances[0].id);
-              }
-              setScope('instance');
-              setCurrentPath('');
-            }}
-            disabled={instances.length === 0}
-            className={`h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-40 transition-colors ${
-              scope === 'instance'
-                ? 'bg-[var(--nx-accent)] text-white'
-                : 'bg-white/[0.06] text-white/75 hover:text-white'
-            }`}
-          >
-            Instance
-          </button>
-          {scope === 'instance' && instances.length > 0 && (
-            <select
-              value={selectedInstanceId}
-              onChange={(e) => {
-                onSelectInstance(e.target.value);
-                setCurrentPath('');
-              }}
-              className="h-9 px-3 rounded-xl border border-white/15 text-xs text-white"
-            >
-              {instances.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} ({i.versionId})
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            onClick={onOpenProjectFiles}
-            className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs text-white/85 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <HardDrive className="w-3.5 h-3.5 text-[#FFB000]" aria-hidden="true" />
-            <span>Kode Proyek</span>
-          </button>
+          {crumbs.map((seg, idx) => {
+            const target = crumbs.slice(0, idx + 1).join('/');
+            return (
+              <span key={target} className="inline-flex items-center gap-1 min-w-0">
+                <span className="opacity-70">/</span>
+                <button
+                  type="button"
+                  onClick={() => onChangePath(target)}
+                  className="hover:underline cursor-pointer truncate max-w-[160px]"
+                >
+                  {seg}
+                </button>
+              </span>
+            );
+          })}
         </div>
+        <span className="hidden sm:inline text-[11px] font-mono text-white/45 truncate shrink-0">
+          {scopeLabel}
+        </span>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/35 text-xs text-red-200">
+        <div className="px-3 py-2 rounded-[12px] bg-red-500/20 border border-red-400/35 text-xs text-red-100 shrink-0">
           {error}
         </div>
       )}
       {notice && (
-        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200">
+        <div className="px-3 py-2 rounded-[12px] bg-emerald-500/20 border border-emerald-400/35 text-xs text-emerald-100 shrink-0">
           {notice}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-4">
-        {/* Quick folder shortcuts */}
-        <aside className="nx-card p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
-          {SHORTCUTS.map((sc) => {
-            const active = currentPath === sc.path;
-            return (
-              <button
-                key={sc.label}
-                type="button"
-                onClick={() => setCurrentPath(sc.path)}
-                className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[var(--nx-accent)]/85 text-white'
-                    : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
-                }`}
-              >
-                <Folder className="w-3.5 h-3.5 shrink-0 opacity-85" aria-hidden="true" />
-                <span>{sc.label}</span>
-              </button>
-            );
-          })}
-        </aside>
-
-        {/* Main browser */}
-        <section className="nx-card flex flex-col min-h-[420px] overflow-hidden">
-          {/* Toolbar */}
-          <div className="p-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <button
-                type="button"
-                disabled={parentPath === null}
-                onClick={() => setCurrentPath(parentPath || '')}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-white inline-flex items-center gap-1 cursor-pointer"
-                title="Naik satu folder"
-              >
-                <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentPath('')}
-                className="px-2 py-1 rounded-md hover:bg-white/[0.08] text-white/90 font-mono cursor-pointer"
-              >
-                /
-              </button>
-              {crumbs.map((seg, idx) => {
-                const target = crumbs.slice(0, idx + 1).join('/');
-                return (
-                  <span key={target} className="inline-flex items-center gap-1 font-mono text-white/80">
-                    <span className="text-white/35">/</span>
-                    <button
-                      type="button"
-                      onClick={() => setCurrentPath(target)}
-                      className="px-1.5 py-0.5 rounded hover:bg-white/[0.08] hover:text-white cursor-pointer"
-                    >
-                      {seg}
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari file..."
-                  className="h-8 pl-8 pr-3 rounded-lg border border-white/12 text-xs text-white w-36 sm:w-44"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setSortDir((s) => (s === 'asc' ? 'desc' : 'asc'))}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-white inline-flex items-center gap-1 cursor-pointer"
-                title={sortDir === 'asc' ? 'Urutkan Z-A' : 'Urutkan A-Z'}
-              >
-                {sortDir === 'asc' ? <ArrowDownAZ className="w-3.5 h-3.5" /> : <ArrowUpAZ className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">{sortDir === 'asc' ? 'A-Z' : 'Z-A'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewName('');
-                  setMkdirOpen(true);
-                }}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-white inline-flex items-center gap-1 cursor-pointer"
-                title="Folder baru"
-              >
-                <FolderPlus className="w-3.5 h-3.5 text-[#FFB000]" />
-                <span className="hidden sm:inline">Folder</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewName('');
-                  setNewFileOpen(true);
-                }}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-white inline-flex items-center gap-1 cursor-pointer"
-                title="File baru"
-              >
-                <FilePlus2 className="w-3.5 h-3.5 text-[#FFB000]" />
-                <span className="hidden sm:inline">File</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => importRef.current?.click()}
-                className="h-8 px-2.5 rounded-lg bg-[var(--nx-accent)] hover:brightness-110 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Impor</span>
-              </button>
-              <input ref={importRef} type="file" className="hidden" onChange={handleImport} />
-              <button
-                type="button"
-                onClick={() => void fetchList()}
-                className="h-8 w-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white inline-flex items-center justify-center cursor-pointer"
-                aria-label="Muat ulang folder"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
+      {clipboard && (
+        <div className="px-3.5 py-2 rounded-[12px] bg-[var(--nx-accent)]/25 border border-white/20 flex items-center justify-between gap-2 text-xs shrink-0">
+          <span className="text-[#ffe3a3] truncate">
+            {clipboard.mode === 'copy' ? 'Disalin' : 'Dipindah'}:{' '}
+            <strong className="font-mono text-white">{clipboard.name}</strong>
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handlePaste}
+              className="h-7 px-3 rounded-[10px] bg-[var(--nx-accent)] hover:brightness-110 text-white font-bold inline-flex items-center gap-1 cursor-pointer transition-all"
+            >
+              <ClipboardCopy className="w-3 h-3" aria-hidden="true" />
+              Tempel
+            </button>
+            <button
+              type="button"
+              onClick={() => setClipboard(null)}
+              className="h-7 px-2.5 rounded-[10px] bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors"
+            >
+              Batal
+            </button>
           </div>
+        </div>
+      )}
 
-          {clipboard && (
-            <div className="px-3 py-2 bg-[var(--nx-accent)]/15 border-b border-white/10 flex items-center justify-between gap-2 text-xs">
-              <span className="text-amber-200 truncate">
-                {clipboard.mode === 'copy' ? 'Disalin' : 'Dipindah'}: <strong className="font-mono">{clipboard.name}</strong>
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handlePaste}
-                  className="h-7 px-3 rounded-lg bg-[var(--nx-accent)] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <ClipboardCopy className="w-3 h-3" />
-                  Tempel di sini
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setClipboard(null)}
-                  className="h-7 px-2.5 rounded-lg bg-white/10 text-white/80 cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Entries list */}
-          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
-            {loading ? (
-              <div className="p-8 text-center text-xs text-[#A5A5AE]">Membaca direktori…</div>
-            ) : entries.length === 0 ? (
-              <div className="p-12 text-center space-y-2">
-                <FolderOpen className="w-7 h-7 text-white/35 mx-auto" aria-hidden="true" />
-                <p className="text-sm text-white/85">Folder ini kosong.</p>
-                <p className="text-xs text-[#A5A5AE]">
-                  Buat folder/file baru atau impor aset Minecraft langsung ke direktori ini.
-                </p>
-              </div>
-            ) : (
-              entries.map((entry) => (
-                <div
-                  key={entry.relPath}
-                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.05] transition-colors"
-                >
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenItem(entry)}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    {entry.isDir ? (
-                      <Folder className="w-4 h-4 text-[#FFB000] shrink-0" aria-hidden="true" />
-                    ) : (
-                      <FileText className="w-4 h-4 text-white/60 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="text-sm text-white truncate">{entry.name}</span>
-                  </button>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="hidden sm:inline text-xs font-mono tabular-nums text-[#A5A5AE]">
-                      {entry.isDir ? 'Folder' : formatBytes(entry.sizeBytes)}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setClipboard({ mode: 'copy', sourcePath: entry.relPath, name: entry.name })}
-                        className="p-1.5 rounded-lg text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
-                        title="Salin"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClipboard({ mode: 'move', sourcePath: entry.relPath, name: entry.name })}
-                        className="p-1.5 rounded-lg text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
-                        title="Pindahkan"
-                      >
-                        <Scissors className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenameTarget(entry);
-                          setNewName(entry.name);
-                        }}
-                        className="p-1.5 rounded-lg text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
-                        title="Ganti nama"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      {!entry.isDir && (
-                        <a
-                          href={exportUrlFor(entry)}
-                          download={entry.name}
-                          className="p-1.5 rounded-lg text-white/65 hover:text-[#FFB000] hover:bg-white/10"
-                          title="Ekspor / Unduh"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(entry)}
-                        className="p-1.5 rounded-lg text-white/65 hover:text-red-300 hover:bg-red-500/15 cursor-pointer"
-                        title="Hapus"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+      {/* Row 3: Exact prototype separated rounded card list (#files) */}
+      <div className="flex-1 min-h-0 flex flex-col gap-[7px] overflow-y-auto xora-scroll pr-0.5">
+        {loading ? (
+          <div className="flex flex-col gap-[7px]" aria-busy="true" aria-label="Membaca direktori">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div
+                key={i}
+                className="h-[54px] rounded-[14px] bg-white/[0.08] px-3.5 flex items-center gap-3 animate-pulse shrink-0"
+              >
+                <div className="w-5 h-5 rounded bg-white/15" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-3 w-40 rounded bg-white/15" />
+                  <div className="h-2.5 w-20 rounded bg-white/10" />
                 </div>
-              ))
-            )}
+              </div>
+            ))}
           </div>
-        </section>
+        ) : entries.length === 0 ? (
+          <p className="text-[13px] text-white/75 px-1 py-4">
+            {query.trim()
+              ? 'Tidak ada file yang cocok.'
+              : 'Folder kosong. Tekan Import untuk menambah file.'}
+          </p>
+        ) : (
+          entries.map((entry) => (
+            <div key={entry.relPath} className="xora-fm-row">
+              <button
+                type="button"
+                onClick={() => void handleOpenItem(entry)}
+                className="xora-fm-row-main"
+              >
+                <EntryIcon entry={entry} />
+                <span className="min-w-0 flex-1">
+                  <b className="block text-[13px] font-bold text-white whitespace-nowrap overflow-hidden text-ellipsis">
+                    {entry.name}
+                  </b>
+                  <small className="block text-[11px] text-white/70 whitespace-nowrap overflow-hidden text-ellipsis tabular-nums">
+                    {entry.isDir ? 'Folder' : `File · ${formatBytes(entry.sizeBytes)}`}
+                  </small>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInfoTarget(entry)}
+                aria-label={`Info ${entry.name}`}
+                title="Info"
+                className="xora-fm-row-btn"
+              >
+                ⓘ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsTarget(entry);
+                  setRenameValue(entry.name);
+                }}
+                aria-label={`Opsi ${entry.name}`}
+                title="Opsi"
+                className="xora-fm-row-btn"
+              >
+                ⋮
+              </button>
+            </div>
+          ))
+        )}
       </div>
 
+      {/* Info Modal (ⓘ) */}
+      <NexoraModal
+        open={Boolean(infoTarget)}
+        title="Info"
+        onClose={() => setInfoTarget(null)}
+      >
+        {infoTarget && (
+          <div className="space-y-2 text-[13px] text-white/90">
+            <p className="leading-relaxed break-all">
+              {infoTarget.name} · {infoTarget.isDir ? 'Folder' : `File · ${formatBytes(infoTarget.sizeBytes)}`}
+            </p>
+            <p className="text-[11px] font-mono text-white/60 break-all">
+              {scopeLabel}/{infoTarget.relPath}
+            </p>
+          </div>
+        )}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setInfoTarget(null)}
+            className="h-9 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      </NexoraModal>
+
+      {/* Options Modal (⋮) */}
+      <NexoraModal
+        open={Boolean(optionsTarget)}
+        title="Opsi"
+        onClose={() => setOptionsTarget(null)}
+      >
+        {optionsTarget && (
+          <div className="flex flex-col gap-2">
+            <input
+              type="text"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              aria-label="Nama"
+              placeholder="Nama"
+              className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-[13px] text-white"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={handleRenameFromOptions}
+              className="xora-btn-primary h-10 px-4 rounded-xl text-[13px] font-bold cursor-pointer"
+            >
+              Ganti nama
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setClipboard({ mode: 'copy', sourcePath: optionsTarget.relPath, name: optionsTarget.name });
+                  setOptionsTarget(null);
+                  flashNotice(`"${optionsTarget.name}" siap disalin.`);
+                }}
+                className="h-9 px-3 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                Salin
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setClipboard({ mode: 'move', sourcePath: optionsTarget.relPath, name: optionsTarget.name });
+                  setOptionsTarget(null);
+                  flashNotice(`"${optionsTarget.name}" siap dipindahkan.`);
+                }}
+                className="h-9 px-3 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                Pindahkan
+              </button>
+            </div>
+            {!optionsTarget.isDir && (
+              <a
+                href={exportUrlFor(optionsTarget)}
+                download={optionsTarget.name}
+                onClick={() => setOptionsTarget(null)}
+                className="h-9 px-3 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-[#ffd27a] inline-flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh / Ekspor
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteTarget(optionsTarget);
+                setOptionsTarget(null);
+              }}
+              className="h-10 px-4 rounded-xl bg-red-600/85 hover:bg-red-500 text-[13px] font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Hapus
+            </button>
+          </div>
+        )}
+      </NexoraModal>
+
       {/* Create Folder Modal */}
-      <NexoraModal open={mkdirOpen} title="Buat Folder Baru" onClose={() => setMkdirOpen(false)}>
+      <NexoraModal open={mkdirOpen} title="Folder baru" onClose={() => setMkdirOpen(false)}>
         <input
           type="text"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          placeholder="Nama folder..."
-          className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm text-white"
+          placeholder="Nama"
+          aria-label="Nama folder"
+          className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-[13px] text-white"
           autoFocus
         />
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={() => setMkdirOpen(false)}
-            className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={handleCreateFolder}
-            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
           >
-            Buat Folder
+            Buat
           </button>
         </div>
       </NexoraModal>
 
       {/* Create File Modal */}
-      <NexoraModal open={newFileOpen} title="Buat File Baru" onClose={() => setNewFileOpen(false)}>
+      <NexoraModal open={newFileOpen} title="File baru" onClose={() => setNewFileOpen(false)}>
         <input
           type="text"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          placeholder="contoh: options.txt"
-          className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm text-white"
+          placeholder="Nama"
+          aria-label="Nama file"
+          className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-[13px] text-white"
           autoFocus
         />
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={() => setNewFileOpen(false)}
-            className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={handleCreateFile}
-            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
           >
-            Buat File
-          </button>
-        </div>
-      </NexoraModal>
-
-      {/* Rename Modal */}
-      <NexoraModal
-        open={Boolean(renameTarget)}
-        title="Ganti Nama"
-        subtitle={renameTarget ? `Target: ${renameTarget.name}` : undefined}
-        onClose={() => setRenameTarget(null)}
-      >
-        <input
-          type="text"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm text-white"
-          autoFocus
-        />
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setRenameTarget(null)}
-            className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            onClick={handleRename}
-            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            Simpan Nama
+            Buat
           </button>
         </div>
       </NexoraModal>
@@ -734,14 +737,14 @@ export function MinecraftFileManagerView({
           <button
             type="button"
             onClick={() => setDeleteTarget(null)}
-            className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={handleDelete}
-            className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-semibold text-white cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer"
           >
             Hapus Permanen
           </button>
@@ -761,13 +764,13 @@ export function MinecraftFileManagerView({
           value={editorFile?.content || ''}
           onChange={(e) => setEditorFile((prev) => (prev ? { ...prev, content: e.target.value } : null))}
           readOnly={Boolean(editorFile?.truncated)}
-          className="w-full p-3 rounded-xl border border-white/15 bg-black/50 text-xs font-mono text-white leading-relaxed resize-y"
+          className="w-full p-3 rounded-xl border border-white/15 bg-black/45 text-xs font-mono text-white leading-relaxed resize-y"
         />
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={() => setEditorFile(null)}
-            className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
           >
             Tutup
           </button>
@@ -776,9 +779,9 @@ export function MinecraftFileManagerView({
               type="button"
               onClick={handleSaveEditor}
               disabled={savingFile}
-              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <Save className="w-3.5 h-3.5" />
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
               {savingFile ? 'Menyimpan…' : 'Simpan'}
             </button>
           )}

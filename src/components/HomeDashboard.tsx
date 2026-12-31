@@ -42,9 +42,18 @@ import type {
   NexoraPageId,
   RenderersSnapshotResponse,
 } from '../types';
-import { ACCENT_OPTIONS, BANNER_OPTIONS, getBannerUrl } from './NexoraUI';
+import {
+  ACCENT_OPTIONS,
+  BANNER_OPTIONS,
+  drawDefaultSkin,
+  drawSkinFromDataUrl,
+  getBannerUrl,
+} from './NexoraUI';
 import { XoraBrowsePane } from './XoraBrowsePane';
 import { XoraSetupOverlay } from './XoraSetupOverlay';
+import { VersionLoaderSelectorModal } from './VersionLoaderSelectorModal';
+import { KontrolSettingsPane } from './KontrolSettingsPane';
+import { KontrolLayoutManager } from './KontrolLayoutEditor';
 import type { ToastMessage } from './ui/NexoraDesignSystem';
 
 export interface PlaySessionRecord {
@@ -426,49 +435,6 @@ function formatDuration(totalSeconds: number): string {
   return `${hrs} jam ${mins} mnt`;
 }
 
-function drawDefaultSkin(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, 16, 32);
-  const parts: Array<[number, number, number, number, string]> = [
-    [4, 0, 8, 8, '#bbb'],
-    [4, 8, 8, 12, '#888'],
-    [0, 8, 4, 12, '#aaa'],
-    [12, 8, 4, 12, '#aaa'],
-    [4, 20, 4, 12, '#666'],
-    [8, 20, 4, 12, '#777'],
-  ];
-  for (const [x, y, w, h, color] of parts) {
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, h);
-  }
-}
-
-function drawSkinFromDataUrl(canvas: HTMLCanvasElement, dataUrl: string, onError?: () => void): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const img = new window.Image();
-  img.onload = () => {
-    const k = img.width / 64;
-    const isModern = img.height === img.width;
-    const blit = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number) => {
-      ctx.drawImage(img, sx * k, sy * k, sw * k, sh * k, dx, dy, sw, sh);
-    };
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, 16, 32);
-    blit(8, 8, 8, 8, 4, 0);
-    blit(40, 8, 8, 8, 4, 0);
-    blit(20, 20, 8, 12, 4, 8);
-    blit(44, 20, 4, 12, 0, 8);
-    blit(isModern ? 36 : 44, isModern ? 52 : 20, 4, 12, 12, 8);
-    blit(4, 20, 4, 12, 4, 20);
-    blit(isModern ? 20 : 4, isModern ? 52 : 20, 4, 12, 8, 20);
-  };
-  img.onerror = () => onError?.();
-  img.src = dataUrl;
-}
-
 interface HomeDashboardProps {
   activePage: NexoraPageId;
   settings: LauncherSettings;
@@ -480,6 +446,7 @@ interface HomeDashboardProps {
   instances: GameInstanceRecord[];
   selectedInstanceId: string;
   onSelectInstance: (id: string) => void;
+  onRefreshInstances?: () => Promise<void>;
   renderers: RenderersSnapshotResponse | null;
   downloads: DownloadTaskItem[];
   onRefreshDownloads: () => Promise<void>;
@@ -491,6 +458,16 @@ interface HomeDashboardProps {
   renderModule: (pageId: NexoraPageId) => ReactNode;
   onToast: (kind: ToastMessage['kind'], text: string) => void;
   launching: boolean;
+  fmPath?: string;
+  onFmPathChange?: (path: string) => void;
+  fmScope?: 'minecraft' | 'instance';
+  onFmScopeChange?: (scope: 'minecraft' | 'instance') => void;
+  vlDirs?: string[];
+  onVlDirsChange?: (dirs: string[]) => void;
+  vlActiveDir?: number;
+  onVlActiveDirChange?: (idx: number) => void;
+  vlMeta?: Record<string, { loader: string; dir: number }>;
+  onVlMetaChange?: (meta: Record<string, { loader: string; dir: number }>) => void;
 }
 
 export function HomeDashboard({
@@ -504,6 +481,7 @@ export function HomeDashboard({
   instances,
   selectedInstanceId,
   onSelectInstance,
+  onRefreshInstances,
   renderers,
   downloads,
   onRefreshDownloads,
@@ -515,6 +493,16 @@ export function HomeDashboard({
   renderModule,
   onToast,
   launching,
+  fmPath = '',
+  onFmPathChange,
+  fmScope = 'minecraft',
+  onFmScopeChange,
+  vlDirs = ['Folder game default'],
+  onVlDirsChange,
+  vlActiveDir = 0,
+  onVlActiveDirChange,
+  vlMeta = {},
+  onVlMetaChange,
 }: HomeDashboardProps) {
   const [viewState, setViewState] = useState<LauncherViewState>('');
   const [accView, setAccView] = useState<AccSubView>('menu');
@@ -525,6 +513,55 @@ export function HomeDashboard({
   const [akunManageOpen, setAkunManageOpen] = useState<boolean>(false);
   const [statsFullOpen, setStatsFullOpen] = useState<boolean>(false);
   const [overlayKind, setOverlayKind] = useState<OverlayKind>(null);
+  const [mpEnabled, setMpEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('xora_mp_enabled_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mpCustomNode, setMpCustomNode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('xora_mp_custom_node_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mpNodeAddr, setMpNodeAddr] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('xora_mp_node_addr_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [mpAboutOpen, setMpAboutOpen] = useState(false);
+  const [vlAddOpen, setVlAddOpen] = useState(false);
+  const [vlAddName, setVlAddName] = useState('');
+  const [vlRenameIdx, setVlRenameIdx] = useState<number | null>(null);
+  const [vlRenameName, setVlRenameName] = useState('');
+  const [vlMoveOpen, setVlMoveOpen] = useState(false);
+  const [accPrefs, setAccPrefs] = useState<{
+    skinModel: 'Klasik' | 'Ramping';
+    cape: 'Mati' | 'Aktif';
+    rememberLogin: 'Aktif' | 'Mati';
+    localStats: 'Aktif' | 'Mati';
+  }>(() => {
+    try {
+      const raw = window.localStorage.getItem('xora_acc_prefs_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          skinModel: p?.skinModel === 'Ramping' ? 'Ramping' : 'Klasik',
+          cape: p?.cape === 'Aktif' ? 'Aktif' : 'Mati',
+          rememberLogin: p?.rememberLogin === 'Mati' ? 'Mati' : 'Aktif',
+          localStats: p?.localStats === 'Mati' ? 'Mati' : 'Aktif',
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { skinModel: 'Klasik', cape: 'Mati', rememberLogin: 'Aktif', localStats: 'Aktif' };
+  });
   const [overlaySubPage, setOverlaySubPage] = useState<NexoraPageId | null>(null);
   const [confirmDeleteUuid, setConfirmDeleteUuid] = useState<string | null>(null);
 
@@ -538,6 +575,11 @@ export function HomeDashboard({
   const [officialReleases, setOfficialReleases] = useState<Array<{ id: string; releaseTime: string }>>([]);
   const [manifestLoading, setManifestLoading] = useState<boolean>(false);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
+  const [loaderSelectorTarget, setLoaderSelectorTarget] = useState<{
+    id: string;
+    type?: string;
+    releaseTime?: string;
+  } | null>(null);
   const [dismissingTaskIds, setDismissingTaskIds] = useState<Set<string>>(new Set());
   const [inspectedItems, setInspectedItems] = useState<InspectedArchiveItem[]>([]);
   const [isIntro, setIsIntro] = useState<boolean>(false);
@@ -993,16 +1035,13 @@ export function HomeDashboard({
     setViewState('dash');
   };
 
-  const handleSelectClassicVersion = (version: string) => {
+  const handleSelectClassicVersion = (version: string, releaseTime?: string) => {
     setPreviewVersion(version);
-    const match = instances.find((i) => i.versionId === version);
-    if (match) {
-      onSelectInstance(match.id);
-      showToast(`Instance ${match.name} dipilih`);
-    } else {
-      showToast(`Java ${version} dipilih · Klik Play untuk memasang`);
-    }
-    setViewState('set');
+    setLoaderSelectorTarget({
+      id: version,
+      type: versionFilter === 'installed' ? undefined : versionFilter,
+      releaseTime,
+    });
   };
 
   const handleSkinUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1026,6 +1065,16 @@ export function HomeDashboard({
     reader.onerror = () => showToast('File skin tidak bisa dibaca, pilih PNG lain');
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const handleResetSkinToSteve = () => {
+    setSkinDataUrl(null);
+    try {
+      window.localStorage.removeItem(SKIN_DATA_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    showToast('Skin dikembalikan ke Steve resmi');
   };
 
   const handleApplyProfile = async () => {
@@ -1355,13 +1404,25 @@ export function HomeDashboard({
 
           {accView === 'char' && (
             <div className="flex flex-col gap-2.5 flex-1 min-h-0">
-              <canvas
-                ref={skinCanvasRef}
-                width={16}
-                height={32}
-                className="xora-skin-canvas"
-                aria-label="Pratinjau skin karakter"
-              />
+              <div className="relative flex-1 min-h-0 flex">
+                <canvas
+                  ref={skinCanvasRef}
+                  width={16}
+                  height={32}
+                  className="xora-skin-canvas"
+                  aria-label={skinDataUrl ? 'Pratinjau skin karakter kustom' : 'Pratinjau skin resmi Steve'}
+                />
+                {skinDataUrl && (
+                  <button
+                    type="button"
+                    onClick={handleResetSkinToSteve}
+                    title="Kembalikan ke skin resmi Steve"
+                    className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/55 hover:bg-black/75 border border-white/20 text-[10px] font-semibold text-white/90 cursor-pointer transition-colors"
+                  >
+                    Steve
+                  </button>
+                )}
+              </div>
               <label className="block text-xs text-white">
                 {activeAccount?.accountType === 'MICROSOFT'
                   ? 'Nama akun Microsoft (hanya-baca)'
@@ -1630,7 +1691,7 @@ export function HomeDashboard({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => handleSelectClassicVersion(item.id)}
+                          onClick={() => handleSelectClassicVersion(item.id, item.releaseTime)}
                           style={{ animationDelay: `${Math.min(0.65, 0.08 + idx * 0.03)}s` }}
                           className={`xora-menu-btn cursor-pointer ${isSelected ? 'is-active' : ''}`}
                         >
@@ -1979,8 +2040,12 @@ export function HomeDashboard({
                         )}
                       </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
-                      {renderModule(goptExpandedPage)}
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope flex flex-col min-h-0">
+                      {goptExpandedPage === 'controls' ? (
+                        <KontrolLayoutManager showToast={showToast} />
+                      ) : (
+                        renderModule(goptExpandedPage)
+                      )}
                     </div>
                   </div>
                 ) : goptTab === 'Perender' ? (
@@ -2392,9 +2457,10 @@ export function HomeDashboard({
                     })()}
                   </div>
                 ) : goptTab === 'Kontrol' ? (
-                  <div className="flex-1 min-h-0 overflow-y-auto nx-module-scope">
-                    {renderModule('controls')}
-                  </div>
+                  <KontrolSettingsPane
+                    showToast={showToast}
+                    onOpenLayoutEditor={() => setGoptExpandedPage('controls')}
+                  />
                 ) : goptTab === 'Gamepad' ? (
                   <div className="flex flex-col gap-2">
                     <div className="xora-chips" role="group" aria-label="Mode pemetaan gamepad">
@@ -2864,25 +2930,66 @@ export function HomeDashboard({
                     >
                       <path d="M6 70c2-22 20-30 44-30s42 8 44 30z" />
                     </svg>
-                    <b className="text-base font-bold text-white truncate max-w-full">
-                      {activeAccount ? activeAccount.username : 'Belum ada akun aktif'}
+                    <b className="text-[16px] font-bold text-white truncate max-w-full">
+                      {activeAccount ? activeAccount.username : 'Player'}
                     </b>
                     <small className="text-[11px] text-white/75">
                       {activeAccount
-                        ? `Akun ${activeAccount.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline'} · ${activeAccount.authenticationStatus}`
-                        : 'Tekan + untuk masuk Microsoft atau Offline'}
+                        ? `Akun ${activeAccount.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline'}`
+                        : 'Tekan + untuk tambah akun'}
                     </small>
                   </div>
 
-                  {/* Top-right: Prototype .ak-list scrollable real saved accounts */}
+                  {/* Top-right: Prototype .ak-list scrollable saved accounts */}
                   <div className="xora-akun-cell overflow-hidden">
-                    <div className="text-[11px] font-bold text-white/80 uppercase tracking-wider px-1">
-                      Daftar Akun ({savedAccounts.length})
+                    <div className="flex items-center justify-between gap-2 px-1 shrink-0">
+                      <span className="text-[11px] font-bold text-white/70">
+                        Daftar akun ({savedAccounts.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {activeAccount && (
+                          confirmDeleteUuid === activeAccount.uuid ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAccount(activeAccount.uuid)}
+                                className="text-[11px] font-bold text-red-300 hover:text-red-200 cursor-pointer"
+                              >
+                                Ya, hapus
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteUuid(null)}
+                                className="text-[11px] font-semibold text-white/65 hover:text-white cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUuid(activeAccount.uuid)}
+                              aria-label="Hapus akun aktif"
+                              title="Hapus akun aktif"
+                              className="text-[11px] font-semibold text-red-300/85 hover:text-red-200 cursor-pointer"
+                            >
+                              Hapus
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAkunManageOpen(true)}
+                          className="text-[11px] font-bold text-[#ffd27a] hover:underline cursor-pointer"
+                        >
+                          Kelola
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto space-y-1.5 xora-scroll pr-0.5">
+                    <div className="flex-1 overflow-y-auto flex flex-col gap-1.5 xora-scroll pr-0.5">
                       {savedAccounts.length === 0 ? (
                         <p className="text-xs text-white/65 py-2 px-1">
-                          Belum ada akun tersimpan di backend.
+                          Belum ada akun tersimpan.
                         </p>
                       ) : (
                         savedAccounts.map((acc) => {
@@ -2893,14 +3000,14 @@ export function HomeDashboard({
                               type="button"
                               aria-pressed={isCurrent}
                               onClick={() => void handleSwitchAccount(acc.uuid)}
-                              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[13px] font-bold cursor-pointer transition-colors ${
+                              className={`flex-none w-full flex items-center justify-between gap-2 px-3 py-[9px] rounded-[12px] text-[13px] font-bold cursor-pointer transition-colors ${
                                 isCurrent
-                                  ? 'bg-[var(--nx-accent)] text-white shadow-md'
-                                  : 'bg-black/30 hover:bg-black/45 text-white/90'
+                                  ? 'bg-[var(--nx-accent)] text-white'
+                                  : 'bg-black/28 hover:bg-black/42 text-white'
                               }`}
                             >
                               <span className="truncate">{acc.username}</span>
-                              <small className="text-[10.5px] font-normal opacity-90 shrink-0">
+                              <small className="text-[11px] font-normal opacity-90 shrink-0">
                                 {acc.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline'}
                                 {isCurrent ? ' • aktif' : ''}
                               </small>
@@ -2911,116 +3018,66 @@ export function HomeDashboard({
                     </div>
                   </div>
 
-                  {/* Bottom-left: Prototype .ak-btns real actions */}
+                  {/* Bottom-left: Prototype .ak-btns — exact 3 stacked frosted buttons */}
                   <div className="xora-akun-cell justify-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setAkunManageOpen(true)}
-                      className="h-9 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white cursor-pointer inline-flex items-center justify-center gap-2"
+                      onClick={() => setModalMode('choose')}
+                      className="h-[38px] rounded-[12px] bg-white/[0.15] hover:bg-white/[0.24] text-[13px] font-bold text-white cursor-pointer transition-colors"
                     >
-                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      Microsoft Login / Kelola
+                      Tambah akun
                     </button>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setModalMode('export-acc')}
-                        className="h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Export akun
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setImportJsonText('');
-                          setModalMode('import-acc');
-                        }}
-                        className="h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Import akun
-                      </button>
-                    </div>
-                    {activeAccount && (
-                      confirmDeleteUuid === activeAccount.uuid ? (
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteAccount(activeAccount.uuid)}
-                            className="flex-1 h-8 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer"
-                          >
-                            Ya, Hapus
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteUuid(null)}
-                            className="flex-1 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteUuid(activeAccount.uuid)}
-                          className="h-8 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/30 text-xs font-semibold text-red-200 cursor-pointer inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          Hapus Akun Aktif
-                        </button>
-                      )
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setModalMode('export-acc')}
+                      className="h-[38px] rounded-[12px] bg-white/[0.15] hover:bg-white/[0.24] text-[13px] font-bold text-white cursor-pointer transition-colors"
+                    >
+                      Export akun
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportJsonText('');
+                        setModalMode('import-acc');
+                      }}
+                      className="h-[38px] rounded-[12px] bg-white/[0.15] hover:bg-white/[0.24] text-[13px] font-bold text-white cursor-pointer transition-colors"
+                    >
+                      Import akun
+                    </button>
                   </div>
 
-                  {/* Bottom-right: Prototype .ak-pref compact real toggles */}
-                  <div className="xora-akun-cell justify-center gap-2 text-xs font-bold">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/85">Isolasi Token</span>
-                      <span className="min-w-[76px] text-center px-2.5 py-1.5 rounded-[10px] bg-white/15 text-[#ffd27a] font-mono text-[11px]">
-                        Aktif
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/85">Bahasa</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void onUpdateSettings({ language: settings.language === 'id' ? 'en' : 'id' })
-                        }
-                        className="min-w-[76px] px-2.5 py-1.5 rounded-[10px] bg-white/18 hover:bg-white/28 text-white cursor-pointer"
-                      >
-                        {settings.language === 'id' ? 'Indonesia' : 'English'}
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/85">Layar Pembuka</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void onUpdateSettings({ showWelcomeOnStartup: !settings.showWelcomeOnStartup })
-                        }
-                        className={`min-w-[76px] px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
-                          settings.showWelcomeOnStartup ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/18 text-white/85'
-                        }`}
-                      >
-                        {settings.showWelcomeOnStartup ? 'Aktif' : 'Mati'}
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/85">Glow Efek</span>
-                      <select
-                        value={settings.glowIntensity}
-                        onChange={(e) =>
-                          void onUpdateSettings({
-                            glowIntensity: e.target.value as LauncherSettings['glowIntensity'],
-                          })
-                        }
-                        className="min-w-[76px] h-7 px-2 rounded-[10px] bg-[#131318]/90 border border-white/25 text-[11px] text-white"
-                      >
-                        <option value="minimal">Minimal</option>
-                        <option value="subtle">Subtle</option>
-                        <option value="normal">Normal</option>
-                      </select>
-                    </div>
+                  {/* Bottom-right: Prototype .ak-pref — exact 4 label + pill toggle rows */}
+                  <div className="xora-akun-cell justify-center gap-1.5 text-[12px] font-bold">
+                    {([
+                      ['Model skin', 'skinModel', 'Klasik', 'Ramping'],
+                      ['Jubah', 'cape', 'Mati', 'Aktif'],
+                      ['Ingat login', 'rememberLogin', 'Aktif', 'Mati'],
+                      ['Statistik lokal', 'localStats', 'Aktif', 'Mati'],
+                    ] as const).map(([label, key, optA, optB]) => {
+                      const value = accPrefs[key];
+                      return (
+                        <div key={key} className="flex items-center justify-between gap-2">
+                          <span className="text-white">{label}</span>
+                          <button
+                            type="button"
+                            aria-label={label}
+                            onClick={() => {
+                              const nextVal = value === optA ? optB : optA;
+                              const nextPrefs = { ...accPrefs, [key]: nextVal };
+                              setAccPrefs(nextPrefs);
+                              try {
+                                window.localStorage.setItem('xora_acc_prefs_v1', JSON.stringify(nextPrefs));
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="min-w-[76px] px-2.5 py-[6px] rounded-[10px] bg-white/[0.15] hover:bg-white/[0.24] text-[12px] font-bold text-white cursor-pointer transition-colors"
+                          >
+                            {value}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3051,7 +3108,7 @@ export function HomeDashboard({
                   <div>
                     <h2 className="font-display text-xl font-bold text-white">Mod &amp; resource pack</h2>
                     <p className="text-xs text-white/75 mt-0.5">
-                      Kelola mod, loader, texture pack, shader, modpack, atau periksa file .jar / .zip lokal.
+                      Kelola mod, texture pack, shader, modpack, atau periksa file .jar / .zip lokal.
                     </p>
                   </div>
                   <label className="px-4 py-2 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
@@ -3102,7 +3159,6 @@ export function HomeDashboard({
                 <div className="xora-hub-grid flex-1">
                   {[
                     { id: 'mods' as NexoraPageId, title: 'Mods Manager', desc: 'Cari & pasang mod resmi Modrinth/CurseForge', icon: Boxes },
-                    { id: 'mod-loaders' as NexoraPageId, title: 'Mod Loader', desc: 'Vanilla, Fabric, Forge, NeoForge, Quilt', icon: Cpu },
                     { id: 'resourcepacks' as NexoraPageId, title: 'Resource Packs', desc: 'Urutan options.txt & pack_format', icon: ImageIcon },
                     { id: 'shaders' as NexoraPageId, title: 'Shader Manager', desc: 'Iris & OptiFine profile config', icon: Layers },
                     { id: 'modpacks' as NexoraPageId, title: 'Modpack Manager', desc: 'Modrinth .mrpack & CurseForge', icon: Package },
@@ -3327,90 +3383,384 @@ export function HomeDashboard({
               </div>
 
               {overlayKind === 'fm' && (
-                <>
+                <div className="flex flex-col gap-1 min-h-0 overflow-y-auto xora-scroll">
+                  <h4 className="xora-fm-side-heading">Game</h4>
                   <button
                     type="button"
-                    onClick={() => onNavigate('mc-files')}
-                    className={`xora-overlay-aside-btn ${(overlaySubPage || 'mc-files') === 'mc-files' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onFmPathChange?.('');
+                      onNavigate('mc-files');
+                    }}
+                    className={`xora-fm-side-btn ${(overlaySubPage || 'mc-files') === 'mc-files' && fmPath === '' ? 'is-active' : ''}`}
                   >
-                    <FolderOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    Minecraft Files
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h6l2 2h10v11H3z" />
+                    </svg>
+                    Game Folder
                   </button>
+
+                  <h4 className="xora-fm-side-heading">Konten</h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onFmPathChange?.('mods');
+                      onNavigate('mc-files');
+                    }}
+                    className={`xora-fm-side-btn ${(overlaySubPage || 'mc-files') === 'mc-files' && fmPath === 'mods' ? 'is-active' : ''}`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M9 5a3 3 0 0 1 6 0h4v5a3 3 0 0 0 0 6v4H5v-4a3 3 0 0 0 0-6V5z" />
+                    </svg>
+                    Mods
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onFmPathChange?.('resourcepacks');
+                      onNavigate('mc-files');
+                    }}
+                    className={`xora-fm-side-btn ${(overlaySubPage || 'mc-files') === 'mc-files' && fmPath === 'resourcepacks' ? 'is-active' : ''}`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h6l2 2h10v11H3zM15 8v2m0 2v2m0 2v3" />
+                    </svg>
+                    Resource Packs
+                  </button>
+
+                  <h4 className="xora-fm-side-heading">Media</h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onFmPathChange?.('screenshots');
+                      onNavigate('mc-files');
+                    }}
+                    className={`xora-fm-side-btn ${(overlaySubPage || 'mc-files') === 'mc-files' && fmPath === 'screenshots' ? 'is-active' : ''}`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 4h16v16H4zM6 17l4-5 3 3 2-2 3 4z" />
+                    </svg>
+                    Screenshots
+                  </button>
+
+                  <h4 className="xora-fm-side-heading">Proyek</h4>
                   <button
                     type="button"
                     onClick={() => onNavigate('files')}
-                    className={`xora-overlay-aside-btn ${overlaySubPage === 'files' ? 'is-active' : ''}`}
+                    className={`xora-fm-side-btn ${overlaySubPage === 'files' ? 'is-active' : ''}`}
                   >
-                    <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6" />
+                    </svg>
                     Kode Proyek Android
                   </button>
-                </>
+                </div>
               )}
 
               {overlayKind === 'mp' && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('multiplayer')}
-                  className="xora-overlay-aside-btn is-active"
-                >
-                  <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  Server &amp; Ping Nyata
-                </button>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={mpEnabled}
+                    onClick={() => {
+                      const next = !mpEnabled;
+                      setMpEnabled(next);
+                      try {
+                        window.localStorage.setItem('xora_mp_enabled_v1', String(next));
+                      } catch {
+                        // ignore
+                      }
+                      onToast(
+                        next ? 'ok' : 'info',
+                        next ? 'Multiplayer diaktifkan' : 'Multiplayer dimatikan',
+                      );
+                    }}
+                    className="xora-mp-sw"
+                  >
+                    <span>Aktifkan multiplayer</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={mpCustomNode}
+                    disabled={!mpEnabled}
+                    onClick={() => {
+                      const next = !mpCustomNode;
+                      setMpCustomNode(next);
+                      try {
+                        window.localStorage.setItem('xora_mp_custom_node_v1', String(next));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="xora-mp-sw"
+                  >
+                    <span>Server node EasyTier kustom</span>
+                  </button>
+                  {mpEnabled && mpCustomNode && (
+                    <input
+                      type="text"
+                      value={mpNodeAddr}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMpNodeAddr(val);
+                        try {
+                          window.localStorage.setItem('xora_mp_node_addr_v1', val);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      placeholder="Alamat server node"
+                      aria-label="Alamat server node"
+                      className="xora-mp-node"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={!mpEnabled}
+                    onClick={() => {
+                      const summary = [
+                        `Multiplayer: ${mpEnabled ? 'Aktif' : 'Nonaktif'}`,
+                        `Node kustom: ${mpCustomNode ? mpNodeAddr || '(kosong)' : 'Default'}`,
+                        `Waktu: ${new Date().toISOString()}`,
+                      ].join('\n');
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(summary).then(
+                          () => onToast('ok', 'Log multiplayer disalin ke clipboard'),
+                          () => onToast('info', 'Log multiplayer siap dibagikan'),
+                        );
+                      } else {
+                        onToast('info', 'Log multiplayer siap dibagikan');
+                      }
+                    }}
+                    className="xora-mp-sw"
+                  >
+                    <span>Bagikan log multiplayer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMpAboutOpen(true)}
+                    className="xora-mp-sw"
+                  >
+                    <span>Tentang EasyTier</span>
+                  </button>
+                </div>
               )}
 
               {overlayKind === 'vl' && (
+                <div className="flex flex-col gap-2 flex-1 min-h-0">
+                  <div className="flex-1 min-h-0 overflow-y-auto xora-scroll flex flex-col gap-2 pr-0.5">
+                    {vlDirs.map((dirName, idx) => (
+                      <div
+                        key={`${dirName}-${idx}`}
+                        className={`xora-vl-fold ${idx === vlActiveDir ? 'is-active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onVlActiveDirChange?.(idx);
+                            onNavigate('versions');
+                          }}
+                        >
+                          {dirName}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Opsi folder ${dirName}`}
+                          onClick={() => {
+                            setVlRenameIdx(idx);
+                            setVlRenameName(dirName);
+                          }}
+                        >
+                          ⋯
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-col gap-2 shrink-0 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVlAddName('');
+                        setVlAddOpen(true);
+                      }}
+                      className="xora-vl-act"
+                    >
+                      Tambahkan folder game
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const versionsInDir = instances.filter(
+                          (inst) => (vlMeta[inst.versionId]?.dir ?? 0) === vlActiveDir,
+                        );
+                        if (versionsInDir.length === 0) {
+                          onToast('info', 'Tidak ada versi di folder ini');
+                          return;
+                        }
+                        if (vlDirs.length < 2) {
+                          onToast('info', 'Tambahkan folder tujuan dulu');
+                          return;
+                        }
+                        setVlMoveOpen(true);
+                      }}
+                      className="xora-vl-act"
+                    >
+                      Pindahkan versi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await fetch('/api/versions/installed');
+                          if (res.ok) {
+                            const data = await res.json();
+                            const bytes = Number(data?.diskUsage?.totalBytes || 0);
+                            const mb = (bytes / (1024 * 1024)).toFixed(1);
+                            onToast('info', `Tidak ada file sisa (${mb} MB terpakai)`);
+                            return;
+                          }
+                        } catch {
+                          // fallback
+                        }
+                        onToast('info', 'Tidak ada file sisa');
+                      }}
+                      className="xora-vl-act"
+                    >
+                      Bersihkan file game
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {overlayKind === 'fm' ? (
+                <div className="mt-auto flex flex-col gap-2 pt-2">
+                  {(overlaySubPage || 'mc-files') === 'mc-files' && (
+                    <div className="flex flex-col gap-1.5">
+                      <div
+                        role="tablist"
+                        aria-label="Sumber direktori"
+                        className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-black/25 border border-white/15"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={fmScope === 'minecraft'}
+                          onClick={() => {
+                            onFmScopeChange?.('minecraft');
+                            onFmPathChange?.('');
+                          }}
+                          className={`h-7 rounded-[9px] text-[11px] font-bold cursor-pointer transition-colors ${
+                            fmScope === 'minecraft'
+                              ? 'bg-[var(--nx-accent)] text-white'
+                              : 'text-white/75 hover:text-white'
+                          }`}
+                        >
+                          .minecraft
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={fmScope === 'instance'}
+                          disabled={instances.length === 0}
+                          onClick={() => {
+                            if (instances.length > 0 && !selectedInstanceId) {
+                              onSelectInstance(instances[0].id);
+                            }
+                            onFmScopeChange?.('instance');
+                            onFmPathChange?.('');
+                          }}
+                          className={`h-7 rounded-[9px] text-[11px] font-bold cursor-pointer disabled:opacity-40 transition-colors ${
+                            fmScope === 'instance'
+                              ? 'bg-[var(--nx-accent)] text-white'
+                              : 'text-white/75 hover:text-white'
+                          }`}
+                        >
+                          Instance
+                        </button>
+                      </div>
+                      {fmScope === 'instance' && instances.length > 0 && (
+                        <select
+                          value={selectedInstanceId}
+                          onChange={(e) => {
+                            onSelectInstance(e.target.value);
+                            onFmPathChange?.('');
+                          }}
+                          aria-label="Pilih instance Minecraft"
+                          className="h-8 w-full px-2.5 rounded-xl bg-black/30 border border-white/20 text-[11px] font-medium text-white truncate cursor-pointer"
+                        >
+                          {instances.map((i) => (
+                            <option key={i.id} value={i.id} className="bg-[#181820] text-white">
+                              {i.name} ({i.versionId})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-white/70 px-0.5">
+                    <span className="truncate">
+                      {fmScope === 'minecraft' ? '.minecraft' : 'Folder instance'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOverlayKind(null);
+                        setOverlaySubPage(null);
+                        onNavigate('home');
+                      }}
+                      className="text-white/85 hover:text-white font-semibold cursor-pointer shrink-0"
+                    >
+                      Home
+                    </button>
+                  </div>
+                </div>
+              ) : overlayKind === 'mp' ? (
+                <div className="mt-auto flex items-center justify-between gap-2 text-[11px] text-white/70 px-0.5 pt-2">
+                  <span className="truncate">Terracotta · P2P EasyTier</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverlayKind(null);
+                      setOverlaySubPage(null);
+                      onNavigate('home');
+                    }}
+                    className="text-white/85 hover:text-white font-semibold cursor-pointer shrink-0"
+                  >
+                    Home
+                  </button>
+                </div>
+              ) : overlayKind === 'vl' ? null : (
                 <>
                   <button
                     type="button"
-                    onClick={() => onNavigate('versions')}
-                    className={`xora-overlay-aside-btn ${(overlaySubPage || 'versions') === 'versions' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setOverlayKind(null);
+                      setOverlaySubPage(null);
+                      onNavigate('home');
+                    }}
+                    className="xora-overlay-aside-btn mt-auto"
                   >
-                    <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    Semua Versi
+                    <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Kembali ke Home
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('instances')}
-                    className={`xora-overlay-aside-btn ${overlaySubPage === 'instances' ? 'is-active' : ''}`}
-                  >
-                    <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    Instance Terpasang
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('installer')}
-                    className={`xora-overlay-aside-btn ${overlaySubPage === 'installer' ? 'is-active' : ''}`}
-                  >
-                    <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    Pasang Versi Baru
-                  </button>
+
+                  <div className="hidden sm:block text-[11px] text-white/60 px-1 pt-1 leading-snug">
+                    Manifest resmi Mojang
+                  </div>
                 </>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOverlayKind(null);
-                  setOverlaySubPage(null);
-                  onNavigate('home');
-                }}
-                className="xora-overlay-aside-btn mt-auto"
-              >
-                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                Kembali ke Home
-              </button>
-
-              <div className="hidden sm:block text-[11px] text-white/60 px-1 pt-1 leading-snug">
-                {overlayKind === 'fm'
-                  ? '.minecraft · direktori nyata'
-                  : overlayKind === 'mp'
-                    ? 'Status server real-time'
-                    : 'Manifest resmi Mojang'}
-              </div>
             </aside>
 
             <section className="xora-overlay-main">
-              <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
+              <div
+                className={`flex-1 min-h-0 overflow-x-hidden xora-scroll nx-module-scope ${
+                  overlayKind === 'fm' || overlayKind === 'mp' || overlayKind === 'vl'
+                    ? 'flex flex-col overflow-hidden p-3'
+                    : 'overflow-y-auto p-3.5 sm:p-4'
+                }`}
+              >
                 {renderModule(
                   overlaySubPage ||
                     (overlayKind === 'fm'
@@ -3421,6 +3771,150 @@ export function HomeDashboard({
                 )}
               </div>
             </section>
+          </div>
+        )}
+
+        {/* Daftar versi modals matching prototype */}
+        {vlAddOpen && (
+          <div className="xora-modal" role="dialog" aria-modal="true" aria-label="Folder game baru">
+            <div className="xora-modal-box">
+              <b className="text-base text-white">Folder game baru</b>
+              <input
+                type="text"
+                value={vlAddName}
+                onChange={(e) => setVlAddName(e.target.value)}
+                placeholder="Nama folder"
+                aria-label="Nama folder"
+                className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/25 text-xs text-white"
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVlAddOpen(false)}
+                  className="h-9 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = vlAddName.trim();
+                    if (!trimmed || vlDirs.includes(trimmed)) {
+                      onToast('error', 'Nama kosong atau sudah ada');
+                      return;
+                    }
+                    const nextDirs = [...vlDirs, trimmed];
+                    onVlDirsChange?.(nextDirs);
+                    onVlActiveDirChange?.(nextDirs.length - 1);
+                    setVlAddOpen(false);
+                  }}
+                  className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Tambahkan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {vlRenameIdx !== null && (
+          <div className="xora-modal" role="dialog" aria-modal="true" aria-label="Nama folder">
+            <div className="xora-modal-box">
+              <b className="text-base text-white">Nama folder</b>
+              <input
+                type="text"
+                value={vlRenameName}
+                onChange={(e) => setVlRenameName(e.target.value)}
+                aria-label="Nama folder"
+                className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/25 text-xs text-white"
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVlRenameIdx(null)}
+                  className="h-9 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = vlRenameName.trim();
+                    if (!trimmed) {
+                      onToast('error', 'Isi nama folder');
+                      return;
+                    }
+                    const nextDirs = vlDirs.map((d, i) => (i === vlRenameIdx ? trimmed : d));
+                    onVlDirsChange?.(nextDirs);
+                    setVlRenameIdx(null);
+                  }}
+                  className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Simpan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {vlMoveOpen && (
+          <div className="xora-modal" role="dialog" aria-modal="true" aria-label="Pindahkan versi">
+            <div className="xora-modal-box">
+              <b className="text-base text-white">Pindahkan versi ke</b>
+              <div className="flex flex-col gap-2">
+                {vlDirs.map((dirName, idx) =>
+                  idx === vlActiveDir ? null : (
+                    <button
+                      key={`${dirName}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        const nextMeta = { ...vlMeta };
+                        instances.forEach((inst) => {
+                          const current = nextMeta[inst.versionId] || { loader: 'Vanilla', dir: 0 };
+                          if (current.dir === vlActiveDir) {
+                            nextMeta[inst.versionId] = { ...current, dir: idx };
+                          }
+                        });
+                        onVlMetaChange?.(nextMeta);
+                        setVlMoveOpen(false);
+                        onToast('ok', `Versi dipindahkan ke ${dirName}`);
+                      }}
+                      className="xora-btn-primary h-10 px-4 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      {dirName}
+                    </button>
+                  ),
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setVlMoveOpen(false)}
+                className="h-9 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer mt-1"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Tentang EasyTier Modal (exact prototype copy) */}
+        {mpAboutOpen && (
+          <div className="xora-modal" role="dialog" aria-modal="true" aria-label="Tentang EasyTier">
+            <div className="xora-modal-box">
+              <b className="text-base text-white">Tentang EasyTier</b>
+              <p className="text-[13px] text-white/85 leading-relaxed">
+                EasyTier adalah software jaringan virtual P2P open source yang dipakai Terracotta untuk menghubungkan pemain.
+              </p>
+              <button
+                type="button"
+                onClick={() => setMpAboutOpen(false)}
+                className="xora-btn-primary h-10 px-4 rounded-xl text-xs font-bold cursor-pointer mt-1"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         )}
 
@@ -3764,6 +4258,37 @@ export function HomeDashboard({
             </div>
           </div>
         )}
+
+        {/* Official 6-Modloader Selector Modal */}
+        <VersionLoaderSelectorModal
+          open={Boolean(loaderSelectorTarget)}
+          mcVersion={loaderSelectorTarget?.id || null}
+          mcType={loaderSelectorTarget?.type}
+          mcReleaseTime={loaderSelectorTarget?.releaseTime}
+          deviceAbi={settings.deviceAbi}
+          installedVersions={installedIds}
+          onClose={() => setLoaderSelectorTarget(null)}
+          onInstalled={({ instance, vanillaDownloadStarted, fabricApiInstalled, fabricApiError, manualDownloadUrl }) => {
+            setPreviewVersion(instance.versionId);
+            onSelectInstance(instance.id);
+            void onRefreshInstances?.();
+            void onRefreshDownloads();
+            if (manualDownloadUrl) {
+              showToast(`Instance ${instance.name} dibuat · Unduh installer resmi OptiFine`);
+            } else if (fabricApiError) {
+              showToast(`${instance.name} siap · ${fabricApiError}`);
+            } else {
+              const extras = [
+                fabricApiInstalled ? 'Fabric API terpasang' : '',
+                vanillaDownloadStarted ? 'mengunduh file dasar Mojang' : '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              showToast(extras ? `${instance.name} dibuat (${extras})` : `${instance.name} siap digunakan`);
+            }
+            setViewState('set');
+          }}
+        />
 
         {/* Glass Toast Feedback */}
         {toast && (

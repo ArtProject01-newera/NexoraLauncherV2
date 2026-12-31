@@ -1,36 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  Download,
-  HardDrive,
-  Layers,
-  Loader2,
-  Pause,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-  Wrench,
-  XCircle,
-} from 'lucide-react';
+import { Loader2, Pause, Play, X } from 'lucide-react';
 import type {
   GameInstanceRecord,
   InstalledVersionRecord,
-  IntegrityCheckResult,
   MojangManifestResponse,
-  MojangVersionDetailResponse,
-  MojangVersionItem,
   VersionDownloadJob,
 } from '../types';
-
-type FilterTab = 'all' | 'release' | 'snapshot' | 'old_beta' | 'old_alpha' | 'installed' | 'downloading';
-type SortMode = 'newest' | 'oldest' | 'name';
+import { formatBytes, NexoraModal } from './NexoraUI';
+import { VersionLoaderSelectorModal } from './VersionLoaderSelectorModal';
+import type { ToastMessage } from './ui/NexoraDesignSystem';
 
 interface VersionsViewProps {
   deviceAbi: 'arm64-v8a' | 'armeabi-v7a';
@@ -40,108 +18,60 @@ interface VersionsViewProps {
   onPlayInstance?: (instanceId: string) => void;
   onRefreshInstances?: () => Promise<void>;
   onRefreshDownloads?: () => Promise<void>;
+  activeDir?: number;
+  vlMeta?: Record<string, { loader: string; dir: number }>;
+  onUpdateVlMeta?: (meta: Record<string, { loader: string; dir: number }>) => void;
+  onClose?: () => void;
+  onToast?: (kind: ToastMessage['kind'], text: string) => void;
 }
 
-const PAGE_STEP = 120;
-
-const TYPE_META: Record<string, { label: string; badgeClass: string }> = {
-  release: {
-    label: 'Release',
-    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
-  },
-  snapshot: {
-    label: 'Snapshot',
-    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
-  },
-  old_beta: {
-    label: 'Old Beta',
-    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
-  },
-  old_alpha: {
-    label: 'Old Alpha',
-    badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
-  },
-};
-
-function formatBytes(bytes: number | null | undefined): string {
-  if (!bytes || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function formatSpeed(bps: number): string {
-  if (!bps || bps <= 0) return '—';
-  if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(0)} KB/s`;
-  return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
-}
-
-function formatEta(seconds: number | null): string {
-  if (seconds === null || seconds === undefined || seconds < 0) return '—';
-  if (seconds === 0) return 'Selesai';
-  if (seconds < 60) return `${seconds}d`;
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}m ${s}d`;
-}
-
-function formatDate(iso: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: '2-digit' });
-}
+type InstalledFilter = 0 | 1 | 2; // 0: Semua, 1: Vanila, 2: Bisa di-mod
+type CatalogType = 'release' | 'snapshot' | 'all';
 
 function isJobActive(job: VersionDownloadJob | undefined): boolean {
   if (!job) return false;
   return ['queued', 'downloading', 'verifying', 'installing'].includes(job.state);
 }
 
+function formatDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: '2-digit' });
+}
+
 export function VersionsView({
   deviceAbi,
   onSelectActiveInstance,
   onOpenInstaller,
-  onPlayInstance,
   onRefreshInstances,
   onRefreshDownloads,
+  activeDir = 0,
+  vlMeta = {},
+  onUpdateVlMeta,
+  onClose,
+  onToast,
 }: VersionsViewProps) {
-  const [tab, setTab] = useState<FilterTab>('release');
-  const [sortMode, setSortMode] = useState<SortMode>('newest');
-  const [query, setQuery] = useState('');
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
-  const [targetAbi, setTargetAbi] = useState<'arm64-v8a' | 'armeabi-v7a'>(deviceAbi);
-  const [assetScope, setAssetScope] = useState<'full' | 'core'>('full');
+  const [adding, setAdding] = useState(false);
+  const [vf, setVf] = useState<InstalledFilter>(0);
+  const [catalogType, setCatalogType] = useState<CatalogType>('release');
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(80);
 
   const [manifest, setManifest] = useState<MojangManifestResponse | null>(null);
   const [installedList, setInstalledList] = useState<InstalledVersionRecord[]>([]);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
-  const [diskUsage, setDiskUsage] = useState<{ totalBytes: number; installedCount: number; assetsObjectsCount: number }>({
-    totalBytes: 0,
-    installedCount: 0,
-    assetsObjectsCount: 0,
-  });
   const [jobs, setJobs] = useState<VersionDownloadJob[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [selectedId, setSelectedId] = useState<string>('');
-  const [detail, setDetail] = useState<MojangVersionDetailResponse | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [integrityReport, setIntegrityReport] = useState<IntegrityCheckResult | null>(null);
+  const [pickLoaderVersion, setPickLoaderVersion] = useState<{ id: string; type?: string; releaseTime?: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const prevJobStatesRef = useRef<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    setTargetAbi(deviceAbi);
-  }, [deviceAbi]);
 
   const loadInstalledAndJobs = useCallback(async () => {
     try {
@@ -151,7 +81,6 @@ export function VersionsView({
       setInstalledList(Array.isArray(data.installed) ? data.installed : []);
       setActiveVersionId(data.activeVersionId || null);
       if (Array.isArray(data.jobs)) setJobs(data.jobs);
-      if (data.diskUsage) setDiskUsage(data.diskUsage);
     } catch {
       // non-fatal
     }
@@ -169,10 +98,6 @@ export function VersionsView({
       const payload = data as MojangManifestResponse;
       setManifest(payload);
       if (payload.activeVersionId) setActiveVersionId(payload.activeVersionId);
-      setSelectedId((prev) => {
-        if (prev && payload.versions.some((v) => v.id === prev)) return prev;
-        return payload.latest.release || payload.versions[0]?.id || '';
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghubungi server resmi Mojang.');
     } finally {
@@ -181,11 +106,11 @@ export function VersionsView({
   }, []);
 
   useEffect(() => {
-    loadManifest(false);
-    loadInstalledAndJobs();
+    void loadManifest(false);
+    void loadInstalledAndJobs();
   }, [loadManifest, loadInstalledAndJobs]);
 
-  // Real-time Server-Sent Events subscription for download progress
+  // Real-time SSE updates for active Mojang downloads
   useEffect(() => {
     let closed = false;
     let source: EventSource | null = null;
@@ -200,14 +125,14 @@ export function VersionsView({
         const prev = prevJobStatesRef.current.get(j.id);
         if (prev && prev !== 'completed' && j.state === 'completed') {
           anyJustCompleted = true;
-          setNotice(`Minecraft ${j.versionId} berhasil diinstal & diverifikasi SHA-1.`);
+          onToast?.('ok', `Java ${j.versionId} berhasil diinstal`);
         }
         prevJobStatesRef.current.set(j.id, j.state);
       }
       if (anyJustCompleted) {
-        loadInstalledAndJobs();
-        onRefreshInstances?.();
-        onRefreshDownloads?.();
+        void loadInstalledAndJobs();
+        void onRefreshInstances?.();
+        void onRefreshDownloads?.();
       }
     };
 
@@ -218,11 +143,10 @@ export function VersionsView({
           const parsed = JSON.parse(event.data);
           if (Array.isArray(parsed.jobs)) handleJobSnapshot(parsed.jobs);
         } catch {
-          // ignore malformed chunk
+          // ignore
         }
       };
       source.onerror = () => {
-        // Fallback polling if SSE drops
         if (!pollTimer && !closed) {
           pollTimer = setInterval(async () => {
             try {
@@ -234,11 +158,11 @@ export function VersionsView({
             } catch {
               // ignore
             }
-          }, 1200);
+          }, 1500);
         }
       };
     } catch {
-      pollTimer = setInterval(loadInstalledAndJobs, 1500);
+      pollTimer = setInterval(() => void loadInstalledAndJobs(), 2000);
     }
 
     return () => {
@@ -246,162 +170,55 @@ export function VersionsView({
       source?.close();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [loadInstalledAndJobs, onRefreshInstances, onRefreshDownloads]);
+  }, [loadInstalledAndJobs, onRefreshInstances, onRefreshDownloads, onToast]);
 
-  useEffect(() => {
-    if (!selectedId) return;
-    let active = true;
-    setDetailLoading(true);
-    setDetailError(null);
-    setIntegrityReport((prev) => (prev?.versionId === selectedId ? prev : null));
-    fetch(`/api/mojang-version-detail?id=${encodeURIComponent(selectedId)}&abi=${targetAbi}`)
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        return data as MojangVersionDetailResponse;
-      })
-      .then((data) => {
-        if (active) setDetail(data);
-      })
-      .catch((err) => {
-        if (active) setDetailError(err instanceof Error ? err.message : 'Gagal memuat metadata resmi Mojang.');
-      })
-      .finally(() => {
-        if (active) setDetailLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedId, targetAbi]);
+  const installedIds = useMemo(() => new Set(installedList.map((v) => v.versionId)), [installedList]);
 
-  useEffect(() => {
-    setVisibleLimit(PAGE_STEP);
-  }, [tab, query, sortMode]);
+  const activeJobs = useMemo(() => jobs.filter((j) => isJobActive(j) || j.state === 'paused'), [jobs]);
 
-  const installedMap = useMemo(
-    () => new Map(installedList.map((item) => [item.versionId, item])),
-    [installedList]
+  const metaFor = useCallback(
+    (versionId: string) => vlMeta[versionId] || { loader: 'Vanilla', dir: 0 },
+    [vlMeta],
   );
 
-  const latestJobByVersion = useMemo(() => {
-    const map = new Map<string, VersionDownloadJob>();
-    for (const j of jobs) {
-      if (!map.has(j.versionId)) map.set(j.versionId, j);
-    }
-    return map;
-  }, [jobs]);
-
-  const activeJobsCount = useMemo(
-    () => jobs.filter((j) => isJobActive(j)).length,
-    [jobs]
+  const installedInDir = useMemo(
+    () => installedList.filter((v) => metaFor(v.versionId).dir === activeDir),
+    [installedList, metaFor, activeDir],
   );
 
-  const filteredVersions = useMemo<MojangVersionItem[]>(() => {
-    if (!manifest) return [];
-    const q = query.trim().toLowerCase();
-    let list = manifest.versions;
-
-    if (tab === 'installed') {
-      list = list.filter((v) => installedMap.has(v.id));
-    } else if (tab !== 'all' && tab !== 'downloading') {
-      list = list.filter((v) => v.type === tab);
-    }
-
-    if (q) {
-      list = list.filter(
-        (v) =>
-          v.id.toLowerCase().includes(q) ||
-          v.type.toLowerCase().includes(q) ||
-          v.releaseTime.toLowerCase().includes(q)
-      );
-    }
-
-    const sorted = [...list];
-    if (sortMode === 'oldest') {
-      sorted.sort((a, b) => a.releaseTime.localeCompare(b.releaseTime));
-    } else if (sortMode === 'name') {
-      sorted.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
-    } else {
-      sorted.sort((a, b) => b.releaseTime.localeCompare(a.releaseTime));
-    }
-    return sorted;
-  }, [manifest, tab, query, sortMode, installedMap]);
-
-  const visibleVersions = useMemo(
-    () => filteredVersions.slice(0, visibleLimit),
-    [filteredVersions, visibleLimit]
+  const moddableInDir = useMemo(
+    () => installedInDir.filter((v) => metaFor(v.versionId).loader !== 'Vanilla'),
+    [installedInDir, metaFor],
   );
 
-  const selectedInstalled = installedMap.get(selectedId) || null;
-  const selectedJob = latestJobByVersion.get(selectedId) || null;
+  const vanillaInDir = useMemo(
+    () => installedInDir.filter((v) => metaFor(v.versionId).loader === 'Vanilla'),
+    [installedInDir, metaFor],
+  );
 
-  const startDownloadVersion = async (versionId: string, scope: 'full' | 'core' = assetScope, isRepair = false) => {
-    setActionBusy(`dl_${versionId}`);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch('/api/versions/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ versionId, abi: targetAbi, assetScope: scope, isRepair }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memulai unduhan.');
-      if (Array.isArray(data.jobs)) setJobs(data.jobs);
-      setNotice(
-        isRepair
-          ? `Memulai perbaikan SHA-1 & unduh ulang file rusak untuk Minecraft ${versionId}...`
-          : `Mengunduh Minecraft ${versionId} (${scope === 'full' ? 'Full Assets' : 'Core'}) dari server resmi Mojang...`
-      );
-      onRefreshDownloads?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memulai unduhan.');
-    } finally {
-      setActionBusy(null);
-    }
+  const displayedInstalled = useMemo(() => {
+    if (vf === 1) return vanillaInDir;
+    if (vf === 2) return moddableInDir;
+    return installedInDir;
+  }, [vf, installedInDir, vanillaInDir, moddableInDir]);
+
+  const filteredCatalog = useMemo(() => {
+    const list = manifest?.versions || [];
+    const q = catalogQuery.trim().toLowerCase();
+    return list.filter((v) => {
+      if (catalogType !== 'all' && v.type !== catalogType) return false;
+      if (q && !v.id.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [manifest, catalogType, catalogQuery]);
+
+  const flashNotice = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice((prev) => (prev === msg ? null : prev)), 2500);
   };
 
-  const controlJob = async (jobId: string, action: 'pause' | 'resume' | 'cancel') => {
-    setActionBusy(`${action}_${jobId}`);
-    setError(null);
-    try {
-      const res = await fetch(`/api/versions/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `Gagal ${action} unduhan.`);
-      if (Array.isArray(data.jobs)) setJobs(data.jobs);
-      onRefreshDownloads?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Gagal ${action} unduhan.`);
-    } finally {
-      setActionBusy(null);
-    }
-  };
-
-  const handleVerifyIntegrity = async (versionId: string) => {
-    setVerifyingId(versionId);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch(`/api/versions/${encodeURIComponent(versionId)}/verify`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memverifikasi integritas file.');
-      setIntegrityReport(data.result as IntegrityCheckResult);
-      if (Array.isArray(data.installed)) setInstalledList(data.installed);
-      const r = data.result as IntegrityCheckResult;
-      if (r.corruptedFiles.length === 0) {
-        setNotice(`Integritas Minecraft ${versionId} valid: ${r.validFiles}/${r.checkedFiles} file lulus SHA-1.`);
-      } else {
-        setError(`Terdeteksi ${r.corruptedFiles.length} file rusak atau hilang pada Minecraft ${versionId}. Klik Perbaiki untuk mengunduh ulang.`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verifikasi SHA-1 gagal.');
-    } finally {
-      setVerifyingId(null);
-    }
-  };
-
-  const handleSetActive = async (versionId: string, andPlay = false) => {
-    setActionBusy(`active_${versionId}`);
+  const handleSelectActive = async (versionId: string) => {
+    setBusyId(versionId);
     setError(null);
     try {
       const res = await fetch('/api/versions/active', {
@@ -410,1062 +227,374 @@ export function VersionsView({
         body: JSON.stringify({ versionId }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memilih versi utama.');
-      setActiveVersionId(data.activeVersionId);
+      if (!res.ok) throw new Error(data.error || 'Gagal memilih versi.');
+      setActiveVersionId(data.activeVersionId || versionId);
       if (data.instance && onSelectActiveInstance) {
         onSelectActiveInstance(data.instance as GameInstanceRecord);
       }
       await onRefreshInstances?.();
-      setNotice(`Minecraft ${versionId} ditetapkan sebagai versi utama untuk dimainkan.`);
-      if (andPlay && data.instance && onPlayInstance) {
-        onPlayInstance((data.instance as GameInstanceRecord).id);
-      }
+      flashNotice(`Java ${versionId} dipilih`);
+      onToast?.('ok', `Java ${versionId} dipilih`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memilih versi utama.');
+      setError(err instanceof Error ? err.message : 'Gagal memilih versi.');
     } finally {
-      setActionBusy(null);
+      setBusyId(null);
     }
   };
 
-  const handleUninstall = async (versionId: string) => {
-    setActionBusy(`del_${versionId}`);
-    setError(null);
+  const handleDeleteVersion = async (versionId: string) => {
+    setBusyId(versionId);
     setConfirmDeleteId(null);
+    setError(null);
     try {
       const res = await fetch(`/api/versions/${encodeURIComponent(versionId)}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus versi.');
       setInstalledList(Array.isArray(data.installed) ? data.installed : []);
       setActiveVersionId(data.activeVersionId || null);
-      if (data.diskUsage) setDiskUsage(data.diskUsage);
-      setIntegrityReport((prev) => (prev?.versionId === versionId ? null : prev));
-      setNotice(`Minecraft ${versionId} berhasil dihapus dari penyimpanan lokal.`);
+      const nextMeta = { ...vlMeta };
+      delete nextMeta[versionId];
+      onUpdateVlMeta?.(nextMeta);
+      await onRefreshInstances?.();
+      flashNotice(`Java ${versionId} dihapus`);
+      onToast?.('info', `Java ${versionId} dihapus`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus versi.');
     } finally {
-      setActionBusy(null);
+      setBusyId(null);
     }
   };
 
-  const counts = manifest?.counts || {
-    all: manifest?.versions.length || 0,
-    release: 0,
-    snapshot: 0,
-    old_beta: 0,
-    old_alpha: 0,
-  };
+  // Unused legacy onOpenInstaller prop kept for compatibility
+  void onOpenInstaller;
 
-  const tabs: Array<{ id: FilterTab; label: string; count: number }> = [
-    { id: 'all', label: 'Semua', count: counts.all },
-    { id: 'release', label: 'Release', count: counts.release },
-    { id: 'snapshot', label: 'Snapshot', count: counts.snapshot },
-    { id: 'old_beta', label: 'Old Beta', count: counts.old_beta },
-    { id: 'old_alpha', label: 'Old Alpha', count: counts.old_alpha },
-    { id: 'installed', label: 'Installed', count: installedList.length },
-    { id: 'downloading', label: 'Downloads', count: activeJobsCount > 0 ? activeJobsCount : jobs.length },
-  ];
-
-  const renderJobCard = (job: VersionDownloadJob, compact = false) => {
-    const active = isJobActive(job);
-    const paused = job.state === 'paused';
-    const failed = job.state === 'failed';
-    const cancelled = job.state === 'cancelled';
-    const completed = job.state === 'completed';
-
-    return (
-      <div
-        key={job.id}
-        className={`rounded-2xl border p-4 space-y-3 ${
-          failed
-            ? 'bg-red-500/14 border-red-500/40'
-            : completed
-            ? 'bg-emerald-500/12 border-emerald-500/35'
-            : paused
-            ? 'bg-amber-500/12 border-amber-500/35'
-            : 'bg-black/40 border-[var(--nx-accent)]/30'
-        }`}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-display text-sm font-semibold text-white">
-                Minecraft {job.versionId}
-              </span>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-white/85">
-                {job.abi} · {job.assetScope === 'full' ? 'Full Assets' : 'Core'}
-              </span>
-              {job.isRepair && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200">
-                  Repair
-                </span>
-              )}
-              <span
-                className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
-                  completed
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                    : failed
-                    ? 'bg-red-500/15 border-red-500/35 text-red-300'
-                    : paused
-                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
-                    : cancelled
-                    ? 'bg-white/[0.06] border-white/15 text-white/85'
-                    : 'bg-red-500/20 border-red-500/40 text-red-200'
-                }`}
-              >
-                {job.state === 'downloading'
-                  ? 'Downloading'
-                  : job.state === 'installing'
-                  ? 'Installing'
-                  : job.state === 'verifying'
-                  ? 'Verifying SHA-1'
-                  : job.state === 'queued'
-                  ? 'Queued'
-                  : job.state === 'paused'
-                  ? 'Paused'
-                  : job.state === 'completed'
-                  ? 'Installed'
-                  : job.state === 'cancelled'
-                  ? 'Cancelled'
-                  : 'Failed'}
-              </span>
-            </div>
-            <p className="text-xs text-white/85 mt-1 break-words">{job.phase}</p>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {active && (
-              <button
-                type="button"
-                onClick={() => controlJob(job.id, 'pause')}
-                disabled={actionBusy === `pause_${job.id}`}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                Pause
-              </button>
-            )}
-            {(paused || failed) && (
-              <button
-                type="button"
-                onClick={() => controlJob(job.id, 'resume')}
-                disabled={actionBusy === `resume_${job.id}`}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                Resume
-              </button>
-            )}
-            {(active || paused) && (
-              <button
-                type="button"
-                onClick={() => controlJob(job.id, 'cancel')}
-                disabled={actionBusy === `cancel_${job.id}`}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                Cancel
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="space-y-1.5">
-          <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                completed
-                  ? 'bg-gradient-to-r from-emerald-600 to-emerald-400'
-                  : failed
-                  ? 'bg-red-500'
-                  : paused
-                  ? 'bg-amber-400'
-                  : 'bg-gradient-to-r from-orange-600 via-amber-500 to-orange-400'
-              }`}
-              style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#A5A5AE]">
-            <span>
-              <strong className="text-white">{job.progress}%</strong> · {job.filesDone}/{job.filesTotal} file ·{' '}
-              {formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}
-            </span>
-            <span>
-              {active ? `${formatSpeed(job.speedBytesPerSec)} · ETA ${formatEta(job.etaSeconds)}` : ''}
-              {job.repairedCount > 0 ? ` · ${job.repairedCount} repaired` : ''}
-            </span>
-          </div>
-        </div>
-
-        {!compact && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A5A5AE]">
-            <span className="truncate font-mono max-w-full">
-              File: <span className="text-white">{job.currentFile}</span>
-            </span>
-            <span className="font-mono tabular-nums text-[#A5A5AE]">
-              SHA-1 OK: {job.verifiedCount} · Cache skip: {job.skippedVerifiedCount}
-            </span>
-          </div>
-        )}
-
-        {job.error && (
-          <div className="text-xs text-red-200 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
-            {job.error}
-          </div>
-        )}
-
-        {!compact && job.recentEvents.length > 0 && (
-          <div className="bg-black/40 border border-white/[0.06] rounded-lg p-2.5 max-h-28 overflow-y-auto font-mono text-[10px] text-[#A5A5AE] space-y-0.5">
-            {job.recentEvents.slice(0, 8).map((line, i) => (
-              <div key={i} className="truncate">
-                {line}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
+  const controlJob = async (jobId: string, action: 'pause' | 'resume' | 'cancel') => {
+    try {
+      const res = await fetch(`/api/versions/jobs/${encodeURIComponent(jobId)}/${action}`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.jobs)) {
+        setJobs(data.jobs);
+        void onRefreshDownloads?.();
+      }
+    } catch {
+      // ignore
+    }
   };
 
   return (
-    <div className="space-y-5 nx-page-enter">
-      {/* Header & Official Mojang Live Summary */}
-      <section className="nx-card p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="font-display text-xl sm:text-2xl font-semibold text-white">
-                Minecraft Version Manager
-              </h1>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
-                Official Mojang API
-              </span>
-            </div>
-            <p className="text-xs text-[#A5A5AE]">
-              Seluruh versi Release, Snapshot, Old Beta &amp; Old Alpha langsung dari{' '}
-              <code className="font-mono text-white">piston-meta.mojang.com</code> dengan unduhan nyata, verifikasi SHA-1, dan instalasi otomatis.
-            </p>
-          </div>
+    <div className="h-full min-h-0 flex flex-col gap-2">
+      {/* Row 1: Exact prototype toolbar (#vbar) */}
+      <div className="xora-vl-bar xora-scroll shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (adding) {
+              setAdding(false);
+            } else {
+              onClose?.();
+            }
+          }}
+          aria-label="Kembali"
+          className="xora-vl-bar-btn"
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void loadInstalledAndJobs();
+            void loadManifest(true);
+            flashNotice('Daftar disegarkan');
+          }}
+          className="xora-vl-bar-btn"
+        >
+          Segarkan
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className={`xora-vl-bar-btn ${adding ? 'is-active' : ''}`}
+        >
+          Instal baru
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setVf(0);
+            setAdding(false);
+          }}
+          className={`xora-vl-bar-btn ${!adding && vf === 0 ? 'is-active' : ''}`}
+        >
+          Semua ({installedInDir.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setVf(1);
+            setAdding(false);
+          }}
+          className={`xora-vl-bar-btn ${!adding && vf === 1 ? 'is-active' : ''}`}
+        >
+          Vanila ({vanillaInDir.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setVf(2);
+            setAdding(false);
+          }}
+          className={`xora-vl-bar-btn ${!adding && vf === 2 ? 'is-active' : ''}`}
+        >
+          Bisa di-mod ({moddableInDir.length})
+        </button>
+      </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+      {/* Live download progress strip (only visible while downloading) */}
+      {activeJobs.map((job) => (
+        <div
+          key={job.id}
+          className="rounded-[12px] bg-white/[0.1] border border-white/15 px-3 py-2 flex items-center gap-3 shrink-0"
+        >
+          <Loader2
+            className={`w-3.5 h-3.5 text-[#ffd27a] shrink-0 ${job.state === 'paused' ? '' : 'animate-spin'}`}
+            aria-hidden="true"
+          />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between text-[11px] font-bold text-white gap-2">
+              <span className="truncate">Java {job.versionId} · {job.state}</span>
+              <span className="tabular-nums text-[#ffd27a]">{Math.round(job.progress || 0)}%</span>
+            </div>
+            <div className="h-1.5 rounded-full bg-black/35 overflow-hidden mt-1">
+              <div
+                className="h-full bg-[var(--nx-accent)] transition-all duration-200"
+                style={{ width: `${Math.min(100, Math.max(0, job.progress || 0))}%` }}
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                loadManifest(true);
-                loadInstalledAndJobs();
-              }}
-              disabled={loading}
-              className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              onClick={() => void controlJob(job.id, job.state === 'paused' ? 'resume' : 'pause')}
+              aria-label={job.state === 'paused' ? 'Lanjutkan' : 'Jeda'}
+              className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 inline-flex items-center justify-center text-white cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              Refresh Manifest
+              {job.state === 'paused' ? <Play className="w-3 h-3 fill-current" /> : <Pause className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void controlJob(job.id, 'cancel')}
+              aria-label="Batalkan unduhan"
+              className="w-7 h-7 rounded-lg bg-white/15 hover:bg-red-500/35 inline-flex items-center justify-center text-white cursor-pointer"
+            >
+              <X className="w-3 h-3" />
             </button>
           </div>
         </div>
+      ))}
 
-        {/* Stat Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-1">
-          <div className="rounded-xl bg-black/35 border border-white/[0.07] px-3.5 py-2.5">
-            <div className="text-[11px] text-[#A5A5AE]">Release Terbaru</div>
-            <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5">
-              {manifest?.latest.release || '—'}
-            </div>
-          </div>
-          <div className="rounded-xl bg-black/35 border border-white/[0.07] px-3.5 py-2.5">
-            <div className="text-[11px] text-[#A5A5AE]">Snapshot Terbaru</div>
-            <div className="font-mono text-sm font-semibold text-amber-300 mt-0.5">
-              {manifest?.latest.snapshot || '—'}
-            </div>
-          </div>
-          <div className="rounded-xl bg-black/35 border border-white/[0.07] px-3.5 py-2.5">
-            <div className="text-[11px] text-[#A5A5AE]">Total Versi Resmi</div>
-            <div className="font-mono text-sm font-semibold text-white mt-0.5 tabular-nums">
-              {counts.all}
-            </div>
-          </div>
-          <div className="rounded-xl bg-black/35 border border-white/[0.07] px-3.5 py-2.5">
-            <div className="text-[11px] text-[#A5A5AE]">Versi Terinstal</div>
-            <div className="font-mono text-sm font-semibold text-white mt-0.5 tabular-nums">
-              {installedList.length}
-              <span className="text-[11px] font-normal text-[#A5A5AE] ml-1.5">
-                ({formatBytes(diskUsage.totalBytes)})
-              </span>
-            </div>
-          </div>
-          <div className="rounded-xl bg-black/35 border border-[var(--nx-accent)]/25 px-3.5 py-2.5 col-span-2 sm:col-span-1">
-            <div className="text-[11px] text-[#A5A5AE]">Versi Utama Aktif</div>
-            <div className="font-mono text-sm font-semibold text-[#FFB000] mt-0.5 truncate">
-              {activeVersionId || 'Belum dipilih'}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Banners */}
-      {error && (
-        <div className="rounded-xl bg-red-500/10 border border-red-500/40 px-4 py-3 text-xs text-red-200 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <span className="flex-1">{error}</span>
+      {/* Optional catalog search bar shown only in Instal baru mode */}
+      {adding && (
+        <div className="flex items-center gap-2 shrink-0">
+          <input
+            type="search"
+            value={catalogQuery}
+            onChange={(e) => {
+              setCatalogQuery(e.target.value);
+              setVisibleLimit(80);
+            }}
+            placeholder="Cari versi Mojang (contoh: 1.21.4)"
+            aria-label="Cari versi Mojang"
+            className="xora-fm-search"
+          />
           <button
             type="button"
-            onClick={() => setError(null)}
-            className="text-red-300 hover:text-white cursor-pointer"
+            onClick={() => setCatalogType('release')}
+            className={`xora-vl-bar-btn ${catalogType === 'release' ? 'is-active' : ''}`}
           >
-            Tutup
+            Release
           </button>
+          <button
+            type="button"
+            onClick={() => setCatalogType('snapshot')}
+            className={`xora-vl-bar-btn ${catalogType === 'snapshot' ? 'is-active' : ''}`}
+          >
+            Snapshot
+          </button>
+          <button
+            type="button"
+            onClick={() => setCatalogType('all')}
+            className={`xora-vl-bar-btn ${catalogType === 'all' ? 'is-active' : ''}`}
+          >
+            Semua
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="px-3 py-2 rounded-[12px] bg-red-500/20 border border-red-400/35 text-xs text-red-100 shrink-0">
+          {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/35 px-4 py-3 text-xs text-emerald-200 flex items-start gap-2.5">
-          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <span className="flex-1">{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-emerald-300 hover:text-white cursor-pointer"
-          >
-            Tutup
-          </button>
+        <div className="px-3 py-2 rounded-[12px] bg-emerald-500/20 border border-emerald-400/35 text-xs text-emerald-100 shrink-0">
+          {notice}
         </div>
       )}
 
-      {/* Filter Tabs + Search + Sort + Options */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-black/40 border border-white/10">
-          {tabs.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--nx-accent)] text-white border border-[var(--nx-accent)]/70'
-                    : 'text-[#A5A5AE] border border-transparent hover:text-white hover:bg-white/[0.05]'
-                }`}
-              >
-                <span>{item.label}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums px-1.5 py-0.5 rounded-md ${
-                    active ? 'bg-[var(--nx-accent)]/22 text-[#FFD27A]' : 'bg-white/[0.06] text-[#A5A5AE]'
-                  }`}
-                >
-                  {item.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-[#A5A5AE] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari versi (contoh: 1.8.9, 1.21.4, 24w, b1.7.3, a1.2)..."
-              className="w-full h-10 bg-black/45 border border-white/10 rounded-xl pl-10 pr-3 text-xs text-white placeholder:text-[#A5A5AE]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="h-10 px-3 rounded-xl bg-black/45 border border-white/10 text-xs text-white cursor-pointer"
-              aria-label="Urutkan versi"
-            >
-              <option value="newest">Terbaru</option>
-              <option value="oldest">Terlama</option>
-              <option value="name">Nama (Z–A)</option>
-            </select>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-black/45 border border-white/10">
-              {(['arm64-v8a', 'armeabi-v7a'] as const).map((abiOpt) => (
+      {/* Row 2: Exact prototype version list (#vlist) */}
+      <div className="flex-1 min-h-0 overflow-y-auto xora-scroll flex flex-col gap-[7px]">
+        {adding ? (
+          loading && !manifest ? (
+            <p className="xora-vl-empty">Memuat daftar versi Mojang…</p>
+          ) : filteredCatalog.length === 0 ? (
+            <p className="xora-vl-empty">Tidak ada versi yang cocok.</p>
+          ) : (
+            <>
+              {filteredCatalog.slice(0, visibleLimit).map((v) => {
+                const alreadyInstalled = installedIds.has(v.id);
+                return (
+                  <div key={v.id} className="xora-fm-row">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (alreadyInstalled) {
+                          onToast?.('info', `Java ${v.id} sudah terinstal`);
+                          return;
+                        }
+                        if (activeJobs.some((j) => isJobActive(j))) {
+                          onToast?.('info', 'Masih mengunduh, tunggu dulu');
+                          return;
+                        }
+                        setPickLoaderVersion({ id: v.id, type: v.type, releaseTime: v.releaseTime });
+                      }}
+                      className="xora-fm-row-main"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <b className="block text-[13px] font-bold text-white truncate">
+                          Java {v.id}
+                        </b>
+                        <small className="block text-[11px] text-white/70 truncate">
+                          {alreadyInstalled
+                            ? 'Sudah terinstal'
+                            : `${v.type === 'release' ? 'Release' : v.type === 'snapshot' ? 'Snapshot' : v.type} · ${formatDate(v.releaseTime)}`}
+                        </small>
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+              {filteredCatalog.length > visibleLimit && (
                 <button
-                  key={abiOpt}
                   type="button"
-                  onClick={() => setTargetAbi(abiOpt)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors ${
-                    targetAbi === abiOpt
-                      ? 'bg-[var(--nx-accent)]/22 text-[#FFD27A]'
-                      : 'text-[#A5A5AE] hover:text-white'
-                  }`}
+                  onClick={() => setVisibleLimit((n) => n + 80)}
+                  className="xora-vl-bar-btn self-center my-2"
                 >
-                  {abiOpt}
+                  Muat lebih banyak ({filteredCatalog.length - visibleLimit})
                 </button>
-              ))}
-            </div>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-black/45 border border-white/10">
-              <button
-                type="button"
-                onClick={() => setAssetScope('full')}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                  assetScope === 'full' ? 'bg-emerald-600/25 text-emerald-200' : 'text-[#A5A5AE] hover:text-white'
-                }`}
-                title="Unduh seluruh assets suara, tekstur & bahasa resmi Mojang"
-              >
-                Full Assets
-              </button>
-              <button
-                type="button"
-                onClick={() => setAssetScope('core')}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                  assetScope === 'core' ? 'bg-amber-600/25 text-amber-200' : 'text-[#A5A5AE] hover:text-white'
-                }`}
-                title="Unduh Client JAR, semua Libraries, Natives, Asset Index & Core Assets"
-              >
-                Core Only
-              </button>
-            </div>
-          </div>
-        </div>
+              )}
+            </>
+          )
+        ) : displayedInstalled.length === 0 ? (
+          <p className="xora-vl-empty">Tidak ada versi yang terinstal</p>
+        ) : (
+          displayedInstalled.map((item) => {
+            const meta = metaFor(item.versionId);
+            const isActive = item.versionId === activeVersionId;
+            return (
+              <div key={item.versionId} className="xora-fm-row">
+                <button
+                  type="button"
+                  disabled={busyId === item.versionId}
+                  onClick={() => void handleSelectActive(item.versionId)}
+                  className="xora-fm-row-main"
+                >
+                  <span className="min-w-0 flex-1">
+                    <b className="block text-[13px] font-bold text-white truncate">
+                      Java {item.versionId}
+                    </b>
+                    <small className="block text-[11px] text-white/70 truncate tabular-nums">
+                      {meta.loader}
+                      {isActive ? ' · Aktif' : ''}
+                      {item.totalBytesOnDisk ? ` · ${formatBytes(item.totalBytesOnDisk)}` : ''}
+                    </small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Hapus versi ${item.versionId}`}
+                  onClick={() => setConfirmDeleteId(item.versionId)}
+                  className="xora-fm-row-btn"
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })
+        )}
       </div>
 
-      {/* Downloads Queue Tab */}
-      {tab === 'downloading' ? (
-        <section className="space-y-3">
-          {jobs.length === 0 ? (
-            <div className="nx-card p-10 text-center space-y-2">
-              <Download className="w-7 h-7 text-[#A5A5AE] mx-auto" aria-hidden="true" />
-              <div className="text-sm font-medium text-white">Belum ada antrean unduhan versi</div>
-              <p className="text-xs text-[#A5A5AE]">
-                Pilih versi Minecraft di tab Release, Snapshot, Old Beta, atau Old Alpha lalu klik Download &amp; Install.
-              </p>
-            </div>
-          ) : (
-            jobs.map((job) => renderJobCard(job, false))
-          )}
-        </section>
-      ) : tab === 'installed' ? (
-        /* Installed Versions Rich Grid */
-        <section className="space-y-4">
-          {installedList.length === 0 ? (
-            <div className="nx-card p-10 text-center space-y-3">
-              <HardDrive className="w-7 h-7 text-[#A5A5AE] mx-auto" aria-hidden="true" />
-              <div className="text-sm font-medium text-white">Belum ada versi Minecraft yang terinstal</div>
-              <p className="text-xs text-[#A5A5AE] max-w-md mx-auto">
-                Buka tab Release, Snapshot, Old Beta, atau Old Alpha untuk mengunduh versi asli dari Mojang. Setelah selesai, versi akan terverifikasi SHA-1 dan otomatis muncul di sini.
-              </p>
-              <button
-                type="button"
-                onClick={() => setTab('release')}
-                className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                Jelajahi Versi Release
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {installedList.map((inst) => {
-                const isActive = activeVersionId === inst.versionId;
-                const job = latestJobByVersion.get(inst.versionId);
-                const tMeta = TYPE_META[inst.type] || {
-                  label: inst.type,
-                  badgeClass: 'bg-white/[0.06] text-white/85 border-white/15',
-                };
-                return (
-                  <div
-                    key={inst.versionId}
-                    className={`p-5 space-y-4 ${
-                      isActive ? 'nx-card-selected' : 'nx-card'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-display text-lg font-semibold text-white">
-                            Minecraft {inst.versionId}
-                          </span>
-                          <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${tMeta.badgeClass}`}>
-                            {tMeta.label}
-                          </span>
-                          {isActive && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--nx-accent)]/18 border border-[var(--nx-accent)]/45 text-[#FFD27A]">
-                              Versi Utama
-                            </span>
-                          )}
-                          <span
-                            className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${
-                              inst.integrityStatus === 'installed'
-                                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                                : inst.integrityStatus === 'corrupted'
-                                ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/40 text-[#FFD27A]'
-                                : 'bg-amber-500/15 border-amber-500/35 text-amber-200'
-                            }`}
-                          >
-                            {inst.integrityStatus === 'installed'
-                              ? 'Installed · Verified'
-                              : inst.integrityStatus === 'corrupted'
-                              ? `Corrupted (${inst.corruptedFiles.length})`
-                              : `Core Installed (${inst.assetsDownloaded}/${inst.assetsTotalInIndex} assets)`}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#A5A5AE] mt-1 font-mono">
-                          Rilis {formatDate(inst.releaseTime)} · {inst.deviceAbi} · {inst.recommendedRuntimeId} (Java {inst.requiredJavaMajor}) · LWJGL {inst.lwjglGeneration}
-                        </div>
-                      </div>
-                    </div>
+      {/* Official 6-Modloader Selector Modal */}
+      <VersionLoaderSelectorModal
+        open={Boolean(pickLoaderVersion)}
+        mcVersion={pickLoaderVersion?.id || null}
+        mcType={pickLoaderVersion?.type}
+        mcReleaseTime={pickLoaderVersion?.releaseTime}
+        deviceAbi={deviceAbi}
+        installedVersions={installedIds}
+        onClose={() => setPickLoaderVersion(null)}
+        onInstalled={({ instance, vanillaDownloadStarted, fabricApiInstalled, manualDownloadUrl }) => {
+          const loaderLabel =
+            instance.modLoader === 'optifine'
+              ? 'OptiFine'
+              : instance.modLoader === 'neoforge'
+              ? 'NeoForge'
+              : instance.modLoader.charAt(0).toUpperCase() + instance.modLoader.slice(1);
+          onUpdateVlMeta?.({
+            ...vlMeta,
+            [instance.versionId]: { loader: loaderLabel, dir: activeDir },
+          });
+          onSelectActiveInstance?.(instance);
+          void loadInstalledAndJobs();
+          void onRefreshInstances?.();
+          void onRefreshDownloads?.();
+          const note = manualDownloadUrl
+            ? 'Silakan unduh installer resmi OptiFine.'
+            : [
+                fabricApiInstalled ? 'Fabric API terpasang' : '',
+                vanillaDownloadStarted ? 'mengunduh file dasar Mojang' : '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
+          flashNotice(note ? `${instance.name} dibuat · ${note}` : `${instance.name} siap digunakan`);
+          onToast?.('ok', note ? `${instance.name} dibuat · ${note}` : `${instance.name} siap digunakan`);
+        }}
+      />
 
-                    <div className="grid grid-cols-3 gap-2.5 text-xs font-mono tabular-nums">
-                      <div className="rounded-xl bg-black/35 border border-white/[0.06] p-2.5">
-                        <div className="font-sans text-[10px] text-[#A5A5AE]">Client + Total</div>
-                        <div className="text-white mt-0.5">{formatBytes(inst.totalBytesOnDisk)}</div>
-                      </div>
-                      <div className="rounded-xl bg-black/35 border border-white/[0.06] p-2.5">
-                        <div className="font-sans text-[10px] text-[#A5A5AE]">Libraries &amp; Natives</div>
-                        <div className="text-white mt-0.5">
-                          {inst.librariesCount} lib · {inst.nativesExtracted.length} .so
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-black/35 border border-white/[0.06] p-2.5">
-                        <div className="font-sans text-[10px] text-[#A5A5AE]">Assets ({inst.assetIndexId})</div>
-                        <div className="text-white mt-0.5">
-                          {inst.assetsDownloaded}/{inst.assetsTotalInIndex}
-                        </div>
-                      </div>
-                    </div>
-
-                    {job && isJobActive(job) && renderJobCard(job, true)}
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleSetActive(inst.versionId, isActive)}
-                        disabled={actionBusy === `active_${inst.versionId}`}
-                        className="xora-btn-primary px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                        {isActive ? 'Mainkan Versi Ini' : 'Jadikan Versi Utama'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleVerifyIntegrity(inst.versionId)}
-                        disabled={verifyingId === inst.versionId}
-                        className="px-3 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {verifyingId === inst.versionId ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                        )}
-                        Verifikasi SHA-1
-                      </button>
-
-                      {(inst.integrityStatus === 'corrupted' || inst.integrityStatus === 'partial') && (
-                        <button
-                          type="button"
-                          onClick={() => startDownloadVersion(inst.versionId, 'full', true)}
-                          className="px-3 py-2 rounded-xl text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
-                          {inst.integrityStatus === 'corrupted' ? 'Perbaiki File' : 'Unduh Full Assets'}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => startDownloadVersion(inst.versionId, inst.assetScope, true)}
-                        className="px-3 py-2 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-white/85 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        Instal Ulang
-                      </button>
-
-                      {confirmDeleteId === inst.versionId ? (
-                        <div className="inline-flex items-center gap-1.5 ml-auto">
-                          <button
-                            type="button"
-                            onClick={() => handleUninstall(inst.versionId)}
-                            className="px-3 py-2 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
-                          >
-                            Konfirmasi Hapus
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="px-2.5 py-2 rounded-xl text-xs bg-white/5 text-white/85 cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(inst.versionId)}
-                          className="px-3 py-2 rounded-xl text-xs font-medium bg-red-500/18 hover:bg-red-500/25 border border-red-500/30 text-red-200 inline-flex items-center gap-1.5 cursor-pointer ml-auto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          Hapus
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {integrityReport && (
-            <div className="nx-card p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-display text-sm font-semibold text-white">
-                  {integrityReport.corruptedFiles.length === 0 ? (
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4 text-red-400" aria-hidden="true" />
-                  )}
-                  Hasil Verifikasi SHA-1 — Minecraft {integrityReport.versionId}
-                </div>
-                <span className="font-mono text-xs text-[#A5A5AE] tabular-nums">
-                  {integrityReport.validFiles}/{integrityReport.checkedFiles} valid · {integrityReport.corruptedFiles.length} rusak/hilang
-                </span>
-              </div>
-              {integrityReport.corruptedFiles.length > 0 && (
-                <>
-                  <div className="max-h-48 overflow-y-auto divide-y divide-white/[0.06] rounded-xl bg-black/40 border border-white/[0.06] font-mono text-[11px]">
-                    {integrityReport.corruptedFiles.slice(0, 60).map((f, i) => (
-                      <div key={i} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-red-200 truncate">{f.path}</span>
-                        <span className="text-[#A5A5AE] shrink-0">{f.reason}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => startDownloadVersion(integrityReport.versionId, installedMap.get(integrityReport.versionId)?.assetScope || 'full', true)}
-                    className="xora-btn-primary px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
-                    Perbaiki &amp; Unduh Ulang {integrityReport.corruptedFiles.length} File
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </section>
-      ) : (
-        /* Split Catalog + Live Inspector & Real Downloader */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Version Catalog List */}
-          <div className="lg:col-span-5 nx-card overflow-hidden flex flex-col max-h-[680px]">
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between text-xs text-[#A5A5AE] bg-black/30">
-              <span>
-                Menampilkan <strong className="text-white tabular-nums">{visibleVersions.length}</strong> dari{' '}
-                <strong className="text-white tabular-nums">{filteredVersions.length}</strong> versi
-              </span>
-              <span className="font-mono text-[10px] text-[#A5A5AE]">Klik untuk detail</span>
-            </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
-              {loading && !manifest && (
-                <div className="p-6 text-xs text-[#A5A5AE] flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#FFB000]" aria-hidden="true" />
-                  Menghubungi manifest resmi Mojang...
-                </div>
-              )}
-
-              {!loading && filteredVersions.length === 0 && (
-                <div className="p-6 text-xs text-[#A5A5AE] text-center">
-                  Tidak ada versi yang cocok dengan pencarian &ldquo;{query}&rdquo;.
-                </div>
-              )}
-
-              {visibleVersions.map((item) => {
-                const selected = item.id === selectedId;
-                const inst = installedMap.get(item.id);
-                const job = latestJobByVersion.get(item.id);
-                const activeDl = isJobActive(job);
-                const isPrimary = activeVersionId === item.id;
-                const tMeta = TYPE_META[item.type] || {
-                  label: item.type,
-                  badgeClass: 'bg-white/[0.06] text-white/85 border-white/15',
-                };
-
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedId(item.id)}
-                    className={`w-full text-left px-4 py-3 transition-colors cursor-pointer flex items-center justify-between gap-3 ${
-                      selected
-                        ? 'bg-[var(--nx-accent)]/18 border-l-2 border-l-orange-500'
-                        : 'hover:bg-white/[0.04] border-l-2 border-l-transparent'
-                    }`}
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-sm font-semibold text-white">{item.id}</span>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${tMeta.badgeClass}`}>
-                          {tMeta.label}
-                        </span>
-                        {isPrimary && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--nx-accent)]/22 text-[#FFD27A] border border-[var(--nx-accent)]/45">
-                            Utama
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-[#A5A5AE] font-mono tabular-nums">
-                        {formatDate(item.releaseTime)} · sha1 {item.sha1.slice(0, 8)}
-                      </div>
-                    </div>
-
-                    <div className="shrink-0 text-right">
-                      {activeDl && job ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#FFB000] tabular-nums">
-                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          {job.progress}%
-                        </span>
-                      ) : job?.state === 'paused' ? (
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200">
-                          Paused {job.progress}%
-                        </span>
-                      ) : inst ? (
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
-                            inst.integrityStatus === 'corrupted'
-                              ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/40 text-[#FFD27A]'
-                              : inst.integrityStatus === 'partial'
-                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
-                              : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                          }`}
-                        >
-                          {inst.integrityStatus === 'corrupted'
-                            ? 'Corrupted'
-                            : inst.integrityStatus === 'partial'
-                            ? 'Core'
-                            : 'Installed'}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[#A5A5AE] font-mono">—</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-
-              {filteredVersions.length > visibleLimit && (
-                <div className="p-3 text-center bg-black/25">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((n) => n + PAGE_STEP)}
-                    className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white cursor-pointer"
-                  >
-                    Muat {Math.min(PAGE_STEP, filteredVersions.length - visibleLimit)} versi lagi ({filteredVersions.length - visibleLimit} tersisa)
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Detail, Download & Integrity Panel */}
-          <div className="lg:col-span-7 nx-card p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-white/10">
-              <div className="space-y-1">
-                <div className="text-[11px] text-[#A5A5AE]">
-                  Official Mojang Metadata &amp; Installer
-                </div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h2 className="font-display text-2xl font-semibold text-white">
-                    Minecraft {selectedId || '—'}
-                  </h2>
-                  {detail && (
-                    <span
-                      className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
-                        (TYPE_META[detail.type] || { badgeClass: 'bg-white/[0.06] text-white/85 border-white/15' }).badgeClass
-                      }`}
-                    >
-                      {(TYPE_META[detail.type] || { label: detail.type }).label}
-                    </span>
-                  )}
-                  {selectedInstalled && (
-                    <span
-                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
-                        selectedInstalled.integrityStatus === 'corrupted'
-                          ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/40 text-[#FFD27A]'
-                          : selectedInstalled.integrityStatus === 'partial'
-                          ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
-                          : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                      }`}
-                    >
-                      {selectedInstalled.integrityStatus === 'corrupted'
-                        ? 'File Rusak Terdeteksi'
-                        : selectedInstalled.integrityStatus === 'partial'
-                        ? 'Installed (Core Only)'
-                        : 'Installed'}
-                    </span>
-                  )}
-                </div>
-                {detail && (
-                  <p className="text-xs text-[#A5A5AE] font-mono">
-                    Dirilis {formatDate(detail.releaseTime)} · SHA-1 manifest {detail.manifestSha1.slice(0, 12)}…
-                  </p>
-                )}
-              </div>
-
-              {onOpenInstaller && selectedId && (
-                <button
-                  type="button"
-                  onClick={() => onOpenInstaller(selectedId)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#FFB000]" aria-hidden="true" />
-                  Pasang Loader (Fabric/Forge/dll)
-                </button>
-              )}
-            </div>
-
-            {/* Real-time active/paused/recent job card for selected version */}
-            {selectedJob && selectedJob.state !== 'completed' && renderJobCard(selectedJob, false)}
-
-            {/* Primary Action Buttons */}
-            {selectedId && (
-              <div className="flex flex-wrap items-center gap-2.5">
-                {!selectedInstalled ? (
-                  <button
-                    type="button"
-                    onClick={() => startDownloadVersion(selectedId, assetScope, false)}
-                    disabled={actionBusy === `dl_${selectedId}` || isJobActive(selectedJob || undefined)}
-                    className="xora-btn-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-                  >
-                    {isJobActive(selectedJob || undefined) ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Download className="w-4 h-4" aria-hidden="true" />
-                    )}
-                    {isJobActive(selectedJob || undefined)
-                      ? `Mengunduh (${selectedJob?.progress || 0}%)...`
-                      : `Download & Install (${assetScope === 'full' ? 'Full' : 'Core'})`}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleSetActive(selectedId, activeVersionId === selectedId)}
-                      disabled={actionBusy === `active_${selectedId}`}
-                      className="xora-btn-primary px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                      {activeVersionId === selectedId ? 'Versi Utama — Mainkan' : 'Jadikan Versi Utama'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyIntegrity(selectedId)}
-                      disabled={verifyingId === selectedId}
-                      className="px-4 py-2.5 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {verifyingId === selectedId ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                      )}
-                      Verifikasi SHA-1
-                    </button>
-
-                    {selectedInstalled.assetScope === 'core' && (
-                      <button
-                        type="button"
-                        onClick={() => startDownloadVersion(selectedId, 'full', true)}
-                        className="px-4 py-2.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        Unduh Full Assets
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => startDownloadVersion(selectedId, assetScope, true)}
-                      className="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      Instal Ulang / Repair
-                    </button>
-
-                    {confirmDeleteId === selectedId ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleUninstall(selectedId)}
-                          className="px-3 py-2.5 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-500 text-white cursor-pointer"
-                        >
-                          Ya, Hapus
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-3 py-2.5 rounded-xl text-xs bg-white/5 text-white/85 cursor-pointer"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(selectedId)}
-                        className="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-red-500/18 hover:bg-red-500/25 border border-red-500/35 text-red-200 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        Hapus
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Integrity Check Report */}
-            {integrityReport && integrityReport.versionId === selectedId && (
-              <div
-                className={`rounded-xl p-4 space-y-2 border ${
-                  integrityReport.corruptedFiles.length === 0
-                    ? 'bg-emerald-500/10 border-emerald-500/35'
-                    : 'bg-red-500/10 border-red-500/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs font-medium text-white">
-                  <span className="inline-flex items-center gap-1.5">
-                    {integrityReport.corruptedFiles.length === 0 ? (
-                      <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                    ) : (
-                      <ShieldAlert className="w-4 h-4 text-red-400" aria-hidden="true" />
-                    )}
-                    Verifikasi SHA-1: {integrityReport.validFiles}/{integrityReport.checkedFiles} valid
-                  </span>
-                  <span className="font-mono text-[11px] text-white/85 tabular-nums">
-                    {integrityReport.missingFiles} hilang · {integrityReport.corruptedFiles.length - integrityReport.missingFiles} korup
-                  </span>
-                </div>
-                {integrityReport.corruptedFiles.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    <div className="max-h-32 overflow-y-auto rounded-lg bg-black/40 border border-white/[0.06] divide-y divide-white/[0.06] font-mono text-[10px]">
-                      {integrityReport.corruptedFiles.slice(0, 30).map((cf, i) => (
-                        <div key={i} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                          <span className="text-red-200 truncate">{cf.path}</span>
-                          <span className="text-[#A5A5AE] shrink-0">{cf.reason}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => startDownloadVersion(selectedId, selectedInstalled?.assetScope || 'full', true)}
-                      className="xora-btn-primary px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
-                      Perbaiki &amp; Unduh Ulang File Rusak
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Metadata Details */}
-            {detailLoading && (
-              <div className="py-8 flex items-center gap-2 text-xs text-[#A5A5AE]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#FFB000]" aria-hidden="true" />
-                Membaca version JSON resmi dari Mojang...
-              </div>
-            )}
-
-            {detailError && (
-              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/35 text-xs text-red-200">
-                {detailError}
-              </div>
-            )}
-
-            {!detailLoading && !detailError && detail && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-                  <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3">
-                    <div className="text-[11px] text-[#A5A5AE]">Client JAR</div>
-                    <div className="font-mono text-sm font-semibold text-white mt-0.5">
-                      {detail.client ? formatBytes(detail.client.size) : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3">
-                    <div className="text-[11px] text-[#A5A5AE]">Assets Total</div>
-                    <div className="font-mono text-sm font-semibold text-white mt-0.5">
-                      {detail.assetIndex ? formatBytes(detail.assetIndex.totalSize) : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3">
-                    <div className="text-[11px] text-[#A5A5AE]">Android Java Runtime</div>
-                    <div className="font-mono text-sm font-semibold text-[#FFB000] mt-0.5 flex items-center gap-1">
-                      <Cpu className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Java {detail.recommendedJavaMajor || detail.javaVersion?.majorVersion || 8}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3">
-                    <div className="text-[11px] text-[#A5A5AE]">Libraries ({targetAbi})</div>
-                    <div className="font-mono text-sm font-semibold text-white mt-0.5">
-                      {detail.librariesSummary.compatible} / {detail.librariesSummary.total}
-                    </div>
-                  </div>
-                </div>
-
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
-                    <dt className="text-[#A5A5AE]">Main Class</dt>
-                    <dd className="font-mono text-white mt-1 break-all">{detail.mainClass}</dd>
-                  </div>
-                  <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
-                    <dt className="text-[#A5A5AE]">Slot Runtime &amp; LWJGL Android</dt>
-                    <dd className="font-mono text-white mt-1">
-                      {detail.recommendedRuntimeId || 'internal-8'} · LWJGL {detail.lwjglGeneration || 3}
-                    </dd>
-                    {detail.runtimeReason && (
-                      <dd className="text-[11px] text-[#A5A5AE] mt-0.5">{detail.runtimeReason}</dd>
-                    )}
-                  </div>
-                  <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
-                    <dt className="text-[#A5A5AE]">Estimasi Unduhan Total (Full)</dt>
-                    <dd className="font-mono text-white mt-1 tabular-nums">
-                      {formatBytes(detail.totalDownloadBytes)}
-                    </dd>
-                    <dd className="text-[11px] text-[#A5A5AE] mt-0.5">
-                      {detail.librariesSummary.nativeClassifiers} Linux native classifier · {detail.librariesSummary.skipped} library OS lain dilewati
-                    </dd>
-                  </div>
-                  <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
-                    <dt className="text-[#A5A5AE]">Asset Index ({detail.assetIndex?.id || 'legacy'})</dt>
-                    <dd className="font-mono text-white mt-1 break-all">
-                      sha1: {detail.assetIndex?.sha1?.slice(0, 20) || '—'}…
-                    </dd>
-                    {detail.client && (
-                      <dd className="text-[11px] font-mono text-[#A5A5AE] mt-0.5">
-                        jar sha1: {detail.client.sha1.slice(0, 20)}…
-                      </dd>
-                    )}
-                  </div>
-                </dl>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 text-white/85 font-medium">
-                      <Layers className="w-3.5 h-3.5 text-[#FFB000]" aria-hidden="true" />
-                      Libraries Kompatibel ({detail.librariesSummary.compatible} total · {formatBytes(detail.librariesSummary.compatibleBytes)})
-                    </span>
-                    <span className="text-[11px] text-[#A5A5AE]">Official Maven HTTPS</span>
-                  </div>
-                  <div className="rounded-xl bg-black/35 border border-white/[0.07] divide-y divide-white/[0.05] max-h-48 overflow-y-auto font-mono text-[11px]">
-                    {detail.librariesSummary.sample.map((lib) => (
-                      <div key={lib.name} className="px-3 py-2 flex items-center justify-between gap-3">
-                        <span className="text-white truncate">{lib.name}</span>
-                        <span className="text-[#A5A5AE] shrink-0 tabular-nums">{formatBytes(lib.size)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+      {/* Delete Confirm Modal matching prototype line 504 */}
+      <NexoraModal
+        open={Boolean(confirmDeleteId)}
+        title={confirmDeleteId ? `Hapus Java ${confirmDeleteId}?` : 'Hapus versi?'}
+        onClose={() => setConfirmDeleteId(null)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteId(null)}
+            className="h-9 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={() => confirmDeleteId && void handleDeleteVersion(confirmDeleteId)}
+            className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            Hapus
+          </button>
         </div>
-      )}
+      </NexoraModal>
     </div>
   );
 }

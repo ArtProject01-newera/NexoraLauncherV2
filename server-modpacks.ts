@@ -40,6 +40,7 @@ export interface ModpackSearchItem {
   iconUrl: string | null;
   projectUrl: string;
   categories: string[];
+  dateModified?: string | null;
 }
 
 export interface ModpackScreenshot {
@@ -240,9 +241,20 @@ export async function searchModpacks(params: {
   query: string;
   mcVersion?: string;
   loader?: string;
+  category?: string;
+  sort?: string;
+  offset?: number;
   limit?: number;
-}): Promise<{ configured: boolean; items: ModpackSearchItem[]; error?: string }> {
-  const limit = Math.min(Math.max(params.limit || 12, 1), 24);
+}): Promise<{
+  configured: boolean;
+  items: ModpackSearchItem[];
+  totalHits?: number;
+  offset?: number;
+  limit?: number;
+  error?: string;
+}> {
+  const limit = Math.min(Math.max(Math.floor(params.limit || 12), 1), 24);
+  const offset = Math.max(0, Math.min(5000, Math.floor(params.offset || 0)));
 
   if (params.source === 'curseforge') {
     const apiKey = process.env.CURSEFORGE_API_KEY?.trim();
@@ -250,74 +262,109 @@ export async function searchModpacks(params: {
       return {
         configured: false,
         items: [],
-        error: 'CurseForge API memerlukan CURSEFORGE_API_KEY di environment server.',
+        error: 'CurseForge API memerlukan CURSEFORGE_API_KEY di environment server. Gunakan Modrinth atau tambahkan API key di server.',
       };
     }
+    const sortFieldMap: Record<string, string> = {
+      relevance: '1',
+      downloads: '6',
+      updated: '3',
+      newest: '11',
+    };
     const url = new URL('https://api.curseforge.com/v1/mods/search');
     url.searchParams.set('gameId', '432');
     url.searchParams.set('classId', '4471'); // Modpacks
     url.searchParams.set('searchFilter', params.query.trim());
+    url.searchParams.set('sortField', sortFieldMap[params.sort || ''] || '2');
+    url.searchParams.set('sortOrder', 'desc');
+    url.searchParams.set('index', String(offset));
     if (params.mcVersion?.trim()) url.searchParams.set('gameVersion', params.mcVersion.trim());
     url.searchParams.set('pageSize', String(limit));
 
-    const res = await rateLimitedFetch(url.toString(), { headers: { 'x-api-key': apiKey } });
+    const res = await rateLimitedFetch(url.toString(), {
+      headers: { 'x-api-key': apiKey },
+      signal: AbortSignal.timeout(12000),
+    });
     if (!res.ok) throw new Error(`CurseForge Modpacks API HTTP ${res.status}`);
     const payload = (await res.json()) as {
+      pagination?: { index?: number; pageSize?: number; totalCount?: number };
       data?: Array<{
         id: number;
         slug: string;
         name: string;
         summary: string;
         downloadCount: number;
+        dateModified?: string;
         allowModDistribution?: boolean;
         authors?: Array<{ name: string }>;
         logo?: { url?: string };
         links?: { websiteUrl?: string };
         categories?: Array<{ name: string }>;
-        latestFilesIndexes?: Array<{ gameVersion: string }>;
+        latestFilesIndexes?: Array<{ gameVersion: string; modLoader?: number }>;
       }>;
     };
+    const cfLoaderMap: Record<number, string> = { 1: 'forge', 4: 'fabric', 5: 'quilt', 6: 'neoforge' };
+    const items = (payload.data || []).map((item) => ({
+      source: 'curseforge' as const,
+      projectId: String(item.id),
+      slug: item.slug,
+      name: item.name,
+      author: item.authors?.map((a) => a.name).join(', ') || 'Unknown',
+      description: item.summary,
+      gameVersions: Array.from(new Set((item.latestFilesIndexes || []).map((x) => x.gameVersion))).slice(0, 8),
+      loaders: Array.from(
+        new Set((item.latestFilesIndexes || []).map((x) => cfLoaderMap[x.modLoader || 0]).filter(Boolean))
+      ),
+      downloads: item.downloadCount || 0,
+      license: item.allowModDistribution === false ? 'All Rights Reserved' : 'CurseForge Distribution',
+      allowRedistribution: item.allowModDistribution !== false,
+      iconUrl: item.logo?.url || null,
+      projectUrl: item.links?.websiteUrl || `https://www.curseforge.com/minecraft/modpacks/${item.slug}`,
+      categories: (item.categories || []).map((c) => c.name).slice(0, 5),
+      dateModified: item.dateModified || null,
+    }));
     return {
       configured: true,
-      items: (payload.data || []).map((item) => ({
-        source: 'curseforge',
-        projectId: String(item.id),
-        slug: item.slug,
-        name: item.name,
-        author: item.authors?.map((a) => a.name).join(', ') || 'Unknown',
-        description: item.summary,
-        gameVersions: Array.from(new Set((item.latestFilesIndexes || []).map((x) => x.gameVersion))).slice(0, 8),
-        loaders: ['forge', 'fabric', 'neoforge'],
-        downloads: item.downloadCount || 0,
-        license: item.allowModDistribution === false ? 'All Rights Reserved' : 'CurseForge Distribution',
-        allowRedistribution: item.allowModDistribution !== false,
-        iconUrl: item.logo?.url || null,
-        projectUrl: item.links?.websiteUrl || `https://www.curseforge.com/minecraft/modpacks/${item.slug}`,
-        categories: (item.categories || []).map((c) => c.name).slice(0, 5),
-      })),
+      items,
+      totalHits: Number.isFinite(payload.pagination?.totalCount) ? Number(payload.pagination?.totalCount) : items.length,
+      offset: Number.isFinite(payload.pagination?.index) ? Number(payload.pagination?.index) : offset,
+      limit: Number.isFinite(payload.pagination?.pageSize) ? Number(payload.pagination?.pageSize) : limit,
     };
   }
 
   // Modrinth official API v2
   const facets: string[][] = [['project_type:modpack']];
   if (params.mcVersion?.trim()) facets.push([`versions:${params.mcVersion.trim()}`]);
-  if (params.loader && params.loader !== 'all' && params.loader !== 'vanilla') {
+  if (params.loader && params.loader !== 'all' && params.loader !== 'vanilla' && params.loader !== 'semua') {
     facets.push([`categories:${params.loader.trim().toLowerCase()}`]);
   }
+  if (params.category && params.category !== 'all' && params.category !== 'semua' && /^[a-z0-9_-]{2,40}$/i.test(params.category)) {
+    facets.push([`categories:${params.category.trim().toLowerCase()}`]);
+  }
+  const index =
+    params.sort === 'downloads' || params.sort === 'newest' || params.sort === 'updated'
+      ? params.sort
+      : 'relevance';
   const url = new URL('https://api.modrinth.com/v2/search');
   url.searchParams.set('query', params.query.trim());
   url.searchParams.set('facets', JSON.stringify(facets));
   url.searchParams.set('limit', String(limit));
+  url.searchParams.set('offset', String(offset));
+  url.searchParams.set('index', index);
 
-  const res = await rateLimitedFetch(url.toString());
+  const res = await rateLimitedFetch(url.toString(), { signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(`Modrinth Search API HTTP ${res.status}`);
   const data = (await res.json()) as {
+    total_hits?: number;
+    offset?: number;
+    limit?: number;
     hits?: Array<{
       project_id: string;
       slug: string;
       title: string;
       author: string;
       description: string;
+      date_modified?: string;
       versions?: string[];
       categories?: string[];
       downloads?: number;
@@ -328,6 +375,9 @@ export async function searchModpacks(params: {
   const loaderSet = new Set(['fabric', 'forge', 'neoforge', 'quilt']);
   return {
     configured: true,
+    totalHits: Number.isFinite(data.total_hits) ? Number(data.total_hits) : (data.hits || []).length,
+    offset: Number.isFinite(data.offset) ? Number(data.offset) : offset,
+    limit: Number.isFinite(data.limit) ? Number(data.limit) : limit,
     items: (data.hits || []).map((h) => {
       const license = h.license || null;
       return {
@@ -344,7 +394,8 @@ export async function searchModpacks(params: {
         allowRedistribution: canRedistributeByLicense(license, true),
         iconUrl: h.icon_url || null,
         projectUrl: `https://modrinth.com/modpack/${h.slug}`,
-        categories: (h.categories || []).slice(0, 6),
+        categories: (h.categories || []).filter((c) => !loaderSet.has(c.toLowerCase())).slice(0, 6),
+        dateModified: h.date_modified || null,
       };
     }),
   };

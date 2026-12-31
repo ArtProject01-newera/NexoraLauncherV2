@@ -443,7 +443,7 @@ export interface InstanceFolderSummary {
   totalBytes: number;
 }
 
-export type ModLoaderId = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
+export type ModLoaderId = 'vanilla' | 'optifine' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
 
 export interface ModDependencyRef {
   modId: string;
@@ -502,6 +502,37 @@ export interface LoaderVersionEntry {
   installerUrl: string | null;
   metadataUrl: string | null;
   sourceHost: string;
+  releaseDate?: string | null;
+}
+
+export interface LoaderAvailabilityItem {
+  loader: ModLoaderId;
+  status: 'official' | 'available' | 'unavailable' | 'error';
+  count: number;
+  latestVersion: string | null;
+  sourceUrl: string;
+  note: string | null;
+}
+
+export interface LoaderAvailabilityResponse {
+  mcVersion: string;
+  requiredJavaMajor: number;
+  javaReason: string;
+  freeDiskBytes: number | null;
+  installed: boolean;
+  loaders: LoaderAvailabilityItem[];
+}
+
+export interface FabricApiInfo {
+  available: boolean;
+  versionId: string | null;
+  versionNumber: string | null;
+  fileName: string | null;
+  downloadUrl: string | null;
+  sha1: string | null;
+  sizeBytes: number;
+  datePublished: string | null;
+  projectUrl: string;
 }
 
 export interface RemoteModSearchItem {
@@ -518,6 +549,8 @@ export interface RemoteModSearchItem {
   license: string | null;
   iconUrl: string | null;
   projectUrl: string;
+  categories?: string[];
+  dateModified?: string | null;
 }
 
 export interface RemoteModVersionItem {
@@ -530,6 +563,8 @@ export interface RemoteModVersionItem {
   downloadUrl: string;
   sizeBytes: number;
   sha1: string | null;
+  datePublished?: string | null;
+  changelog?: string | null;
   dependencies: Array<{
     projectId: string | null;
     versionId: string | null;
@@ -550,6 +585,8 @@ export interface LoaderInstallManifest {
   librariesCount: number;
   librariesSample: Array<{ name: string; url: string }>;
   installedAt: string;
+  manualDownloadUrl?: string | null;
+  note?: string | null;
 }
 
 export interface LwjglProfileView {
@@ -780,6 +817,9 @@ export interface RemoteContentSearchItem {
   license: string | null;
   iconUrl: string | null;
   projectUrl: string;
+  categories?: string[];
+  resolutions?: string[];
+  dateModified?: string | null;
 }
 
 export interface RemoteContentVersionItem {
@@ -792,6 +832,43 @@ export interface RemoteContentVersionItem {
   downloadUrl: string;
   sizeBytes: number;
   sha1: string | null;
+  datePublished?: string | null;
+  changelog?: string | null;
+}
+
+export interface ContentProvidersStatus {
+  modrinth: { configured: boolean };
+  curseforge: { configured: boolean };
+}
+
+export interface ModrinthProjectDetail {
+  id: string;
+  slug: string;
+  projectType: string;
+  title: string;
+  description: string;
+  body: string;
+  categories: string[];
+  loaders: string[];
+  gameVersions: string[];
+  downloads: number;
+  followers: number;
+  updated: string | null;
+  published: string | null;
+  license: string | null;
+  iconUrl: string | null;
+  sourceUrl: string | null;
+  issuesUrl: string | null;
+  wikiUrl: string | null;
+  clientSide: string | null;
+  serverSide: string | null;
+  projectUrl: string;
+  gallery: Array<{
+    url: string;
+    title: string | null;
+    description: string | null;
+    featured: boolean;
+  }>;
 }
 
 export interface ModpackInstanceMeta {
@@ -827,6 +904,7 @@ export interface ModpackSearchItem {
   iconUrl: string | null;
   projectUrl: string;
   categories: string[];
+  dateModified?: string | null;
 }
 
 export interface ModpackScreenshot {

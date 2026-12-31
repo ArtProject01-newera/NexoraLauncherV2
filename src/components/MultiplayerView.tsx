@@ -15,7 +15,48 @@ interface MultiplayerViewProps {
   activeInstance: GameInstanceRecord | null;
   onPlayInstance: (instanceId: string) => Promise<void>;
   onOpenVersions: () => void;
+  onClose?: () => void;
 }
+
+type MpTabId = 'notice' | 'host' | 'guest' | 'servers';
+
+const TUTORIAL_TABS: Array<{ id: MpTabId; label: string; heading: string; items: string[] }> = [
+  {
+    id: 'notice',
+    label: 'Pemberitahuan',
+    heading: 'Sebelum memakai',
+    items: [
+      'Terracotta adalah software gratis dan open source dari pihak ketiga. Laporkan masalah lewat saluran resminya.',
+      'Koneksinya P2P: pemain di satu room terhubung langsung, jadi kelancaran tergantung jaringan masing-masing.',
+      'Patuhi hukum yang berlaku di daerahmu saat bermain.',
+    ],
+  },
+  {
+    id: 'host',
+    label: 'Panduan host',
+    heading: 'Membuat room',
+    items: [
+      'Aktifkan multiplayer setelah membaca pemberitahuan.',
+      'Jalankan game, lalu buka menu multiplayer di dalam game.',
+      'Pilih jadi host dan pindai port game.',
+      'Masuk ke dunia, lalu nyalakan Open to LAN di menu pause.',
+      'Izinkan VPN jika diminta.',
+      'Salin kode undangan dan kirim ke teman.',
+    ],
+  },
+  {
+    id: 'guest',
+    label: 'Panduan tamu',
+    heading: 'Bergabung ke room',
+    items: [
+      'Aktifkan multiplayer, jalankan game, dan buka menu multiplayer.',
+      'Pilih gabung, lalu masukkan kode undangan dari host.',
+      'Izinkan VPN jika diminta.',
+      'Buka Multiplayer di menu utama, segarkan, lalu masuk ke lobby Terracotta.',
+      'Akun offline tidak didukung jika bergabung lewat alamat server alternatif.',
+    ],
+  },
+];
 
 function readServers(): MultiplayerServer[] {
   try {
@@ -40,7 +81,9 @@ export function MultiplayerView({
   activeInstance,
   onPlayInstance,
   onOpenVersions,
+  onClose,
 }: MultiplayerViewProps) {
+  const [activeTab, setActiveTab] = useState<MpTabId>('notice');
   const [servers, setServers] = useState<MultiplayerServer[]>(() => readServers());
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MultiplayerServer | null>(null);
@@ -91,8 +134,8 @@ export function MultiplayerView({
         servers.map((s) =>
           s.id === editing.id
             ? { ...s, name, host, port, status: 'unknown', latencyMs: null, statusNote: null }
-            : s
-        )
+            : s,
+        ),
       );
     } else {
       const next: MultiplayerServer = {
@@ -118,7 +161,7 @@ export function MultiplayerView({
     setCheckingId(server.id);
     try {
       const res = await fetch(
-        `/api/multiplayer/ping?host=${encodeURIComponent(server.host)}&port=${encodeURIComponent(String(server.port))}`
+        `/api/multiplayer/ping?host=${encodeURIComponent(server.host)}&port=${encodeURIComponent(String(server.port))}`,
       );
       const data = await res.json();
       persist(
@@ -131,8 +174,8 @@ export function MultiplayerView({
                 statusNote: data.reason || 'Unknown',
                 checkedAt: data.checkedAt || new Date().toISOString(),
               }
-            : s
-        )
+            : s,
+        ),
       );
     } catch {
       persist(
@@ -145,8 +188,8 @@ export function MultiplayerView({
                 statusNote: 'Status tidak dapat diperiksa dari lingkungan ini.',
                 checkedAt: new Date().toISOString(),
               }
-            : s
-        )
+            : s,
+        ),
       );
     } finally {
       setCheckingId(null);
@@ -156,8 +199,8 @@ export function MultiplayerView({
   const handleConnect = async (server: MultiplayerServer) => {
     persist(
       servers.map((s) =>
-        s.id === server.id ? { ...s, lastConnectedAt: new Date().toISOString() } : s
-      )
+        s.id === server.id ? { ...s, lastConnectedAt: new Date().toISOString() } : s,
+      ),
     );
     if (!activeInstance) {
       setConnectNotice('Belum ada instance Minecraft terpasang. Pilih dan pasang versi terlebih dahulu.');
@@ -167,174 +210,174 @@ export function MultiplayerView({
     await onPlayInstance(activeInstance.id);
   };
 
-  const recentServers = [...servers]
-    .filter((s) => s.lastConnectedAt)
-    .sort((a, b) => (b.lastConnectedAt || '').localeCompare(a.lastConnectedAt || ''))
-    .slice(0, 4);
+  const activeTutorial = TUTORIAL_TABS.find((t) => t.id === activeTab);
 
   return (
-    <div className="space-y-6 nx-page-enter">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Multiplayer</h1>
-          <p className="text-sm text-[#A5A5AE] mt-1">
-            Daftar server Minecraft Java Edition tersimpan secara lokal. Status ditampilkan apa adanya (<span className="text-white/85">Unknown</span> jika pemeriksaan jaringan tidak tersedia).
-          </p>
+    <div className="h-full min-h-0 flex flex-col gap-2">
+      {/* Exact prototype top row: ← button + underline tabs */}
+      <div className="flex items-center gap-2 shrink-0 min-w-0">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Kembali"
+            title="Kembali"
+            className="xora-mp-back"
+          >
+            ←
+          </button>
+        )}
+        <div className="xora-mp-tabs xora-scroll" role="tablist" aria-label="Menu Multiplayer">
+          {TUTORIAL_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'servers'}
+            onClick={() => setActiveTab('servers')}
+          >
+            Daftar server{servers.length > 0 ? ` (${servers.length})` : ''}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={openAdd}
-          className="xora-btn-primary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Tambah Server
-        </button>
       </div>
 
-      {connectNotice && (
-        <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs text-amber-100 flex items-center justify-between gap-3">
-          <span>{connectNotice}</span>
-          {!activeInstance && (
-            <button
-              type="button"
-              onClick={onOpenVersions}
-              className="px-3 py-1 rounded-lg bg-[var(--nx-accent)] text-white font-semibold cursor-pointer whitespace-nowrap"
-            >
-              Pilih Versi
-            </button>
-          )}
-        </div>
-      )}
-
-      {recentServers.length > 0 && (
-        <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[#A5A5AE]">
-            Terakhir Dihubungkan
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {recentServers.map((s) => (
-              <div key={s.id} className="nx-v3-row p-3.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">{s.name}</div>
-                  <div className="text-[11px] font-mono text-[#A5A5AE] truncate">
-                    {s.host}:{s.port}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleConnect(s)}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--nx-accent)] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Play className="w-3 h-3 fill-current" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[#A5A5AE]">
-            Daftar Server ({servers.length})
-          </h2>
-        </div>
-
-        {servers.length === 0 ? (
-          <div className="nx-card py-14 px-6 text-center space-y-3">
-            <Globe className="w-7 h-7 text-white/35 mx-auto" aria-hidden="true" />
-            <p className="text-sm text-white/90">Belum ada server disimpan.</p>
-            <p className="text-xs text-[#A5A5AE] max-w-md mx-auto">
-              Tambahkan alamat server Minecraft Java favoritmu. Nexora tidak menyertakan server contoh atau status online palsu.
-            </p>
-            <button
-              type="button"
-              onClick={openAdd}
-              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tambah Server Pertama
-            </button>
+      {/* Tab Content (#mpt) */}
+      <div className="flex-1 min-h-0 overflow-y-auto xora-scroll px-2 py-1 text-[13px] leading-[1.6] text-white/90">
+        {activeTutorial ? (
+          <div>
+            <h3 className="text-[16px] font-bold text-white my-2">{activeTutorial.heading}</h3>
+            <ul className="list-disc pl-[18px] space-y-1.5 text-white/88">
+              {activeTutorial.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {servers.map((server) => {
-              const statusLabel =
-                server.status === 'online'
-                  ? `Online${server.latencyMs != null ? ` · ${server.latencyMs} ms` : ''}`
-                  : server.status === 'offline'
-                    ? 'Offline'
-                    : 'Unknown';
-              const statusClass =
-                server.status === 'online'
-                  ? 'text-emerald-300'
-                  : server.status === 'offline'
-                    ? 'text-red-300'
-                    : 'text-[#A5A5AE]';
+          <div className="space-y-3 py-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[15px] font-bold text-white">Daftar server</h3>
+              <button
+                type="button"
+                onClick={openAdd}
+                className="xora-btn-primary h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Tambah Server
+              </button>
+            </div>
 
-              return (
-                <div
-                  key={server.id}
-                  className="nx-v3-row p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-white/[0.07] border border-white/10 flex items-center justify-center shrink-0">
-                      <Server className="w-5 h-5 text-[#FFB000]" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-white truncate">{server.name}</div>
-                      <div className="text-xs font-mono text-[#A5A5AE] mt-0.5 break-all">
-                        {server.host}:{server.port}
-                        <span className="mx-2 text-white/25">·</span>
-                        <span className={statusClass}>{statusLabel}</span>
+            {connectNotice && (
+              <div className="p-3 rounded-[14px] bg-amber-500/18 border border-amber-400/35 text-xs text-amber-100 flex items-center justify-between gap-3">
+                <span>{connectNotice}</span>
+                {!activeInstance && (
+                  <button
+                    type="button"
+                    onClick={onOpenVersions}
+                    className="px-3 py-1 rounded-lg bg-[var(--nx-accent)] text-white font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Pilih Versi
+                  </button>
+                )}
+              </div>
+            )}
+
+            {servers.length === 0 ? (
+              <div className="py-10 px-4 text-center space-y-2.5 rounded-[14px] bg-white/[0.08]">
+                <Globe className="w-6 h-6 text-white/40 mx-auto" aria-hidden="true" />
+                <p className="text-[13px] font-semibold text-white">Belum ada server disimpan.</p>
+                <p className="text-xs text-white/65 max-w-md mx-auto">
+                  Tambahkan alamat server Minecraft Java favoritmu untuk mengecek status dan terhubung langsung.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-[7px]">
+                {servers.map((server) => {
+                  const statusLabel =
+                    server.status === 'online'
+                      ? `Online${server.latencyMs != null ? ` · ${server.latencyMs} ms` : ''}`
+                      : server.status === 'offline'
+                        ? 'Offline'
+                        : 'Unknown';
+                  const statusClass =
+                    server.status === 'online'
+                      ? 'text-emerald-300'
+                      : server.status === 'offline'
+                        ? 'text-red-300'
+                        : 'text-white/60';
+
+                  return (
+                    <div
+                      key={server.id}
+                      className="rounded-[14px] bg-white/[0.11] hover:bg-white/[0.15] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Server className="w-5 h-5 text-[#ffd27a] shrink-0" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-white truncate">
+                            {server.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-white/70 truncate tabular-nums">
+                            {server.host}:{server.port} ·{' '}
+                            <span className={statusClass}>{statusLabel}</span>
+                          </div>
+                        </div>
                       </div>
-                      {server.statusNote && (
-                        <div className="text-[11px] text-white/55 mt-0.5">{server.statusNote}</div>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={checkingId === server.id}
-                      onClick={() => void handleCheckStatus(server)}
-                      className="h-9 px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${checkingId === server.id ? 'animate-spin' : ''}`} />
-                      Cek
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(server)}
-                      className="h-9 px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs text-white inline-flex items-center gap-1 cursor-pointer"
-                      aria-label={`Edit ${server.name}`}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(server.id)}
-                      className="h-9 px-3 rounded-xl bg-white/[0.07] hover:bg-red-500/25 text-xs text-white/80 hover:text-red-200 inline-flex items-center gap-1 cursor-pointer"
-                      aria-label={`Hapus ${server.name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConnect(server)}
-                      className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      Connect
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={checkingId === server.id}
+                          onClick={() => void handleCheckStatus(server)}
+                          className="h-8 px-2.5 rounded-[10px] bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${checkingId === server.id ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          Cek
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(server)}
+                          aria-label={`Edit ${server.name}`}
+                          className="w-8 h-8 rounded-[10px] bg-white/12 hover:bg-white/22 text-white inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(server.id)}
+                          aria-label={`Hapus ${server.name}`}
+                          className="w-8 h-8 rounded-[10px] bg-white/12 hover:bg-red-500/30 text-white/85 hover:text-red-200 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleConnect(server)}
+                          className="xora-btn-primary h-8 px-3 rounded-[10px] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                          Connect
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-      </section>
+      </div>
 
       <NexoraModal
         open={modalOpen}
@@ -349,35 +392,35 @@ export function MultiplayerView({
             </div>
           )}
           <label className="block space-y-1">
-            <span className="text-xs text-[#A5A5AE]">Nama Server</span>
+            <span className="text-xs text-white/70">Nama Server</span>
             <input
               type="text"
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
               placeholder="Mis. Survival SMP"
-              className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm text-white"
+              className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-sm text-white"
             />
           </label>
           <div className="grid grid-cols-[1fr_110px] gap-2.5">
             <label className="block space-y-1">
-              <span className="text-xs text-[#A5A5AE]">Alamat Host / Domain</span>
+              <span className="text-xs text-white/70">Alamat Host / Domain</span>
               <input
                 type="text"
                 value={hostDraft}
                 onChange={(e) => setHostDraft(e.target.value)}
                 placeholder="play.contoh.net"
-                className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm font-mono text-white"
+                className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-sm font-mono text-white"
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs text-[#A5A5AE]">Port</span>
+              <span className="text-xs text-white/70">Port</span>
               <input
                 type="number"
                 min={1}
                 max={65535}
                 value={portDraft}
                 onChange={(e) => setPortDraft(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm font-mono tabular-nums text-white"
+                className="w-full h-10 px-3 rounded-xl bg-black/35 border border-white/20 text-sm font-mono tabular-nums text-white"
               />
             </label>
           </div>
@@ -385,14 +428,14 @@ export function MultiplayerView({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="h-9 px-4 rounded-xl bg-white/10 text-xs font-semibold text-white cursor-pointer"
+              className="h-9 px-4 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
             >
               Batal
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
             >
               {editing ? 'Simpan' : 'Tambahkan'}
             </button>

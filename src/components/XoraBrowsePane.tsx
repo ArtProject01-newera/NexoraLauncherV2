@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Boxes,
   Check,
-  Cpu,
   Download,
+  ExternalLink,
   Image as ImageIcon,
   Layers,
   Loader2,
   Package,
+  RefreshCw,
   SlidersHorizontal,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import type {
+  ContentProvidersStatus,
   DownloadTaskItem,
   GameInstanceRecord,
+  ModpackDetailView,
   ModpackSearchItem,
   ModpackVersionItem,
+  ModrinthProjectDetail,
+  MojangManifestResponse,
   NexoraPageId,
   RemoteContentSearchItem,
   RemoteContentVersionItem,
@@ -39,17 +46,48 @@ interface UnifiedBrowseItem {
   iconUrl: string | null;
   projectUrl: string;
   categories?: string[];
+  resolutions?: string[];
+  dateModified?: string | null;
   kind: 'mods' | 'resourcepacks' | 'shaders' | 'modpacks';
+}
+
+interface UnifiedDependencyItem {
+  projectId: string | null;
+  versionId: string | null;
+  dependencyType: string;
+  name?: string | null;
 }
 
 interface UnifiedVersionItem {
   versionId: string;
   label: string;
+  versionNumber: string;
   fileName: string;
   downloadUrl: string;
   sha1: string | null;
   gameVersions: string[];
+  loaders: string[];
   sizeBytes: number;
+  datePublished?: string | null;
+  changelog?: string | null;
+  dependencies?: UnifiedDependencyItem[];
+}
+
+interface UnifiedDetailView {
+  body: string;
+  gallery: Array<{ url: string; title: string | null; description: string | null }>;
+  categories: string[];
+  loaders: string[];
+  gameVersions: string[];
+  license: string | null;
+  updated: string | null;
+  followers: number;
+  clientSide: string | null;
+  serverSide: string | null;
+  sourceUrl: string | null;
+  issuesUrl: string | null;
+  wikiUrl: string | null;
+  projectUrl: string;
 }
 
 const RAIL_ITEMS: Array<{ id: NexoraPageId; label: string; icon: typeof Package }> = [
@@ -57,7 +95,6 @@ const RAIL_ITEMS: Array<{ id: NexoraPageId; label: string; icon: typeof Package 
   { id: 'mods', label: 'Mod', icon: Boxes },
   { id: 'resourcepacks', label: 'Paket sumber', icon: ImageIcon },
   { id: 'shaders', label: 'Shader', icon: Layers },
-  { id: 'mod-loaders', label: 'Loader', icon: Cpu },
   { id: 'downloads', label: 'Unduhan', icon: Download },
 ];
 
@@ -67,18 +104,93 @@ const CATEGORY_TITLES: Partial<Record<NexoraPageId, string>> = {
   resourcepacks: 'Paket sumber',
   shaders: 'Shader',
   'mod-loaders': 'Mod Loader',
-  downloads: 'Download Manager',
+  downloads: 'Unduhan',
 };
 
-const MC_VERSIONS = ['Semua', '1.21.4', '1.21.1', '1.20.4', '1.20.1', '1.19.4', '1.18.2', '1.16.5'];
-const LOADER_OPTIONS = ['Semua', 'fabric', 'forge', 'neoforge', 'quilt', 'iris', 'vanilla'];
-const PAGE_SIZE = 4;
+const MOD_LOADERS = ['Semua', 'fabric', 'forge', 'neoforge', 'quilt'];
+const SHADER_LOADERS = ['Semua', 'iris', 'optifine', 'oculus', 'canvas'];
+const RESOURCE_RESOLUTIONS = ['Semua', '8x-', '16x', '32x', '64x', '128x', '256x', '512x+'];
 
-const GAL_GRADIENTS = [
-  'linear-gradient(135deg, #d95d1a, #131318)',
-  'linear-gradient(205deg, #5fae45, #131318)',
-  'linear-gradient(275deg, #1864ab, #131318)',
-];
+const CATEGORY_OPTIONS: Record<'mods' | 'modpacks' | 'resourcepacks' | 'shaders', Array<{ id: string; label: string }>> = {
+  mods: [
+    { id: 'Semua', label: 'Semua' },
+    { id: 'optimization', label: 'Optimasi' },
+    { id: 'library', label: 'Library' },
+    { id: 'utility', label: 'Utilitas' },
+    { id: 'technology', label: 'Teknologi' },
+    { id: 'magic', label: 'Sihir' },
+    { id: 'adventure', label: 'Petualangan' },
+    { id: 'worldgen', label: 'Worldgen' },
+    { id: 'decoration', label: 'Dekorasi' },
+    { id: 'equipment', label: 'Peralatan' },
+    { id: 'storage', label: 'Penyimpanan' },
+    { id: 'food', label: 'Makanan' },
+  ],
+  modpacks: [
+    { id: 'Semua', label: 'Semua' },
+    { id: 'optimization', label: 'Optimasi' },
+    { id: 'adventure', label: 'Petualangan' },
+    { id: 'magic', label: 'Sihir' },
+    { id: 'technology', label: 'Teknologi' },
+    { id: 'multiplayer', label: 'Multiplayer' },
+    { id: 'lightweight', label: 'Ringan' },
+    { id: 'kitchen-sink', label: 'Kitchen Sink' },
+    { id: 'quests', label: 'Quest' },
+  ],
+  resourcepacks: [
+    { id: 'Semua', label: 'Semua' },
+    { id: 'vanilla-like', label: 'Mirip Vanilla' },
+    { id: 'simplistic', label: 'Simpel' },
+    { id: 'realistic', label: 'Realistis' },
+    { id: 'themed', label: 'Bertema' },
+    { id: 'gui', label: 'GUI' },
+    { id: 'blocks', label: 'Blok' },
+    { id: 'items', label: 'Item' },
+    { id: 'entities', label: 'Entitas' },
+  ],
+  shaders: [
+    { id: 'Semua', label: 'Semua' },
+    { id: 'realistic', label: 'Realistis' },
+    { id: 'semi-realistic', label: 'Semi-Realistis' },
+    { id: 'vanilla-like', label: 'Mirip Vanilla' },
+    { id: 'cartoon', label: 'Kartun' },
+    { id: 'fantasy', label: 'Fantasi' },
+    { id: 'high', label: 'Tinggi' },
+    { id: 'medium', label: 'Sedang' },
+    { id: 'low', label: 'Rendah' },
+    { id: 'potato', label: 'Ringan (Potato)' },
+  ],
+};
+
+const DOWNLOAD_STATUS_LABELS: Record<string, string> = {
+  queued: 'Menunggu',
+  downloading: 'Mengunduh',
+  verifying: 'Memverifikasi',
+  installing: 'Memasang',
+  paused: 'Dijeda',
+  completed: 'Selesai',
+  failed: 'Gagal',
+  cancelled: 'Dibatalkan',
+};
+
+const DEP_TYPE_LABELS: Record<string, { label: string; tone: string }> = {
+  required: { label: 'Wajib', tone: 'text-amber-200 bg-amber-500/20 border-amber-400/35' },
+  optional: { label: 'Opsional', tone: 'text-white/80 bg-white/10 border-white/20' },
+  incompatible: { label: 'Tidak kompatibel', tone: 'text-red-200 bg-red-500/20 border-red-400/35' },
+  embedded: { label: 'Tertanam', tone: 'text-emerald-200 bg-emerald-500/20 border-emerald-400/35' },
+};
+
+const PAGE_LIMIT = 12;
+
+function toSafeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatDownloads(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return '0';
@@ -89,12 +201,64 @@ function formatDownloads(count: number): string {
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
 function isBrowseKind(page: NexoraPageId): page is 'mods' | 'resourcepacks' | 'shaders' | 'modpacks' {
   return page === 'mods' || page === 'resourcepacks' || page === 'shaders' || page === 'modpacks';
+}
+
+function getLoaderLabel(value: string): string {
+  if (value === 'Semua') return 'Semua';
+  if (value === 'neoforge') return 'NeoForge';
+  if (value === 'optifine') return 'OptiFine';
+  if (value === '8x-') return '8x ke bawah';
+  if (value === '512x+') return '512x ke atas';
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function evaluateItemCompatibility(
+  item: UnifiedBrowseItem,
+  inst: GameInstanceRecord | null
+): { status: 'ok' | 'warn' | 'mismatch' | 'neutral'; label: string } {
+  if (!inst || item.kind === 'modpacks') {
+    return { status: 'neutral', label: '' };
+  }
+  const versionMatches =
+    item.gameVersions.length === 0 || item.gameVersions.includes(inst.versionId);
+
+  if (item.kind === 'mods') {
+    if (inst.modLoader === 'vanilla') {
+      return { status: 'mismatch', label: 'Butuh Modloader' };
+    }
+    if (inst.modLoader === 'optifine') {
+      return { status: 'mismatch', label: 'OptiFine ≠ Modloader' };
+    }
+    const loaderMatches =
+      item.loaders.length === 0 ||
+      item.loaders.map((l) => l.toLowerCase()).includes(inst.modLoader.toLowerCase());
+    if (!loaderMatches) {
+      return { status: 'mismatch', label: `Beda loader (${inst.modLoader})` };
+    }
+    if (!versionMatches) {
+      return { status: 'warn', label: `Cek MC ${inst.versionId}` };
+    }
+    return { status: 'ok', label: 'Cocok' };
+  }
+
+  if (!versionMatches) {
+    return { status: 'warn', label: `Cek MC ${inst.versionId}` };
+  }
+  return { status: 'ok', label: 'Cocok' };
 }
 
 interface XoraBrowsePaneProps {
@@ -129,16 +293,31 @@ export function XoraBrowsePane({
   const [platform, setPlatform] = useState<'modrinth' | 'curseforge'>('modrinth');
   const [mcVersion, setMcVersion] = useState<string>('Semua');
   const [loaderFilter, setLoaderFilter] = useState<string>('Semua');
-  const [sortBy, setSortBy] = useState<'relevan' | 'name' | 'downloads'>('relevan');
+  const [categoryFilter, setCategoryFilter] = useState<string>('Semua');
+  const [resolutionFilter, setResolutionFilter] = useState<string>('Semua');
+  const [sortBy, setSortBy] = useState<'downloads' | 'relevance' | 'newest' | 'updated'>('downloads');
+  const [onlyCompatible, setOnlyCompatible] = useState(false);
   const [pageIdx, setPageIdx] = useState(0);
 
+  const [providers, setProviders] = useState<ContentProvidersStatus>({
+    modrinth: { configured: true },
+    curseforge: { configured: false },
+  });
+  const [mcVersions, setMcVersions] = useState<string[]>([]);
+
   const [items, setItems] = useState<UnifiedBrowseItem[]>([]);
+  const [totalHits, setTotalHits] = useState(0);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchUnconfigured, setSearchUnconfigured] = useState(false);
   const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
+  const [clearingDownloads, setClearingDownloads] = useState(false);
 
-  // Detail view (prototype modView)
+  // Detail view
   const [selectedItem, setSelectedItem] = useState<UnifiedBrowseItem | null>(null);
+  const [detailTab, setDetailTab] = useState<'summary' | 'versions' | 'deps'>('summary');
+  const [detailInfo, setDetailInfo] = useState<UnifiedDetailView | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [versions, setVersions] = useState<UnifiedVersionItem[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
@@ -149,37 +328,116 @@ export function XoraBrowsePane({
   const activeInstance = instances.find((i) => i.id === selectedInstanceId) || instances[0] || null;
   const browseKind = isBrowseKind(activePage) ? activePage : null;
 
+  // Load official provider status & Mojang release manifest once
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const [provRes, mcRes] = await Promise.all([
+          fetch('/api/content/providers'),
+          fetch('/api/mojang-manifest'),
+        ]);
+        if (alive && provRes.ok) {
+          const prov = (await provRes.json()) as ContentProvidersStatus;
+          setProviders(prov);
+        }
+        if (alive && mcRes.ok) {
+          const manifest = (await mcRes.json()) as MojangManifestResponse;
+          const releases = (manifest.versions || [])
+            .filter((v) => v.type === 'release')
+            .map((v) => v.id)
+            .slice(0, 45);
+          if (releases.length > 0) setMcVersions(releases);
+        }
+      } catch {
+        // Non-fatal: active instance version remains selectable
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const versionDropdownOptions = useMemo(() => {
+    const base = mcVersions.length > 0 ? mcVersions : [];
+    const merged = new Set<string>(base);
+    if (activeInstance?.versionId) merged.add(activeInstance.versionId);
+    return ['Semua', ...Array.from(merged)];
+  }, [activeInstance?.versionId, mcVersions]);
+
+  // Reset per-category state when switching rail tabs
   useEffect(() => {
     setSelectedItem(null);
+    setDetailInfo(null);
+    setDetailTab('summary');
     setSlideIdx(0);
     setManageMode(false);
     setPageIdx(0);
+    setLoaderFilter('Semua');
+    setCategoryFilter('Semua');
+    setResolutionFilter('Semua');
     setSearchError(null);
+    setSearchUnconfigured(false);
   }, [activePage]);
+
+  const effectiveMcVersion = useMemo(() => {
+    if (mcVersion !== 'Semua') return mcVersion;
+    if (onlyCompatible && activeInstance?.versionId) return activeInstance.versionId;
+    return '';
+  }, [activeInstance?.versionId, mcVersion, onlyCompatible]);
+
+  const effectiveLoader = useMemo(() => {
+    if (loaderFilter !== 'Semua') return loaderFilter;
+    if (
+      browseKind === 'mods' &&
+      activeInstance?.modLoader &&
+      activeInstance.modLoader !== 'vanilla' &&
+      activeInstance.modLoader !== 'optifine'
+    ) {
+      return activeInstance.modLoader;
+    }
+    return '';
+  }, [activeInstance?.modLoader, browseKind, loaderFilter]);
+
+  const effectiveCategory = useMemo(() => {
+    if (browseKind === 'resourcepacks' && resolutionFilter !== 'Semua') {
+      return resolutionFilter;
+    }
+    return categoryFilter !== 'Semua' ? categoryFilter : '';
+  }, [browseKind, categoryFilter, resolutionFilter]);
 
   const fetchCatalog = useCallback(async () => {
     if (!browseKind || manageMode) return;
     setLoading(true);
     setSearchError(null);
+    setSearchUnconfigured(false);
     try {
-      const effectiveMc = mcVersion !== 'Semua' ? mcVersion : activeInstance?.versionId || '';
-      const effectiveLoader =
-        loaderFilter !== 'Semua'
-          ? loaderFilter
-          : browseKind === 'mods' && activeInstance?.modLoader && activeInstance.modLoader !== 'vanilla'
-          ? activeInstance.modLoader
-          : '';
+      const offset = pageIdx * PAGE_LIMIT;
+      const qs = new URLSearchParams({
+        source: platform,
+        q: query.trim(),
+        sort: sortBy,
+        limit: String(PAGE_LIMIT),
+        offset: String(offset),
+      });
+      if (effectiveMcVersion) qs.set('mcVersion', effectiveMcVersion);
+      if (effectiveCategory) qs.set('category', effectiveCategory);
 
       if (browseKind === 'mods') {
-        const qText = query.trim();
-        const qs = new URLSearchParams({ source: platform, q: qText || 'sodium' });
-        if (effectiveMc) qs.set('mcVersion', effectiveMc);
-        if (effectiveLoader && effectiveLoader !== 'iris' && effectiveLoader !== 'vanilla') {
-          qs.set('loader', effectiveLoader);
-        }
+        if (effectiveLoader && effectiveLoader !== 'vanilla') qs.set('loader', effectiveLoader);
         const res = await fetch(`/api/mods/search?${qs.toString()}`);
-        const data = (await res.json()) as { items?: RemoteModSearchItem[]; error?: string };
+        const data = (await res.json()) as {
+          configured?: boolean;
+          items?: RemoteModSearchItem[];
+          totalHits?: number;
+          error?: string;
+        };
+        if (res.status === 503 || data.configured === false) {
+          setSearchUnconfigured(true);
+          throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
+        }
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setTotalHits(Number(data.totalHits ?? (data.items || []).length));
         setItems(
           (data.items || []).map((m) => ({
             key: `mods-${m.source}-${m.projectId}`,
@@ -194,20 +452,26 @@ export function XoraBrowsePane({
             license: m.license,
             iconUrl: m.iconUrl,
             projectUrl: m.projectUrl,
+            categories: m.categories || [],
+            dateModified: m.dateModified || null,
             kind: 'mods',
-          })),
+          }))
         );
       } else if (browseKind === 'modpacks') {
-        const qs = new URLSearchParams({
-          source: platform,
-          q: query.trim() || 'optimization',
-          limit: '16',
-        });
-        if (effectiveMc) qs.set('mcVersion', effectiveMc);
-        if (effectiveLoader && effectiveLoader !== 'iris') qs.set('loader', effectiveLoader);
+        if (effectiveLoader) qs.set('loader', effectiveLoader);
         const res = await fetch(`/api/modpacks/search?${qs.toString()}`);
-        const data = (await res.json()) as { items?: ModpackSearchItem[]; error?: string };
+        const data = (await res.json()) as {
+          configured?: boolean;
+          items?: ModpackSearchItem[];
+          totalHits?: number;
+          error?: string;
+        };
+        if (res.status === 503 || data.configured === false) {
+          setSearchUnconfigured(true);
+          throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
+        }
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setTotalHits(Number(data.totalHits ?? (data.items || []).length));
         setItems(
           (data.items || []).map((m) => ({
             key: `modpacks-${m.source}-${m.projectId}`,
@@ -222,22 +486,28 @@ export function XoraBrowsePane({
             license: m.license,
             iconUrl: m.iconUrl,
             projectUrl: m.projectUrl,
-            categories: m.categories,
+            categories: m.categories || [],
+            dateModified: m.dateModified || null,
             kind: 'modpacks',
-          })),
+          }))
         );
       } else {
         const kindParam = browseKind === 'shaders' ? 'shader' : 'resourcepack';
-        const qs = new URLSearchParams({
-          kind: kindParam,
-          source: platform,
-          q: query.trim() || (kindParam === 'shader' ? 'complementary' : 'faithful'),
-          limit: '16',
-        });
-        if (effectiveMc) qs.set('mcVersion', effectiveMc);
+        qs.set('kind', kindParam);
+        if (browseKind === 'shaders' && effectiveLoader) qs.set('loader', effectiveLoader);
         const res = await fetch(`/api/packs/search?${qs.toString()}`);
-        const data = (await res.json()) as { items?: RemoteContentSearchItem[]; error?: string };
+        const data = (await res.json()) as {
+          configured?: boolean;
+          items?: RemoteContentSearchItem[];
+          totalHits?: number;
+          error?: string;
+        };
+        if (res.status === 503 || data.configured === false) {
+          setSearchUnconfigured(true);
+          throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
+        }
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setTotalHits(Number(data.totalHits ?? (data.items || []).length));
         setItems(
           (data.items || []).map((m) => ({
             key: `${browseKind}-${m.source}-${m.projectId}`,
@@ -252,80 +522,183 @@ export function XoraBrowsePane({
             license: m.license,
             iconUrl: m.iconUrl,
             projectUrl: m.projectUrl,
+            categories: m.categories || [],
+            resolutions: m.resolutions || [],
+            dateModified: m.dateModified || null,
             kind: browseKind,
-          })),
+          }))
         );
       }
-      setPageIdx(0);
     } catch (err) {
       setItems([]);
+      setTotalHits(0);
       setSearchError(err instanceof Error ? err.message : 'Gagal memuat daftar dari sumber resmi.');
     } finally {
       setLoading(false);
     }
-  }, [activeInstance?.modLoader, activeInstance?.versionId, browseKind, loaderFilter, manageMode, mcVersion, platform, query]);
+  }, [browseKind, effectiveCategory, effectiveLoader, effectiveMcVersion, manageMode, pageIdx, platform, query, sortBy]);
 
   useEffect(() => {
     if (!browseKind || manageMode) return;
     const timer = window.setTimeout(() => {
       void fetchCatalog();
-    }, query ? 320 : 60);
+    }, query ? 320 : 40);
     return () => window.clearTimeout(timer);
   }, [browseKind, fetchCatalog, manageMode, query]);
 
-  const sortedItems = useMemo(() => {
-    const arr = [...items];
-    if (sortBy === 'name') arr.sort((a, b) => a.name.localeCompare(b.name));
-    if (sortBy === 'downloads') arr.sort((a, b) => (b.downloads || 0) - (a.downloads || 0));
-    return arr;
-  }, [items, sortBy]);
-
-  const totalPages = Math.max(1, Math.ceil(sortedItems.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(totalHits / PAGE_LIMIT));
   const safePage = Math.min(pageIdx, totalPages - 1);
-  const pageItems = sortedItems.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+
+  const hasActiveFilters =
+    Boolean(query.trim()) ||
+    mcVersion !== 'Semua' ||
+    loaderFilter !== 'Semua' ||
+    categoryFilter !== 'Semua' ||
+    resolutionFilter !== 'Semua' ||
+    onlyCompatible ||
+    sortBy !== 'downloads';
+
+  const resetFilters = () => {
+    setQuery('');
+    setMcVersion('Semua');
+    setLoaderFilter('Semua');
+    setCategoryFilter('Semua');
+    setResolutionFilter('Semua');
+    setOnlyCompatible(false);
+    setSortBy('downloads');
+    setPageIdx(0);
+  };
 
   const openDetail = async (item: UnifiedBrowseItem) => {
     setSelectedItem(item);
+    setDetailTab('summary');
+    setDetailInfo(null);
     setSlideIdx(0);
     setVersions([]);
     setSelectedVersionId('');
     setLoadingVersions(true);
+    setLoadingDetail(true);
+
+    const mcParam = mcVersion !== 'Semua' ? mcVersion : onlyCompatible ? activeInstance?.versionId || '' : '';
+
+    // Fetch full official detail
+    void (async () => {
+      try {
+        if (item.source === 'modrinth') {
+          const res = await fetch(`/api/content/modrinth/${encodeURIComponent(item.projectId)}`);
+          if (res.ok) {
+            const { detail } = (await res.json()) as { detail: ModrinthProjectDetail };
+            setDetailInfo({
+              body: detail.body || detail.description || item.description,
+              gallery: (detail.gallery || []).map((g) => ({
+                url: g.url,
+                title: g.title,
+                description: g.description,
+              })),
+              categories: detail.categories || item.categories || [],
+              loaders: detail.loaders || item.loaders || [],
+              gameVersions: detail.gameVersions || item.gameVersions || [],
+              license: detail.license || item.license,
+              updated: detail.updated || item.dateModified || null,
+              followers: detail.followers || 0,
+              clientSide: detail.clientSide,
+              serverSide: detail.serverSide,
+              sourceUrl: detail.sourceUrl,
+              issuesUrl: detail.issuesUrl,
+              wikiUrl: detail.wikiUrl,
+              projectUrl: detail.projectUrl || item.projectUrl,
+            });
+          }
+        } else if (item.kind === 'modpacks') {
+          const res = await fetch(`/api/modpacks/curseforge/${encodeURIComponent(item.projectId)}`);
+          if (res.ok) {
+            const { detail } = (await res.json()) as { detail: ModpackDetailView };
+            setDetailInfo({
+              body: detail.body || detail.description || item.description,
+              gallery: (detail.screenshots || []).map((s) => ({
+                url: s.url,
+                title: s.title,
+                description: s.description,
+              })),
+              categories: detail.categories || item.categories || [],
+              loaders: detail.loaders || item.loaders || [],
+              gameVersions: detail.gameVersions || item.gameVersions || [],
+              license: detail.license || item.license,
+              updated: detail.updatedAt || item.dateModified || null,
+              followers: 0,
+              clientSide: null,
+              serverSide: null,
+              sourceUrl: detail.sourceUrl,
+              issuesUrl: detail.issuesUrl,
+              wikiUrl: detail.wikiUrl,
+              projectUrl: detail.projectUrl || item.projectUrl,
+            });
+          }
+        }
+      } catch {
+        // Keep base card metadata if detail request fails
+      } finally {
+        setLoadingDetail(false);
+      }
+    })();
+
+    // Fetch real versions & dependencies
     try {
-      const mcParam = mcVersion !== 'Semua' ? mcVersion : activeInstance?.versionId || '';
       if (item.kind === 'mods') {
         const qs = new URLSearchParams();
         if (mcParam) qs.set('mcVersion', mcParam);
-        if (loaderFilter !== 'Semua' && loaderFilter !== 'iris' && loaderFilter !== 'vanilla') {
-          qs.set('loader', loaderFilter);
-        }
+        const modLoaderQuery =
+          loaderFilter !== 'Semua'
+            ? loaderFilter
+            : onlyCompatible && activeInstance?.modLoader && activeInstance.modLoader !== 'vanilla'
+            ? activeInstance.modLoader
+            : '';
+        if (modLoaderQuery) qs.set('loader', modLoaderQuery);
         const endpoint =
           item.source === 'modrinth'
             ? `/api/mods/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`
             : `/api/mods/curseforge/${encodeURIComponent(item.projectId)}/files?${qs.toString()}`;
         const res = await fetch(endpoint);
         const data = (await res.json()) as { versions?: RemoteModVersionItem[] };
-        const mapped = (data.versions || []).map((v) => ({
+        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
           versionId: v.versionId,
-          label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}`,
+          versionNumber: v.versionNumber,
+          label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}${v.loaders.length ? ` · ${v.loaders.slice(0, 2).join('/')}` : ''}`,
           fileName: v.fileName,
           downloadUrl: v.downloadUrl,
           sha1: v.sha1,
-          gameVersions: v.gameVersions,
+          gameVersions: v.gameVersions || [],
+          loaders: v.loaders || [],
           sizeBytes: v.sizeBytes,
+          datePublished: v.datePublished || null,
+          changelog: v.changelog || null,
+          dependencies: v.dependencies || [],
         }));
         setVersions(mapped);
         setSelectedVersionId(mapped[0]?.versionId || '');
       } else if (item.kind === 'modpacks') {
-        const res = await fetch(`/api/modpacks/${item.source}/${encodeURIComponent(item.projectId)}/versions`);
+        const qs = new URLSearchParams();
+        if (mcParam) qs.set('mcVersion', mcParam);
+        const res = await fetch(`/api/modpacks/${item.source}/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
         const data = (await res.json()) as { versions?: ModpackVersionItem[] };
-        const mapped = (data.versions || []).map((v) => ({
+        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
           versionId: v.versionId,
+          versionNumber: v.versionNumber,
           label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}`,
           fileName: v.fileName,
           downloadUrl: v.downloadUrl || '',
           sha1: v.sha1 || null,
-          gameVersions: v.gameVersions,
+          gameVersions: v.gameVersions || [],
+          loaders: v.loaders || [],
           sizeBytes: v.sizeBytes,
+          datePublished: v.datePublished || null,
+          changelog: v.changelog || null,
+          dependencies: (v.dependencies || []).map((d) => ({
+            projectId: d.projectId,
+            versionId: d.versionId,
+            dependencyType: d.dependencyType,
+            name: null,
+          })),
         }));
         setVersions(mapped);
         setSelectedVersionId(mapped[0]?.versionId || '');
@@ -334,14 +707,19 @@ export function XoraBrowsePane({
         if (mcParam) qs.set('mcVersion', mcParam);
         const res = await fetch(`/api/packs/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
         const data = (await res.json()) as { versions?: RemoteContentVersionItem[] };
-        const mapped = (data.versions || []).map((v) => ({
+        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
           versionId: v.versionId,
+          versionNumber: v.versionNumber,
           label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}`,
           fileName: v.fileName,
           downloadUrl: v.downloadUrl,
           sha1: v.sha1,
-          gameVersions: v.gameVersions,
+          gameVersions: v.gameVersions || [],
+          loaders: v.loaders || [],
           sizeBytes: v.sizeBytes,
+          datePublished: v.datePublished || null,
+          changelog: v.changelog || null,
+          dependencies: [],
         }));
         setVersions(mapped);
         setSelectedVersionId(mapped[0]?.versionId || '');
@@ -353,11 +731,56 @@ export function XoraBrowsePane({
     }
   };
 
+  const selectedVersion = useMemo(
+    () => versions.find((v) => v.versionId === selectedVersionId) || versions[0] || null,
+    [selectedVersionId, versions]
+  );
+
+  // Check compatibility of selected version against active instance before install
+  const selectedVersionCompat = useMemo<{ blocked: boolean; warning: string | null }>(() => {
+    if (!selectedItem || !selectedVersion || !activeInstance || selectedItem.kind === 'modpacks') {
+      return { blocked: false, warning: null };
+    }
+    if (selectedItem.kind === 'mods') {
+      if (activeInstance.modLoader === 'vanilla') {
+        return {
+          blocked: true,
+          warning: `Instance "${activeInstance.name}" memakai Vanilla. Buat atau pilih instance Fabric, Forge, NeoForge, atau Quilt untuk memasang mod.`,
+        };
+      }
+      if (activeInstance.modLoader === 'optifine') {
+        return {
+          blocked: true,
+          warning: `Instance "${activeInstance.name}" memakai OptiFine (grafis/shader). Pilih instance Fabric, Forge, NeoForge, atau Quilt untuk memasang mod.`,
+        };
+      }
+      const verLoaders = selectedVersion.loaders.map((l) => l.toLowerCase());
+      if (verLoaders.length > 0 && !verLoaders.includes(activeInstance.modLoader.toLowerCase())) {
+        return {
+          blocked: true,
+          warning: `Tidak cocok: versi ini untuk ${selectedVersion.loaders.join('/')} sedangkan instance "${activeInstance.name}" memakai ${activeInstance.modLoader}. Pilih versi yang sesuai atau ganti instance.`,
+        };
+      }
+    }
+    if (
+      selectedVersion.gameVersions.length > 0 &&
+      !selectedVersion.gameVersions.includes(activeInstance.versionId)
+    ) {
+      return {
+        blocked: false,
+        warning: `Versi game berbeda: file mendukung ${selectedVersion.gameVersions.slice(0, 3).join(', ')}, instance aktif memakai MC ${activeInstance.versionId}.`,
+      };
+    }
+    return { blocked: false, warning: null };
+  }, [activeInstance, selectedItem, selectedVersion]);
+
   const handleInstallSelected = async () => {
-    if (!selectedItem) return;
-    const chosenVer = versions.find((v) => v.versionId === selectedVersionId) || versions[0];
-    if (!chosenVer) {
+    if (!selectedItem || !selectedVersion) {
       onToast('error', 'Versi unduhan belum tersedia untuk filter ini.');
+      return;
+    }
+    if (selectedVersionCompat.blocked) {
+      onToast('error', selectedVersionCompat.warning || 'Versi tidak kompatibel dengan loader instance.');
       return;
     }
     setInstalling(true);
@@ -369,7 +792,7 @@ export function XoraBrowsePane({
           body: JSON.stringify({
             source: selectedItem.source,
             projectId: selectedItem.projectId,
-            versionId: chosenVer.versionId,
+            versionId: selectedVersion.versionId,
             instanceName: selectedItem.name,
           }),
         });
@@ -387,23 +810,72 @@ export function XoraBrowsePane({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            downloadUrl: chosenVer.downloadUrl,
-            fileName: chosenVer.fileName,
-            sha1: chosenVer.sha1,
+            downloadUrl: selectedVersion.downloadUrl,
+            fileName: selectedVersion.fileName,
+            sha1: selectedVersion.sha1,
           }),
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(data.error || 'Instalasi gagal.');
       }
-      setInstalledKeys((prev) => ({ ...prev, [selectedItem.key]: true }));
+      setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
       void onRefreshDownloads();
-      onToast('ok', `${selectedItem.name} berhasil diunduh ke ${selectedItem.kind === 'modpacks' ? 'instance baru' : activeInstance?.name || 'instance'}.`);
+      onToast(
+        'ok',
+        `${selectedItem.name} (${selectedVersion.versionNumber}) berhasil dipasang ke ${selectedItem.kind === 'modpacks' ? 'instance baru' : activeInstance?.name || 'instance'}.`
+      );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Gagal memasang file.');
     } finally {
       setInstalling(false);
     }
   };
+
+  const handleClearCompletedDownloads = async () => {
+    setClearingDownloads(true);
+    try {
+      const res = await fetch('/api/downloads/completed', { method: 'DELETE' });
+      if (!res.ok) throw new Error('Gagal membersihkan riwayat unduhan.');
+      await onRefreshDownloads();
+      onToast('ok', 'Unduhan yang sudah selesai dibersihkan.');
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Gagal membersihkan unduhan.');
+    } finally {
+      setClearingDownloads(false);
+    }
+  };
+
+  const handleDeleteDownload = async (id: string) => {
+    try {
+      const res = await fetch(`/api/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Gagal menghapus item unduhan.');
+      await onRefreshDownloads();
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Gagal menghapus item.');
+    }
+  };
+
+  const gallerySlides = useMemo(() => {
+    if (!selectedItem) return [];
+    const safeGallery = (detailInfo?.gallery || [])
+      .map((g) => ({ ...g, safeUrl: toSafeHttpsUrl(g.url) }))
+      .filter((g): g is { url: string; title: string | null; description: string | null; safeUrl: string } => Boolean(g.safeUrl));
+    if (safeGallery.length > 0) return safeGallery;
+    const safeIcon = toSafeHttpsUrl(selectedItem.iconUrl);
+    return safeIcon
+      ? [{ url: safeIcon, safeUrl: safeIcon, title: selectedItem.name, description: null }]
+      : [];
+  }, [detailInfo?.gallery, selectedItem]);
+
+  const currentSlide = gallerySlides.length > 0 ? gallerySlides[slideIdx % gallerySlides.length] : null;
+  const safeProjectUrl = toSafeHttpsUrl(detailInfo?.projectUrl || selectedItem?.projectUrl);
+  const safeDownloadUrl = toSafeHttpsUrl(selectedVersion?.downloadUrl);
+  const safeSourceUrl = toSafeHttpsUrl(detailInfo?.sourceUrl);
+  const safeIssuesUrl = toSafeHttpsUrl(detailInfo?.issuesUrl);
+  const safeWikiUrl = toSafeHttpsUrl(detailInfo?.wikiUrl);
+  const isSelectedVersionInstalled = Boolean(
+    selectedItem && selectedVersion && installedKeys[`${selectedItem.key}:${selectedVersion.versionId}`]
+  );
 
   const singleColumnMode = !browseKind || manageMode || Boolean(selectedItem);
 
@@ -430,11 +902,11 @@ export function XoraBrowsePane({
         })}
       </div>
 
-      {/* Top bar spanning columns 2..end */}
+      {/* Top bar */}
       <div className="xora-browse-top">
         <button
           type="button"
-          aria-label="Kembali ke Hub"
+          aria-label="Kembali"
           onClick={() => {
             if (selectedItem) {
               setSelectedItem(null);
@@ -453,6 +925,8 @@ export function XoraBrowsePane({
             ? selectedItem.name
             : manageMode
             ? `Kelola · ${CATEGORY_TITLES[activePage] || activePage}`
+            : activePage === 'downloads'
+            ? 'Unduhan'
             : `Unduh · ${CATEGORY_TITLES[activePage] || activePage}`}
         </h2>
 
@@ -460,7 +934,7 @@ export function XoraBrowsePane({
           <>
             <button
               type="button"
-              disabled={safePage <= 0}
+              disabled={loading || safePage <= 0}
               onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
               aria-label="Halaman sebelumnya"
               className="xora-browse-top-btn px-2.5"
@@ -472,12 +946,34 @@ export function XoraBrowsePane({
             </small>
             <button
               type="button"
-              disabled={safePage >= totalPages - 1}
+              disabled={loading || safePage >= totalPages - 1}
               onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
               aria-label="Halaman berikutnya"
               className="xora-browse-top-btn px-2.5"
             >
               ›
+            </button>
+          </>
+        )}
+
+        {activePage === 'downloads' && !manageMode && !selectedItem && (
+          <>
+            <button
+              type="button"
+              onClick={() => void onRefreshDownloads()}
+              className="xora-browse-top-btn"
+              title="Muat ulang daftar unduhan"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={clearingDownloads || !downloads.some((d) => d.status === 'completed')}
+              onClick={() => void handleClearCompletedDownloads()}
+              className="xora-browse-top-btn"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Bersihkan selesai</span>
             </button>
           </>
         )}
@@ -493,7 +989,7 @@ export function XoraBrowsePane({
           </button>
         )}
 
-        <label className="xora-browse-top-btn is-primary">
+        <label className="xora-browse-top-btn is-primary" title="Import file .jar, .zip, atau .mrpack">
           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
           Import
           <input
@@ -508,113 +1004,159 @@ export function XoraBrowsePane({
 
       {/* Main Content Area */}
       {selectedItem ? (
-        <div className="flex flex-col gap-3 min-h-0 overflow-hidden">
+        <div className="flex flex-col gap-2.5 min-h-0 overflow-hidden">
+          {/* Official Gallery Banner */}
           <div
-            className="xora-modview-gal"
-            style={{ background: GAL_GRADIENTS[slideIdx % GAL_GRADIENTS.length] }}
+            className="xora-modview-gal min-h-[135px] max-h-[210px] bg-gradient-to-br from-[#2a1911] via-[#171210] to-[#0f0c0a]"
           >
             <button
               type="button"
               onClick={() => setSelectedItem(null)}
-              className="absolute left-2.5 top-2.5 h-8 px-3 rounded-full bg-black/45 hover:bg-black/65 text-xs font-bold text-white cursor-pointer"
+              className="absolute left-2.5 top-2.5 z-10 h-7 px-3 rounded-full bg-black/60 hover:bg-black/80 text-[11px] font-bold text-white cursor-pointer border border-white/15"
             >
               ← Daftar {CATEGORY_TITLES[activePage] || 'mod'}
             </button>
 
-            <button
-              type="button"
-              aria-label="Slide sebelumnya"
-              onClick={() => setSlideIdx((s) => (s + 2) % 3)}
-              className="xora-modview-nav left-2.5"
-            >
-              ‹
-            </button>
+            {gallerySlides.length > 1 && (
+              <button
+                type="button"
+                aria-label="Gambar sebelumnya"
+                onClick={() => setSlideIdx((s) => (s + gallerySlides.length - 1) % gallerySlides.length)}
+                className="xora-modview-nav left-2.5 z-10"
+              >
+                ‹
+              </button>
+            )}
 
-            {slideIdx === 0 ? (
-              selectedItem.iconUrl && !brokenIcons[selectedItem.key] ? (
+            {currentSlide ? (
+              gallerySlides.length > 1 || (detailInfo?.gallery?.length || 0) > 0 ? (
                 <img
-                  src={selectedItem.iconUrl}
-                  alt={selectedItem.name}
-                  onError={() => setBrokenIcons((p) => ({ ...p, [selectedItem.key]: true }))}
+                  src={currentSlide.safeUrl}
+                  alt={currentSlide.title || selectedItem.name}
+                  loading="lazy"
+                  className="!w-full !h-full !max-h-[210px] !rounded-none !object-cover opacity-90"
                 />
               ) : (
-                <div className="w-[106px] h-[106px] rounded-[18px] bg-black/35 border border-white/25 flex items-center justify-center">
-                  <Boxes className="w-12 h-12 text-[#ffd27a]" aria-hidden="true" />
-                </div>
+                <img
+                  src={currentSlide.safeUrl}
+                  alt={selectedItem.name}
+                  loading="lazy"
+                />
               )
-            ) : slideIdx === 1 ? (
-              <div className="max-w-sm px-12 text-center space-y-1">
-                <b className="block text-sm text-white">Ringkasan Proyek</b>
-                <p className="text-xs text-white/85 leading-relaxed">{selectedItem.description}</p>
-              </div>
             ) : (
-              <div className="max-w-sm px-12 text-center space-y-1.5">
-                <b className="block text-sm text-white">Statistik Resmi</b>
-                <div className="text-xs text-[#ffd27a] font-mono">
-                  {formatDownloads(selectedItem.downloads)} unduhan · {selectedItem.source}
-                </div>
-                <div className="text-[11px] text-white/75">
-                  Lisensi: {selectedItem.license || 'Lihat halaman proyek'}
-                </div>
+              <div className="w-[92px] h-[92px] rounded-[18px] bg-black/35 border border-white/20 flex items-center justify-center">
+                <Boxes className="w-11 h-11 text-[#ffd27a]" aria-hidden="true" />
               </div>
             )}
 
-            <b className="text-[11px] font-bold text-white/85">
-              {['Ikon', 'Info', 'Statistik'][slideIdx]}
-            </b>
+            {currentSlide?.title && (detailInfo?.gallery?.length || 0) > 0 && (
+              <div className="absolute bottom-2 left-3 right-3 text-center">
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-black/65 text-[10px] font-semibold text-white/90 truncate max-w-full">
+                  {currentSlide.title}
+                </span>
+              </div>
+            )}
 
-            <button
-              type="button"
-              aria-label="Slide berikutnya"
-              onClick={() => setSlideIdx((s) => (s + 1) % 3)}
-              className="xora-modview-nav right-2.5"
-            >
-              ›
-            </button>
-
-            <div className="absolute bottom-2.5 inset-x-0 flex justify-center gap-1.5">
-              {[0, 1, 2].map((dot) => (
-                <i
-                  key={dot}
-                  className={`w-1.5 h-1.5 rounded-full ${dot === slideIdx ? 'bg-white' : 'bg-white/40'}`}
-                />
-              ))}
-            </div>
+            {gallerySlides.length > 1 && (
+              <button
+                type="button"
+                aria-label="Gambar berikutnya"
+                onClick={() => setSlideIdx((s) => (s + 1) % gallerySlides.length)}
+                className="xora-modview-nav right-2.5 z-10"
+              >
+                ›
+              </button>
+            )}
           </div>
 
-          <div className="xora-modview-info">
-            <h3 className="font-display text-base font-bold text-white truncate">{selectedItem.name}</h3>
-            <p className="text-xs text-white/80 line-clamp-2">{selectedItem.description}</p>
-            <small className="text-[11px] text-white/70">
-              Oleh {selectedItem.author || 'Komunitas'} · {selectedItem.loaders.slice(0, 3).join(', ') || selectedItem.source}
-            </small>
+          {/* Detail Info + Action Bar + Sub-tabs */}
+          <div className="xora-modview-info flex-1 min-h-0 overflow-hidden">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                  {selectedItem.name}
+                </h3>
+                <small className="block text-[11px] text-white/75 truncate">
+                  Oleh {selectedItem.author || 'Komunitas'} · {formatDownloads(selectedItem.downloads)} unduhan · {selectedItem.source === 'modrinth' ? 'Modrinth' : 'CurseForge'}
+                  {(detailInfo?.updated || selectedItem.dateModified)
+                    ? ` · Diperbarui ${formatDateShort(detailInfo?.updated || selectedItem.dateModified)}`
+                    : ''}
+                </small>
+              </div>
+              {safeProjectUrl && (
+                <a
+                  href={safeProjectUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white/90"
+                >
+                  Halaman Resmi <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+
+            {selectedVersionCompat.warning && (
+              <div
+                className={`flex items-start gap-2 rounded-xl px-2.5 py-1.5 text-[11px] border ${
+                  selectedVersionCompat.blocked
+                    ? 'bg-red-500/20 border-red-400/40 text-red-100'
+                    : 'bg-amber-500/18 border-amber-400/35 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{selectedVersionCompat.warning}</span>
+              </div>
+            )}
+
             <div className="xora-modview-dbar">
               <button
                 type="button"
-                disabled={installing || loadingVersions || Boolean(installedKeys[selectedItem.key]) || versions.length === 0}
+                disabled={
+                  installing ||
+                  loadingVersions ||
+                  isSelectedVersionInstalled ||
+                  !selectedVersion ||
+                  selectedVersionCompat.blocked
+                }
                 onClick={() => void handleInstallSelected()}
                 className="xora-modview-get inline-flex items-center justify-center gap-1.5"
               >
                 {installing ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Mengunduh...
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Memasang...
                   </>
-                ) : installedKeys[selectedItem.key] ? (
+                ) : isSelectedVersionInstalled ? (
                   <>
-                    <Check className="w-4 h-4" aria-hidden="true" /> Terunduh
+                    <Check className="w-4 h-4" aria-hidden="true" /> Terpasang
                   </>
+                ) : selectedItem.kind === 'modpacks' ? (
+                  'Install Modpack'
                 ) : (
-                  'Unduh'
+                  'Install'
                 )}
               </button>
+
+              {safeDownloadUrl && (
+                <a
+                  href={safeDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-10 px-3 rounded-[14px] bg-white/12 hover:bg-white/22 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 shrink-0"
+                  title="Unduh file langsung dari sumber resmi"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+              )}
+
               <select
                 value={selectedVersionId}
                 onChange={(e) => setSelectedVersionId(e.target.value)}
                 disabled={loadingVersions || versions.length === 0}
-                aria-label="Pilih versi Minecraft"
+                aria-label="Pilih versi unduhan"
               >
                 {loadingVersions ? (
-                  <option value="">Memuat versi...</option>
+                  <option value="">Memuat versi resmi...</option>
                 ) : versions.length === 0 ? (
                   <option value="">Tidak ada versi cocok</option>
                 ) : (
@@ -626,29 +1168,247 @@ export function XoraBrowsePane({
                 )}
               </select>
             </div>
+
+            {/* Detail Sub-tabs */}
+            <div className="flex items-center gap-1.5 pt-1 border-t border-white/12">
+              {([
+                { id: 'summary', label: 'Ringkasan' },
+                { id: 'versions', label: `Versi & Changelog (${versions.length})` },
+                { id: 'deps', label: `Dependensi (${selectedVersion?.dependencies?.length || 0})` },
+              ] as const).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDetailTab(t.id)}
+                  className={`h-7 px-3 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    detailTab === t.id
+                      ? 'bg-[var(--nx-accent)] text-white'
+                      : 'bg-white/10 text-white/80 hover:bg-white/18'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Scrollable Tab Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2 text-xs text-white/85 xora-scroll">
+              {detailTab === 'summary' && (
+                <>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-white/75">
+                    <span>
+                      Loader:{' '}
+                      <b className="text-white/95">
+                        {(detailInfo?.loaders?.length ? detailInfo.loaders : selectedItem.loaders).length > 0
+                          ? (detailInfo?.loaders?.length ? detailInfo.loaders : selectedItem.loaders).map(getLoaderLabel).join(', ')
+                          : selectedItem.kind === 'shaders'
+                          ? 'Lihat halaman resmi'
+                          : 'Vanilla'}
+                      </b>
+                    </span>
+                    <span>
+                      Lisensi: <b className="text-white/95">{detailInfo?.license || selectedItem.license || 'Lihat proyek'}</b>
+                    </span>
+                    {detailInfo?.clientSide && (
+                      <span>
+                        Client: <b className="text-white/95">{detailInfo.clientSide}</b>
+                      </span>
+                    )}
+                    {detailInfo?.serverSide && (
+                      <span>
+                        Server: <b className="text-white/95">{detailInfo.serverSide}</b>
+                      </span>
+                    )}
+                    {selectedVersion?.sizeBytes ? (
+                      <span>
+                        Ukuran file: <b className="text-white/95">{formatBytes(selectedVersion.sizeBytes)}</b>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {loadingDetail ? (
+                    <div className="flex items-center gap-2 text-white/65 py-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Memuat deskripsi lengkap...
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words leading-relaxed text-[12px] text-white/88 bg-black/25 rounded-xl p-3 border border-white/10">
+                      {detailInfo?.body || selectedItem.description || 'Tidak ada deskripsi tambahan.'}
+                    </p>
+                  )}
+
+                  {(safeSourceUrl || safeIssuesUrl || safeWikiUrl) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {safeSourceUrl && (
+                        <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer" className="text-[11px] text-[#ffd27a] hover:underline inline-flex items-center gap-1">
+                          Source Code <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      )}
+                      {safeIssuesUrl && (
+                        <a href={safeIssuesUrl} target="_blank" rel="noopener noreferrer" className="text-[11px] text-[#ffd27a] hover:underline inline-flex items-center gap-1">
+                          Issues <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      )}
+                      {safeWikiUrl && (
+                        <a href={safeWikiUrl} target="_blank" rel="noopener noreferrer" className="text-[11px] text-[#ffd27a] hover:underline inline-flex items-center gap-1">
+                          Wiki <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {detailTab === 'versions' && (
+                <>
+                  {loadingVersions ? (
+                    <div className="flex items-center gap-2 text-white/70 py-3">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Memuat daftar versi...
+                    </div>
+                  ) : versions.length === 0 ? (
+                    <div className="rounded-xl bg-white/8 border border-white/12 p-3 text-white/70">
+                      Tidak ada versi cocok untuk filter saat ini.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {selectedVersion?.changelog && (
+                        <div className="rounded-xl bg-black/30 border border-white/12 p-2.5">
+                          <b className="block text-[11px] text-[#ffd27a] mb-1">
+                            Changelog · {selectedVersion.versionNumber}
+                          </b>
+                          <p className="whitespace-pre-wrap break-words text-[11px] text-white/80 max-h-28 overflow-y-auto xora-scroll">
+                            {selectedVersion.changelog}
+                          </p>
+                        </div>
+                      )}
+                      {versions.map((v) => {
+                        const activeVer = selectedVersion?.versionId === v.versionId;
+                        return (
+                          <button
+                            key={v.versionId}
+                            type="button"
+                            onClick={() => setSelectedVersionId(v.versionId)}
+                            className={`w-full text-left rounded-xl px-3 py-2 border transition-colors cursor-pointer ${
+                              activeVer
+                                ? 'bg-[var(--nx-accent)]/25 border-[var(--nx-accent)]/60 text-white'
+                                : 'bg-white/8 hover:bg-white/14 border-white/12 text-white/85'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <b className="text-[12px] truncate">{v.versionNumber}</b>
+                              <span className="text-[10px] text-white/70 shrink-0 tabular-nums">
+                                {formatBytes(v.sizeBytes)} {v.datePublished ? `· ${formatDateShort(v.datePublished)}` : ''}
+                              </span>
+                            </div>
+                            <small className="block text-[10px] text-white/70 truncate">
+                              MC {v.gameVersions.slice(0, 4).join(', ') || '-'}
+                              {v.loaders.length ? ` · ${v.loaders.map(getLoaderLabel).join(', ')}` : ''}
+                            </small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {detailTab === 'deps' && (
+                <>
+                  {!selectedVersion?.dependencies?.length ? (
+                    <div className="rounded-xl bg-white/8 border border-white/12 p-3 text-white/70">
+                      Tidak ada dependensi eksternal tercatat untuk versi ini.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {selectedVersion.dependencies.map((d, idx) => {
+                        const meta = DEP_TYPE_LABELS[d.dependencyType] || {
+                          label: d.dependencyType,
+                          tone: 'text-white/80 bg-white/10 border-white/20',
+                        };
+                        return (
+                          <div
+                            key={`${d.projectId || d.versionId || idx}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-white/8 border border-white/12 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <b className="block text-[12px] text-white truncate">
+                                {d.name || d.projectId || d.versionId || 'Dependensi'}
+                              </b>
+                              {d.projectId && (
+                                <small className="block text-[10px] text-white/60 font-mono truncate">
+                                  ID: {d.projectId}
+                                </small>
+                              )}
+                            </div>
+                            <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.tone}`}>
+                              {meta.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       ) : activePage === 'downloads' && !manageMode ? (
         <div className="xora-browse-res xora-scroll">
           {downloads.length === 0 ? (
-            <div className="rounded-2xl bg-white/10 border border-white/15 p-5 text-center text-xs text-white/75">
-              Belum ada tugas unduhan tercatat.
+            <div className="rounded-2xl bg-white/10 border border-white/15 p-6 text-center text-xs text-white/75 space-y-2">
+              <Download className="w-7 h-7 mx-auto text-white/40" aria-hidden="true" />
+              <p>Belum ada tugas unduhan tercatat.</p>
+              <p className="text-[11px] text-white/55">
+                Instal Mod, Modpack, Paket sumber, atau Shader untuk memantau statusnya di sini.
+              </p>
             </div>
           ) : (
-            downloads.map((task) => (
-              <div key={task.id} className="xora-browse-it cursor-default">
-                <div className="xora-browse-it-icon">
-                  <Download className="w-5 h-5 text-[#ffb000]" aria-hidden="true" />
+            downloads.map((task) => {
+              const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)));
+              const statusLabel = DOWNLOAD_STATUS_LABELS[task.status] || task.status;
+              const isFailed = task.status === 'failed';
+              const isDone = task.status === 'completed';
+              return (
+                <div key={task.id} className="xora-browse-it is-download">
+                  <div className="xora-browse-it-icon">
+                    <Download
+                      className={`w-5 h-5 ${isFailed ? 'text-red-300' : isDone ? 'text-emerald-300' : 'text-[#ffb000]'}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <b className="text-[13px] font-bold text-white truncate">{task.title}</b>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteDownload(task.id)}
+                        className="p-1 rounded-lg hover:bg-white/15 text-white/60 hover:text-white cursor-pointer"
+                        title="Hapus dari daftar"
+                        aria-label={`Hapus ${task.title}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <small className="block text-[11px] text-white/75 truncate">
+                      {task.detail || task.source}
+                      {task.bytesTotal > 0 ? ` · ${formatBytes(task.bytesTotal)}` : ''}
+                    </small>
+                    <div className="w-full h-1.5 rounded-full bg-white/12 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isFailed ? 'bg-red-400' : isDone ? 'bg-emerald-400' : 'bg-[var(--nx-accent)]'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <em className="flex items-center justify-between not-italic text-[10px] font-bold text-[#ffd27a]">
+                      <span>{statusLabel} · {task.source}</span>
+                      <span className="tabular-nums">{pct}%</span>
+                    </em>
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <b className="block text-[13px] font-bold text-white truncate">{task.title}</b>
-                  <small className="block text-[11px] text-white/80 truncate">{task.detail || task.source}</small>
-                  <em className="block not-italic text-[10px] font-bold text-[#ffd27a] mt-0.5">
-                    {task.status} · {Math.round(task.progress)}%
-                  </em>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       ) : !browseKind || manageMode ? (
@@ -657,69 +1417,144 @@ export function XoraBrowsePane({
         </div>
       ) : (
         <>
-          {/* Center Results Column (.res) */}
+          {/* Center Results Column */}
           <div className="xora-browse-res xora-scroll">
             {loading ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-xs text-white/80">
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-white/80">
                 <Loader2 className="w-4 h-4 animate-spin text-[#ffb000]" aria-hidden="true" />
-                Mencari di {platform === 'modrinth' ? 'Modrinth' : 'CurseForge'}...
+                Mengambil data resmi dari {platform === 'modrinth' ? 'Modrinth' : 'CurseForge'}...
               </div>
             ) : searchError ? (
-              <div className="rounded-2xl bg-red-500/20 border border-red-400/35 p-4 text-xs text-red-100">
-                {searchError}
+              <div className="rounded-2xl bg-red-500/18 border border-red-400/35 p-4 text-xs text-red-100 space-y-2.5">
+                <p className="leading-relaxed">{searchError}</p>
+                <div className="flex flex-wrap gap-2">
+                  {searchUnconfigured && platform === 'curseforge' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlatform('modrinth');
+                        setPageIdx(0);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-[var(--nx-accent)] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Gunakan Modrinth
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void fetchCatalog()}
+                    className="h-8 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" /> Coba lagi
+                  </button>
+                </div>
               </div>
-            ) : pageItems.length === 0 ? (
-              <div className="rounded-2xl bg-white/10 border border-white/15 p-5 text-center text-xs text-white/75">
-                Tidak ada hasil. Ubah pencarian atau filter.
+            ) : items.length === 0 ? (
+              <div className="rounded-2xl bg-white/10 border border-white/15 p-6 text-center text-xs text-white/75 space-y-2.5">
+                <p>Tidak ada proyek ditemukan untuk filter saat ini.</p>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="h-8 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Bersihkan filter
+                  </button>
+                )}
               </div>
             ) : (
-              pageItems.map((item) => {
-                const showIcon = Boolean(item.iconUrl) && !brokenIcons[item.key];
-                const meta = [
-                  item.loaders.slice(0, 2).join(', ') || item.source,
-                  item.categories?.[0],
-                  `${formatDownloads(item.downloads)} ↓`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ');
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => void openDetail(item)}
-                    className="xora-browse-it"
-                  >
-                    <div className="xora-browse-it-icon">
-                      {showIcon ? (
-                        <img
-                          src={item.iconUrl as string}
-                          alt={item.name}
-                          className="w-full h-full object-cover"
-                          onError={() => setBrokenIcons((p) => ({ ...p, [item.key]: true }))}
-                        />
-                      ) : (
-                        <Boxes className="w-5 h-5 text-[#ffd27a]" aria-hidden="true" />
-                      )}
-                    </div>
-                    <span className="flex-1 min-w-0">
-                      <b className="block text-[13px] font-bold text-white truncate">{item.name}</b>
-                      <small className="block text-[11px] text-white/80 truncate">{item.description}</small>
-                      <em className="block not-italic text-[10px] font-semibold text-[#ffd27a] mt-0.5 truncate">
-                        {meta}
-                      </em>
+              <>
+                <div className="flex items-center justify-between px-1 text-[10px] text-white/60">
+                  <span>
+                    {totalHits.toLocaleString('id-ID')} hasil dari {platform === 'modrinth' ? 'Modrinth API' : 'CurseForge API'}
+                  </span>
+                  {activeInstance && browseKind !== 'modpacks' && (
+                    <span className="truncate max-w-[55%]">
+                      Target: {activeInstance.name} ({activeInstance.versionId} · {activeInstance.modLoader})
                     </span>
-                  </button>
-                );
-              })
+                  )}
+                </div>
+                {items.map((item) => {
+                  const safeIcon = toSafeHttpsUrl(item.iconUrl);
+                  const showIcon = Boolean(safeIcon) && !brokenIcons[item.key];
+                  const compat = evaluateItemCompatibility(item, activeInstance);
+                  const loaderSummary =
+                    item.kind === 'resourcepacks' && item.resolutions?.length
+                      ? item.resolutions.slice(0, 2).map(getLoaderLabel).join(', ')
+                      : item.loaders.length > 0
+                      ? item.loaders.slice(0, 3).map(getLoaderLabel).join(', ')
+                      : item.kind === 'shaders'
+                      ? 'Cek loader'
+                      : item.source === 'modrinth'
+                      ? 'Modrinth'
+                      : 'CurseForge';
+                  const meta = [
+                    item.author || 'Komunitas',
+                    loaderSummary,
+                    `${formatDownloads(item.downloads)} ↓`,
+                    formatDateShort(item.dateModified),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => void openDetail(item)}
+                      className="xora-browse-it"
+                    >
+                      <div className="xora-browse-it-icon">
+                        {showIcon ? (
+                          <img
+                            src={safeIcon as string}
+                            alt={item.name}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                            onError={() => setBrokenIcons((p) => ({ ...p, [item.key]: true }))}
+                          />
+                        ) : (
+                          <Boxes className="w-5 h-5 text-[#ffd27a]" aria-hidden="true" />
+                        )}
+                      </div>
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <b className="text-[13px] font-bold text-white truncate">{item.name}</b>
+                          {compat.label && (
+                            <i
+                              className={`shrink-0 not-italic text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${
+                                compat.status === 'ok'
+                                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'
+                                  : compat.status === 'mismatch'
+                                  ? 'bg-red-500/20 text-red-200 border-red-400/35'
+                                  : 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                              }`}
+                            >
+                              {compat.label}
+                            </i>
+                          )}
+                        </span>
+                        <small className="block text-[11px] text-white/80 truncate">{item.description}</small>
+                        <em className="block not-italic text-[10px] font-semibold text-[#ffd27a] mt-0.5 truncate">
+                          {meta}
+                        </em>
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
             )}
           </div>
 
-          {/* Right 176px Filter Sidebar (.flt) */}
+          {/* Right Dynamic Filter Sidebar */}
           <aside className="xora-browse-flt xora-scroll" aria-label="Filter pencarian">
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPageIdx(0);
+              }}
               placeholder="Nama pencarian"
               aria-label="Nama pencarian"
             />
@@ -727,7 +1562,10 @@ export function XoraBrowsePane({
               Instance
               <select
                 value={activeInstance?.id || ''}
-                onChange={(e) => onSelectInstance(e.target.value)}
+                onChange={(e) => {
+                  onSelectInstance(e.target.value);
+                  setPageIdx(0);
+                }}
               >
                 {instances.map((inst) => (
                   <option key={inst.id} value={inst.id}>
@@ -738,8 +1576,14 @@ export function XoraBrowsePane({
             </label>
             <label>
               Versi game
-              <select value={mcVersion} onChange={(e) => setMcVersion(e.target.value)}>
-                {MC_VERSIONS.map((v) => (
+              <select
+                value={mcVersion}
+                onChange={(e) => {
+                  setMcVersion(e.target.value);
+                  setPageIdx(0);
+                }}
+              >
+                {versionDropdownOptions.map((v) => (
                   <option key={v} value={v}>
                     {v}
                   </option>
@@ -750,33 +1594,136 @@ export function XoraBrowsePane({
               Platform
               <select
                 value={platform}
-                onChange={(e) => setPlatform(e.target.value === 'curseforge' ? 'curseforge' : 'modrinth')}
+                onChange={(e) => {
+                  setPlatform(e.target.value === 'curseforge' ? 'curseforge' : 'modrinth');
+                  setPageIdx(0);
+                }}
               >
-                <option value="modrinth">Modrinth</option>
-                <option value="curseforge">CurseForge</option>
+                <option value="modrinth">Modrinth (Resmi)</option>
+                <option value="curseforge">
+                  CurseForge {providers.curseforge.configured ? '(Resmi)' : '(Belum dikonfigurasi)'}
+                </option>
               </select>
             </label>
             <label>
               Urutkan
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as 'relevan' | 'name' | 'downloads')}
+                onChange={(e) => {
+                  setSortBy(e.target.value as 'downloads' | 'relevance' | 'newest' | 'updated');
+                  setPageIdx(0);
+                }}
               >
-                <option value="relevan">Relevan</option>
-                <option value="name">Nama A–Z</option>
-                <option value="downloads">Unduhan</option>
+                <option value="downloads">Terpopuler</option>
+                <option value="relevance">Relevan</option>
+                <option value="newest">Terbaru</option>
+                <option value="updated">Terakhir diperbarui</option>
               </select>
             </label>
-            <label>
-              Mod loader
-              <select value={loaderFilter} onChange={(e) => setLoaderFilter(e.target.value)}>
-                {LOADER_OPTIONS.map((l) => (
-                  <option key={l} value={l}>
-                    {l === 'Semua' ? 'Semua' : l.charAt(0).toUpperCase() + l.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+
+            {(browseKind === 'mods' || browseKind === 'modpacks') && (
+              <label>
+                Mod loader
+                <select
+                  value={loaderFilter}
+                  onChange={(e) => {
+                    setLoaderFilter(e.target.value);
+                    setPageIdx(0);
+                  }}
+                >
+                  {MOD_LOADERS.map((l) => (
+                    <option key={l} value={l}>
+                      {getLoaderLabel(l)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {browseKind === 'shaders' && (
+              <label>
+                Shader loader
+                <select
+                  value={loaderFilter}
+                  onChange={(e) => {
+                    setLoaderFilter(e.target.value);
+                    setPageIdx(0);
+                  }}
+                >
+                  {SHADER_LOADERS.map((l) => (
+                    <option key={l} value={l}>
+                      {getLoaderLabel(l)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {browseKind === 'resourcepacks' && (
+              <label>
+                Resolusi
+                <select
+                  value={resolutionFilter}
+                  onChange={(e) => {
+                    setResolutionFilter(e.target.value);
+                    setPageIdx(0);
+                  }}
+                >
+                  {RESOURCE_RESOLUTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {getLoaderLabel(r)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {browseKind && (
+              <label>
+                Kategori
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setPageIdx(0);
+                  }}
+                >
+                  {CATEGORY_OPTIONS[browseKind].map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {browseKind !== 'modpacks' && activeInstance && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyCompatible((v) => !v);
+                  setPageIdx(0);
+                }}
+                aria-pressed={onlyCompatible}
+                className={`w-full rounded-xl px-2.5 py-2 text-[11px] font-bold border text-left transition-colors cursor-pointer ${
+                  onlyCompatible
+                    ? 'bg-[var(--nx-accent)]/30 border-[var(--nx-accent)] text-white'
+                    : 'bg-black/30 border-white/25 text-white/80 hover:bg-white/10'
+                }`}
+              >
+                {onlyCompatible ? '✓ ' : ''}Kompatibel instance
+              </button>
+            )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="w-full rounded-xl px-2.5 py-1.5 text-[11px] font-bold border border-white/20 bg-white/10 hover:bg-white/20 text-white/90 cursor-pointer"
+              >
+                Bersihkan filter
+              </button>
+            )}
           </aside>
         </>
       )}

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Code2,
   Download,
   ExternalLink,
   RefreshCw,
+  Search,
+  ShieldAlert,
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
@@ -12,13 +15,8 @@ import {
   EmptyState,
   InlineNotice,
   InstanceSelector,
-  LoadingState,
-  PageCard,
-  PageContainer,
-  PageHeader,
   PrimaryButton,
   SecondaryButton,
-  StatusBadge,
   type ToastMessage,
 } from './ui/NexoraDesignSystem';
 import {
@@ -52,12 +50,19 @@ export function ModLoaderManagerView({
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [releaseFilter, setReleaseFilter] = useState<'all' | 'stable'>('all');
+  const [versionQuery, setVersionQuery] = useState('');
 
   useEffect(() => {
     if (activeInstance) {
       setSelectedLoader(activeInstance.modLoader);
     }
   }, [activeInstance?.id]);
+
+  useEffect(() => {
+    setReleaseFilter('all');
+    setVersionQuery('');
+  }, [selectedLoader, activeInstance?.id]);
 
   const fetchVersions = useCallback(async () => {
     if (!activeInstance) return;
@@ -137,82 +142,79 @@ export function ModLoaderManagerView({
   const activeLoaderLabel =
     MOD_LOADER_CATALOG.find((l) => l.id === activeInstance?.modLoader)?.name || 'Vanilla';
 
+  const hasStableAndBeta = useMemo(() => {
+    const hasStable = versions.some((v) => v.stable);
+    const hasUnstable = versions.some((v) => !v.stable);
+    return hasStable && hasUnstable;
+  }, [versions]);
+
+  const filteredVersions = useMemo(() => {
+    const q = versionQuery.trim().toLowerCase();
+    return versions.filter((ver) => {
+      if (releaseFilter === 'stable' && !ver.stable) return false;
+      if (q && !ver.version.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [versions, releaseFilter, versionQuery]);
+
   return (
-    <PageContainer>
-      <PageHeader
-        title="Mod Loader"
-        icon={Wrench}
-        badge={
-          activeInstance ? (
-            <StatusBadge tone="active">MC {activeInstance.versionId}</StatusBadge>
-          ) : undefined
-        }
-        subtitle={
-          <>
-            Metadata &amp; installer resmi diambil langsung dari server masing-masing loader dan
-            terintegrasi ke{' '}
-            <button
-              type="button"
-              onClick={() =>
-                onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaModLoaderManager.kt')
-              }
-              className="font-mono text-[#FFB000] hover:underline cursor-pointer"
-            >
-              JavaModLoaderManager.kt
-            </button>
-            .
-          </>
-        }
-        actions={
-          <>
-            <InstanceSelector
-              instances={instances}
-              selectedInstanceId={activeInstance?.id || ''}
-              onSelectInstance={onSelectInstance}
-            />
-            <SecondaryButton
-              icon={RefreshCw}
-              loading={loadingVersions}
-              onClick={() => void fetchVersions()}
-              disabled={!activeInstance}
-            >
-              Refresh
-            </SecondaryButton>
-          </>
-        }
-        footer={
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div>
-              <div className="text-[11px] text-[#A5A5AE]">Loader Aktif</div>
-              <div className="mt-0.5 text-sm font-semibold text-[#FFB000] truncate">
+    <div className="w-full max-w-[1200px] mx-auto space-y-3.5 min-w-0 nx-page-enter">
+      {/* Row 1: Compact Proportional Control Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-white/[0.09]">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <InstanceSelector
+            size="sm"
+            instances={instances}
+            selectedInstanceId={activeInstance?.id || ''}
+            onSelectInstance={onSelectInstance}
+            className="w-full sm:w-auto sm:min-w-[210px] sm:max-w-[250px]"
+          />
+          {activeInstance && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#A5A5AE] min-w-0">
+              <span>Aktif:</span>
+              <span className="font-semibold text-[#FFD27A] whitespace-nowrap">
                 {activeLoaderLabel}
-                {activeInstance?.modLoaderVersion ? (
-                  <span className="ml-1.5 text-xs font-mono font-normal text-[#A5A5AE]">
-                    {activeInstance.modLoaderVersion}
-                  </span>
-                ) : null}
-              </div>
+                {activeInstance.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''}
+              </span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="font-mono tabular-nums text-white/85 whitespace-nowrap">
+                MC {activeInstance.versionId}
+              </span>
             </div>
-            <div>
-              <div className="text-[11px] text-[#A5A5AE]">Minecraft</div>
-              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
-                {activeInstance?.versionId || '—'}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-[#A5A5AE]">Kompatibilitas</div>
-              <div className="mt-1">
-                <StatusBadge tone={compat.tone}>{compat.label}</StatusBadge>
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-[#A5A5AE]">Rilis Tersedia</div>
-              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
-                {selectedLoader === 'vanilla' ? 'Resmi' : `${versions.length} versi`}
-              </div>
-            </div>
-          </div>
-        }
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaModLoaderManager.kt')
+            }
+            className="h-8 px-2.5 rounded-lg text-[11px] font-mono text-[#A5A5AE] hover:text-[#FFB000] hover:bg-white/[0.06] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Lihat JavaModLoaderManager.kt"
+          >
+            <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden md:inline">JavaModLoaderManager.kt</span>
+            <span className="md:hidden">Kode</span>
+          </button>
+          <SecondaryButton
+            size="sm"
+            icon={RefreshCw}
+            loading={loadingVersions}
+            onClick={() => void fetchVersions()}
+            disabled={!activeInstance || selectedLoader === 'vanilla'}
+          >
+            Refresh
+          </SecondaryButton>
+        </div>
+      </div>
+
+      {/* Row 2: Uniform Container-Responsive 5-Card Loader Selector */}
+      <LoaderCardGrid
+        selectedLoader={selectedLoader}
+        installedLoader={activeInstance?.modLoader || null}
+        mcVersion={activeInstance?.versionId}
+        onSelect={setSelectedLoader}
       />
 
       {notice && (
@@ -224,82 +226,202 @@ export function ModLoaderManagerView({
       )}
 
       {installing && (
-        <PageCard padding="sm">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-white">
-                Mengunduh &amp; memasang {installing.replace(':', ' ')}...
-              </span>
-              <span className="font-mono text-[#FFB000]">Memproses</span>
-            </div>
-            <div className="nx-v3-ram-track">
-              <div className="nx-v3-ram-fill w-1/3 nx-indeterminate" />
-            </div>
+        <div className="rounded-xl bg-white/[0.04] border border-white/10 px-4 py-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-white truncate">
+              Mengunduh &amp; memasang {installing.replace(':', ' ')}...
+            </span>
+            <span className="font-mono text-[#FFB000] shrink-0">Memproses</span>
           </div>
-        </PageCard>
+          <div className="nx-v3-ram-track">
+            <div className="nx-v3-ram-fill w-1/3 nx-indeterminate" />
+          </div>
+        </div>
       )}
 
-      {/* Uniform Responsive 5-Card Loader Grid */}
-      <LoaderCardGrid
-        selectedLoader={selectedLoader}
-        installedLoader={activeInstance?.modLoader || null}
-        mcVersion={activeInstance?.versionId}
-        onSelect={setSelectedLoader}
-      />
+      {/* Row 3: Proportional Selected Loader Detail & Version Table */}
+      <section className="rounded-xl bg-black/25 border border-white/10 overflow-hidden min-w-0">
+        {/* Panel Header */}
+        <div className="px-4 py-3 border-b border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-sm font-semibold text-white whitespace-nowrap">
+                {selectedLoader === 'vanilla'
+                  ? 'Mode Vanilla Resmi'
+                  : `Rilis ${selectedMeta?.name || selectedLoader}`}
+              </h2>
+              {!compat.compatible && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-300 whitespace-nowrap">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  {compat.label}
+                </span>
+              )}
+              {compat.compatible && selectedLoader !== 'vanilla' && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300/90 whitespace-nowrap">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  {compat.label}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#A5A5AE]">
+              {activeInstance && (
+                <>
+                  <span className="font-mono tabular-nums">MC {activeInstance.versionId}</span>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                </>
+              )}
+              <span className="font-mono truncate">{selectedMeta?.host}</span>
+              {selectedLoader !== 'vanilla' && !loadingVersions && (
+                <>
+                  <span aria-hidden="true" className="text-white/25">·</span>
+                  <span className="tabular-nums">{filteredVersions.length} versi</span>
+                </>
+              )}
+            </div>
+          </div>
 
-      {/* Version List / Vanilla Card */}
-      <PageCard
-        title={
-          selectedLoader === 'vanilla'
-            ? 'Mode Vanilla Resmi (Tanpa Mod Loader)'
-            : `Versi ${selectedMeta?.name || selectedLoader} untuk Minecraft ${activeInstance?.versionId || '—'}`
-        }
-        subtitle={
-          selectedLoader === 'vanilla'
-            ? `Menjalankan Minecraft ${activeInstance?.versionId || '—'} langsung melalui mainClass resmi Mojang.`
-            : `Sumber resmi: ${selectedMeta?.host || ''}`
-        }
-        headerActions={
-          selectedLoader !== 'vanilla' ? (
-            <StatusBadge tone="ok" icon={ShieldCheck}>
-              {versions.length} versi
-            </StatusBadge>
-          ) : undefined
-        }
-        padding={selectedLoader === 'vanilla' ? 'md' : 'none'}
-      >
+          {selectedLoader !== 'vanilla' && versions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {versions.length > 6 && (
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 text-[#A5A5AE] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={versionQuery}
+                    onChange={(e) => setVersionQuery(e.target.value)}
+                    placeholder="Cari versi..."
+                    aria-label="Cari versi loader"
+                    className="h-8 w-[140px] pl-8 pr-2.5 rounded-lg bg-black/40 border border-white/12 text-[11px] font-mono text-white placeholder:text-[#7E7E8A] focus:border-[var(--nx-accent)]/60"
+                  />
+                </div>
+              )}
+
+              {hasStableAndBeta && (
+                <div
+                  role="tablist"
+                  aria-label="Filter saluran rilis"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-black/40 border border-white/10"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Semua' },
+                      { id: 'stable', label: 'Stable' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = releaseFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setReleaseFilter(tab.id)}
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--nx-accent)] text-white'
+                            : 'text-[#A5A5AE] hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Panel Body */}
         {!activeInstance ? (
           <EmptyState
+            compact
             icon={Wrench}
             title="Belum ada instance Minecraft"
             description="Buat atau pasang instance di halaman Versions terlebih dahulu sebelum mengatur mod loader."
           />
         ) : selectedLoader === 'vanilla' ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <p className="text-xs text-[#A5A5AE] leading-relaxed">
-              Mengembalikan instance <span className="text-white font-semibold">{activeInstance.name}</span> ke
-              konfigurasi Vanilla resmi tanpa mod loader pihak ketiga.
-            </p>
-            <PrimaryButton
-              icon={activeInstance.modLoader === 'vanilla' ? CheckCircle2 : Download}
-              loading={installing === 'vanilla:vanilla'}
-              disabled={installing !== null || activeInstance.modLoader === 'vanilla'}
-              onClick={() => void handleInstallLoader('vanilla', null)}
-            >
-              {activeInstance.modLoader === 'vanilla' ? 'Aktif (Vanilla)' : 'Gunakan Vanilla'}
-            </PrimaryButton>
+          <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1 min-w-0">
+              <p className="text-xs text-[#D4D4DB] leading-relaxed">
+                Menjalankan <span className="font-semibold text-white">{activeInstance.name}</span> langsung
+                melalui mainClass resmi Mojang tanpa mod loader pihak ketiga.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#A5A5AE]">
+                <span>Paling ringan</span>
+                <span aria-hidden="true" className="text-white/25">·</span>
+                <span>Kompatibel semua versi MC</span>
+                <span aria-hidden="true" className="text-white/25">·</span>
+                <span>Tanpa konflik mod</span>
+              </div>
+            </div>
+
+            {activeInstance.modLoader === 'vanilla' ? (
+              <SecondaryButton
+                size="sm"
+                variant="success"
+                icon={CheckCircle2}
+                disabled
+                className="min-w-[132px]"
+              >
+                Aktif (Vanilla)
+              </SecondaryButton>
+            ) : (
+              <PrimaryButton
+                size="sm"
+                icon={Download}
+                loading={installing === 'vanilla:vanilla'}
+                disabled={installing !== null}
+                onClick={() => void handleInstallLoader('vanilla', null)}
+                className="min-w-[132px]"
+              >
+                Gunakan Vanilla
+              </PrimaryButton>
+            )}
           </div>
         ) : loadingVersions ? (
-          <LoadingState label={`Mengambil metadata resmi ${selectedMeta?.name || selectedLoader}...`} />
+          <div className="divide-y divide-white/[0.06]" aria-busy="true" aria-label="Memuat versi loader">
+            {[0, 1, 2, 3].map((row) => (
+              <div key={row} className="px-4 h-[46px] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-3.5 w-28 rounded bg-white/[0.08] animate-pulse" />
+                  <div className="h-3 w-14 rounded bg-white/[0.05] animate-pulse" />
+                </div>
+                <div className="h-7 w-[88px] rounded-lg bg-white/[0.08] animate-pulse" />
+              </div>
+            ))}
+          </div>
         ) : versions.length === 0 ? (
           <EmptyState
+            compact
             icon={Wrench}
             title={`Tidak ada rilis ${selectedMeta?.name || selectedLoader} yang cocok`}
             description={`Belum ada build resmi untuk Minecraft ${activeInstance.versionId}. Coba pilih loader lain atau ganti instance.`}
           />
+        ) : filteredVersions.length === 0 ? (
+          <EmptyState
+            compact
+            icon={Search}
+            title="Tidak ada versi sesuai filter"
+            description="Ubah kata kunci pencarian atau pilih filter Semua untuk menampilkan seluruh rilis."
+            actions={
+              <SecondaryButton
+                size="sm"
+                onClick={() => {
+                  setReleaseFilter('all');
+                  setVersionQuery('');
+                }}
+              >
+                Reset Filter
+              </SecondaryButton>
+            }
+          />
         ) : (
-          <div className="divide-y divide-white/[0.08] max-h-[440px] overflow-y-auto">
-            {versions.map((ver, idx) => {
+          <div className="divide-y divide-white/[0.06] max-h-[300px] overflow-y-auto xora-scroll">
+            {filteredVersions.map((ver, idx) => {
               const isCurrent =
                 activeInstance.modLoader === selectedLoader &&
                 activeInstance.modLoaderVersion === ver.version;
@@ -307,19 +429,26 @@ export function ModLoaderManagerView({
               return (
                 <div
                   key={`${selectedLoader}-${ver.version}-${idx}`}
-                  className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                  className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                    isCurrent ? 'bg-[var(--nx-accent)]/[0.09]' : 'hover:bg-white/[0.035]'
+                  }`}
                 >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-semibold text-white">
-                        {ver.version}
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                    <span className="font-mono text-[13px] font-semibold tabular-nums text-white truncate">
+                      {ver.version}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#A5A5AE] flex items-center gap-1.5 whitespace-nowrap">
+                      <span aria-hidden="true" className="text-white/25">·</span>
+                      <span className={ver.stable ? 'text-emerald-300' : 'text-amber-300/90'}>
+                        {ver.stable ? 'Stable' : 'Beta'}
                       </span>
-                      {ver.stable && <StatusBadge tone="ok">Stable</StatusBadge>}
-                      {isCurrent && <StatusBadge tone="active">Aktif</StatusBadge>}
-                    </div>
-                    <div className="text-[11px] font-mono text-[#A5A5AE] truncate">
-                      {ver.sourceHost}
-                    </div>
+                      {isCurrent && (
+                        <>
+                          <span aria-hidden="true" className="text-white/25">·</span>
+                          <span className="text-[#FFD27A]">Aktif</span>
+                        </>
+                      )}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -328,14 +457,22 @@ export function ModLoaderManagerView({
                         href={ver.installerUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs text-[#A5A5AE] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        aria-label={`Sumber resmi ${ver.version}`}
+                        title={`Buka sumber resmi (${ver.sourceHost})`}
+                        className="h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-[11px] text-[#B4B4BE] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                       >
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                         <span className="hidden sm:inline">Sumber</span>
                       </a>
                     )}
                     {isCurrent ? (
-                      <SecondaryButton size="sm" variant="success" icon={CheckCircle2} disabled>
+                      <SecondaryButton
+                        size="sm"
+                        variant="success"
+                        icon={CheckCircle2}
+                        disabled
+                        className="min-w-[96px]"
+                      >
                         Terpasang
                       </SecondaryButton>
                     ) : (
@@ -345,8 +482,9 @@ export function ModLoaderManagerView({
                         loading={installing === busyKey}
                         disabled={installing !== null}
                         onClick={() => void handleInstallLoader(selectedLoader, ver.version)}
+                        className="min-w-[96px]"
                       >
-                        {installing === busyKey ? 'Memasang...' : 'Install'}
+                        {installing === busyKey ? 'Memasang' : 'Install'}
                       </PrimaryButton>
                     )}
                   </div>
@@ -355,7 +493,7 @@ export function ModLoaderManagerView({
             })}
           </div>
         )}
-      </PageCard>
-    </PageContainer>
+      </section>
+    </div>
   );
 }

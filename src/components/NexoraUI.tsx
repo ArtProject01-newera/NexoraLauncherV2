@@ -145,29 +145,86 @@ export function formatDuration(totalSeconds: number): string {
   return `${hrs} jam ${mins} mnt`;
 }
 
+const STEVE_PALETTE: Record<string, string> = {
+  // Hair & facial hair
+  H: '#2E1E12',
+  h: '#3B2616',
+  d: '#4A311E',
+  B: '#51311E',
+  m: '#6A4128',
+  N: '#7A4E33',
+  // Skin tones
+  S: '#B58462',
+  l: '#C49370',
+  s: '#9F6E4E',
+  // Eyes
+  W: '#FFFFFF',
+  I: '#46398A',
+  // Official cyan/teal shirt
+  C: '#00AFAF',
+  c: '#009E9E',
+  t: '#008C8C',
+  k: '#007A7A',
+  // Official indigo pants
+  P: '#3F3BA1',
+  p: '#35328B',
+  q: '#2B2873',
+  // Boots / shoes
+  G: '#6D6D6D',
+  g: '#555555',
+  e: '#424242',
+};
+
+// Exact 16x32 front-view layout of official Minecraft Steve (Mojang classic/modern palette)
+const OFFICIAL_STEVE_PIXELS: ReadonlyArray<string> = [
+  '....HHHHHHHH....', // y=0  hair top
+  '....hHdHHdHh....', // y=1  hair mid
+  '....hSSSSSSh....', // y=2  forehead & sideburns
+  '....SSlSSlSS....', // y=3  brow
+  '....SWISSIWS....', // y=4  white/indigo eyes
+  '....SSsNNsSS....', // y=5  nose & cheeks
+  '....SSBmmBSS....', // y=6  mouth / smile
+  '....SSBBBBSS....', // y=7  chin / goatee
+  'CCCCcCsSSsCcCCCC', // y=8  sleeves + centered collar
+  'CCcCCcCsScCcCCcC', // y=9  sleeves + lower collar
+  'cCtcCcCCCCcCctCc', // y=10 sleeves + torso
+  'tcktCCcCCcCCtkct', // y=11 sleeve cuff + torso
+  'sSlsCcCCCCCCslSs', // y=12 forearms + torso
+  'SSSsCCcCCcCCsSSS', // y=13 forearms + torso
+  'lSSsCCCCCCCCsSSl', // y=14 forearms + torso
+  'SSSsCcCCCCcCsSSS', // y=15 forearms + torso
+  'sSSsCCCCCCCCsSSs', // y=16 forearms + torso
+  'SSSsCcCCcCCcsSSS', // y=17 forearms + torso
+  'lSSsCCCCCCCcsSSl', // y=18 wrists + torso
+  'sSSsCCcCCcCCsSSs', // y=19 hands + shirt hem
+  '....PPpPPpPP....', // y=20 pants waist
+  '....PpPqqPpP....', // y=21 pants upper
+  '....PPpPPpPP....',
+  '....pPPqqPPp....',
+  '....PPpqqpPP....',
+  '....pPPqqPPp....',
+  '....PPpqqpPP....',
+  '....pPPqqPPp....',
+  '....PPpqqpPP....',
+  '....pPqPPqPp....', // y=29 pants lower
+  '....GGGeeGGG....', // y=30 shoes top
+  '....gggeeggg....', // y=31 shoes sole
+];
+
 export function drawDefaultSkin(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, 16, 32);
-  const parts: Array<[number, number, number, number, string]> = [
-    [4, 0, 8, 8, '#c69a7b'],
-    [4, 0, 8, 2, '#4a3220'],
-    [5, 3, 2, 1, '#f4f4f5'],
-    [9, 3, 2, 1, '#f4f4f5'],
-    [6, 3, 1, 1, '#2a4c7a'],
-    [9, 3, 1, 1, '#2a4c7a'],
-    [4, 8, 8, 12, '#0ea5a5'],
-    [0, 8, 4, 4, '#0ea5a5'],
-    [12, 8, 4, 4, '#0ea5a5'],
-    [0, 12, 4, 8, '#c69a7b'],
-    [12, 12, 4, 8, '#c69a7b'],
-    [4, 20, 4, 12, '#3b4f8c'],
-    [8, 20, 4, 12, '#35467d'],
-  ];
-  for (const [x, y, w, h, color] of parts) {
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, h);
+  for (let y = 0; y < OFFICIAL_STEVE_PIXELS.length; y++) {
+    const row = OFFICIAL_STEVE_PIXELS[y];
+    for (let x = 0; x < row.length; x++) {
+      const key = row[x];
+      const color = STEVE_PALETTE[key];
+      if (!color) continue;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
 }
 

@@ -180,6 +180,9 @@ export interface RemoteContentSearchItem {
   license: string | null;
   iconUrl: string | null;
   projectUrl: string;
+  categories?: string[];
+  resolutions?: string[];
+  dateModified?: string | null;
 }
 
 export interface RemoteContentVersionItem {
@@ -192,6 +195,8 @@ export interface RemoteContentVersionItem {
   downloadUrl: string;
   sizeBytes: number;
   sha1: string | null;
+  datePublished?: string | null;
+  changelog?: string | null;
 }
 
 export function sanitizeZipFileName(name: string): string | null {
@@ -1226,22 +1231,80 @@ export async function createShadersBackup(inst: GameInstanceRecord): Promise<Pac
 // OFFICIAL REMOTE SEARCH & DOWNLOAD (MODRINTH & CURSEFORGE)
 // ============================================================================
 
-export async function searchModrinthContent(
-  kind: 'resourcepack' | 'shader',
-  query: string,
-  mcVersion: string,
-  limit = 12
-): Promise<RemoteContentSearchItem[]> {
-  const facets: string[][] = [[`project_type:${kind}`]];
-  if (mcVersion.trim()) facets.push([`versions:${mcVersion.trim()}`]);
-  const url = new URL('https://api.modrinth.com/v2/search');
-  url.searchParams.set('query', query.trim());
-  url.searchParams.set('facets', JSON.stringify(facets));
-  url.searchParams.set('limit', String(Math.min(Math.max(limit, 1), 25)));
+const PACK_SEARCH_CACHE = new Map<string, { expiresAt: number; value: unknown }>();
+const PACK_CACHE_TTL_MS = 180_000;
+const PACK_CACHE_MAX_ENTRIES = 120;
+const SHADER_LOADER_KEYS = new Set(['iris', 'optifine', 'oculus', 'canvas', 'vanilla']);
+const RESOLUTION_KEYS = new Set(['8x-', '16x', '32x', '64x', '128x', '256x', '512x+']);
 
-  const res = await fetch(url.toString(), { headers: { 'User-Agent': USER_AGENT } });
+function getPackCache<T>(key: string): T | null {
+  const hit = PACK_SEARCH_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    PACK_SEARCH_CACHE.delete(key);
+    return null;
+  }
+  return hit.value as T;
+}
+
+function setPackCache(key: string, value: unknown, ttlMs = PACK_CACHE_TTL_MS): void {
+  if (PACK_SEARCH_CACHE.size >= PACK_CACHE_MAX_ENTRIES) {
+    const firstKey = PACK_SEARCH_CACHE.keys().next().value;
+    if (firstKey !== undefined) PACK_SEARCH_CACHE.delete(firstKey);
+  }
+  PACK_SEARCH_CACHE.set(key, { expiresAt: Date.now() + ttlMs, value });
+}
+
+function normalizeContentSort(sort?: string): 'relevance' | 'downloads' | 'newest' | 'updated' {
+  if (sort === 'downloads' || sort === 'newest' || sort === 'updated') return sort;
+  return 'relevance';
+}
+
+export async function searchModrinthContentPaged(params: {
+  kind: 'resourcepack' | 'shader';
+  query: string;
+  mcVersion?: string;
+  loader?: string;
+  category?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: RemoteContentSearchItem[]; totalHits: number; offset: number; limit: number }> {
+  const facets: string[][] = [[`project_type:${params.kind}`]];
+  if (params.mcVersion?.trim()) facets.push([`versions:${params.mcVersion.trim()}`]);
+  const loaderNorm = params.loader?.trim().toLowerCase() || '';
+  if (loaderNorm && loaderNorm !== 'all' && loaderNorm !== 'semua') {
+    if (params.kind === 'shader' && SHADER_LOADER_KEYS.has(loaderNorm)) {
+      facets.push([`categories:${loaderNorm}`]);
+    }
+  }
+  const catNorm = params.category?.trim().toLowerCase() || '';
+  if (catNorm && catNorm !== 'all' && catNorm !== 'semua' && /^[a-z0-9_+-]{2,40}$/.test(catNorm)) {
+    facets.push([`categories:${catNorm}`]);
+  }
+  const limit = Math.min(Math.max(Math.floor(params.limit || 12), 1), 25);
+  const offset = Math.max(0, Math.min(5000, Math.floor(params.offset || 0)));
+  const index = normalizeContentSort(params.sort);
+  const url = new URL('https://api.modrinth.com/v2/search');
+  url.searchParams.set('query', params.query.trim());
+  url.searchParams.set('facets', JSON.stringify(facets));
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('offset', String(offset));
+  url.searchParams.set('index', index);
+
+  const cacheKey = url.toString();
+  const cached = getPackCache<{ items: RemoteContentSearchItem[]; totalHits: number; offset: number; limit: number }>(cacheKey);
+  if (cached) return cached;
+
+  const res = await fetch(cacheKey, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!res.ok) throw new Error(`Modrinth Search API HTTP ${res.status}`);
   const data = (await res.json()) as {
+    total_hits?: number;
+    offset?: number;
+    limit?: number;
     hits?: Array<{
       project_id: string;
       slug: string;
@@ -1254,24 +1317,56 @@ export async function searchModrinthContent(
       downloads?: number;
       license?: string;
       icon_url?: string;
+      date_modified?: string;
     }>;
   };
-  return (data.hits || []).map((h) => ({
-    source: 'modrinth',
-    kind,
-    projectId: h.project_id,
-    slug: h.slug,
-    name: h.title,
-    developer: h.author,
-    description: h.description,
-    latestVersion: h.latest_version || null,
-    gameVersions: (h.versions || []).slice(-8),
-    loaders: kind === 'shader' ? ['iris', 'optifine'] : ['vanilla'],
-    downloads: h.downloads || 0,
-    license: h.license || null,
-    iconUrl: h.icon_url || null,
-    projectUrl: `https://modrinth.com/${kind}/${h.slug}`,
-  }));
+  const out = {
+    totalHits: Number.isFinite(data.total_hits) ? Number(data.total_hits) : (data.hits || []).length,
+    offset: Number.isFinite(data.offset) ? Number(data.offset) : offset,
+    limit: Number.isFinite(data.limit) ? Number(data.limit) : limit,
+    items: (data.hits || []).map((h) => {
+      const cats = (h.categories || []).map((c) => c.toLowerCase());
+      const actualLoaders =
+        params.kind === 'shader'
+          ? cats.filter((c) => SHADER_LOADER_KEYS.has(c))
+          : ['vanilla'];
+      const resolutions = params.kind === 'resourcepack' ? cats.filter((c) => RESOLUTION_KEYS.has(c)) : [];
+      const cleanCategories = cats
+        .filter((c) => !SHADER_LOADER_KEYS.has(c) && !RESOLUTION_KEYS.has(c))
+        .slice(0, 5);
+      return {
+        source: 'modrinth' as const,
+        kind: params.kind,
+        projectId: h.project_id,
+        slug: h.slug,
+        name: h.title,
+        developer: h.author,
+        description: h.description,
+        latestVersion: h.latest_version || null,
+        gameVersions: (h.versions || []).slice(-8),
+        loaders: actualLoaders,
+        downloads: h.downloads || 0,
+        license: h.license || null,
+        iconUrl: h.icon_url || null,
+        projectUrl: `https://modrinth.com/${params.kind}/${h.slug}`,
+        categories: cleanCategories,
+        resolutions,
+        dateModified: h.date_modified || null,
+      };
+    }),
+  };
+  setPackCache(cacheKey, out);
+  return out;
+}
+
+export async function searchModrinthContent(
+  kind: 'resourcepack' | 'shader',
+  query: string,
+  mcVersion: string,
+  limit = 12
+): Promise<RemoteContentSearchItem[]> {
+  const paged = await searchModrinthContentPaged({ kind, query, mcVersion, limit });
+  return paged.items;
 }
 
 export async function fetchModrinthContentVersions(
@@ -1279,16 +1374,25 @@ export async function fetchModrinthContentVersions(
   mcVersion: string
 ): Promise<RemoteContentVersionItem[]> {
   const safeId = projectId.trim();
-  if (!/^[a-zA-Z0-9_-]+$/.test(safeId)) throw new Error('Project ID Modrinth tidak valid.');
+  if (!/^[a-zA-Z0-9_-]{2,64}$/.test(safeId)) throw new Error('Project ID Modrinth tidak valid.');
   const url = new URL(`https://api.modrinth.com/v2/project/${safeId}/version`);
   if (mcVersion.trim()) url.searchParams.set('game_versions', JSON.stringify([mcVersion.trim()]));
 
-  const res = await fetch(url.toString(), { headers: { 'User-Agent': USER_AGENT } });
+  const cacheKey = url.toString();
+  const cached = getPackCache<RemoteContentVersionItem[]>(cacheKey);
+  if (cached) return cached;
+
+  const res = await fetch(cacheKey, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!res.ok) throw new Error(`Modrinth Version API HTTP ${res.status}`);
   const data = (await res.json()) as Array<{
     id: string;
     name: string;
     version_number: string;
+    date_published?: string;
+    changelog?: string | null;
     game_versions: string[];
     loaders: string[];
     files: Array<{
@@ -1300,69 +1404,104 @@ export async function fetchModrinthContentVersions(
     }>;
   }>;
 
-  return data
-    .map((v) => {
+  const out: RemoteContentVersionItem[] = data
+    .flatMap((v) => {
       const f = v.files.find((x) => x.primary) || v.files[0];
-      if (!f) return null;
-      return {
-        versionId: v.id,
-        name: v.name,
-        versionNumber: v.version_number,
-        gameVersions: v.game_versions || [],
-        loaders: v.loaders || [],
-        fileName: f.filename,
-        downloadUrl: f.url,
-        sizeBytes: f.size || 0,
-        sha1: f.hashes?.sha1 || null,
-      };
+      if (!f) return [];
+      return [
+        {
+          versionId: v.id,
+          name: v.name,
+          versionNumber: v.version_number,
+          gameVersions: v.game_versions || [],
+          loaders: v.loaders || [],
+          fileName: f.filename,
+          downloadUrl: f.url,
+          sizeBytes: f.size || 0,
+          sha1: f.hashes?.sha1 || null,
+          datePublished: v.date_published || null,
+          changelog: typeof v.changelog === 'string' ? v.changelog.slice(0, 8000) : null,
+        },
+      ];
     })
-    .filter((x): x is RemoteContentVersionItem => Boolean(x))
-    .slice(0, 12);
+    .slice(0, 20);
+  setPackCache(cacheKey, out, 300_000);
+  return out;
 }
 
 export async function searchCurseForgeContent(
   kind: 'resourcepack' | 'shader',
   query: string,
   mcVersion: string,
-  limit = 12
-): Promise<{ configured: boolean; items: RemoteContentSearchItem[]; error?: string }> {
+  limit = 12,
+  options?: { sort?: string; offset?: number }
+): Promise<{
+  configured: boolean;
+  items: RemoteContentSearchItem[];
+  totalHits?: number;
+  offset?: number;
+  limit?: number;
+  error?: string;
+}> {
   const apiKey = process.env.CURSEFORGE_API_KEY?.trim();
   if (!apiKey) {
     return {
       configured: false,
       items: [],
-      error: 'CurseForge API memerlukan CURSEFORGE_API_KEY di environment server.',
+      error: 'CurseForge API memerlukan CURSEFORGE_API_KEY di environment server. Gunakan Modrinth atau tambahkan API key di server.',
     };
   }
+  const sortFieldMap: Record<string, string> = {
+    relevance: '1',
+    downloads: '6',
+    updated: '3',
+    newest: '11',
+  };
   const classId = kind === 'shader' ? 6552 : 12; // 6552 = Shaders, 12 = Resource Packs
+  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 25);
+  const safeOffset = Math.max(0, Math.min(9000, Math.floor(options?.offset || 0)));
   const url = new URL('https://api.curseforge.com/v1/mods/search');
   url.searchParams.set('gameId', '432');
   url.searchParams.set('classId', String(classId));
   url.searchParams.set('searchFilter', query.trim());
+  url.searchParams.set('sortField', sortFieldMap[options?.sort || ''] || '2');
+  url.searchParams.set('sortOrder', 'desc');
+  url.searchParams.set('index', String(safeOffset));
   if (mcVersion.trim()) url.searchParams.set('gameVersion', mcVersion.trim());
-  url.searchParams.set('pageSize', String(Math.min(Math.max(limit, 1), 25)));
+  url.searchParams.set('pageSize', String(safeLimit));
 
   const res = await fetch(url.toString(), {
     headers: { 'x-api-key': apiKey, 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) throw new Error(`CurseForge API HTTP ${res.status}`);
   const payload = (await res.json()) as {
+    pagination?: { index?: number; pageSize?: number; totalCount?: number };
     data?: Array<{
       id: number;
       slug: string;
       name: string;
       summary: string;
       downloadCount: number;
+      dateModified?: string;
       authors?: Array<{ name: string }>;
+      categories?: Array<{ name: string }>;
       logo?: { url?: string };
       links?: { websiteUrl?: string };
       latestFilesIndexes?: Array<{ gameVersion: string }>;
     }>;
   };
-  return {
-    configured: true,
-    items: (payload.data || []).map((item) => ({
-      source: 'curseforge',
+  const items = (payload.data || []).map((item) => {
+    const catNames = (item.categories || []).map((c) => c.name);
+    const derivedLoaders =
+      kind === 'shader'
+        ? catNames
+            .map((c) => c.toLowerCase())
+            .filter((c) => c.includes('iris') || c.includes('optifine') || c.includes('oculus'))
+            .map((c) => (c.includes('iris') ? 'iris' : c.includes('oculus') ? 'oculus' : 'optifine'))
+        : ['vanilla'];
+    return {
+      source: 'curseforge' as const,
       kind,
       projectId: String(item.id),
       slug: item.slug,
@@ -1371,12 +1510,21 @@ export async function searchCurseForgeContent(
       description: item.summary,
       latestVersion: null,
       gameVersions: Array.from(new Set((item.latestFilesIndexes || []).map((x) => x.gameVersion))).slice(0, 8),
-      loaders: kind === 'shader' ? ['iris', 'optifine'] : ['vanilla'],
+      loaders: Array.from(new Set(derivedLoaders)),
       downloads: item.downloadCount || 0,
       license: null,
       iconUrl: item.logo?.url || null,
       projectUrl: item.links?.websiteUrl || `https://www.curseforge.com/minecraft/${kind === 'shader' ? 'shaders' : 'texture-packs'}/${item.slug}`,
-    })),
+      categories: catNames.slice(0, 5),
+      dateModified: item.dateModified || null,
+    };
+  });
+  return {
+    configured: true,
+    items,
+    totalHits: Number.isFinite(payload.pagination?.totalCount) ? Number(payload.pagination?.totalCount) : items.length,
+    offset: Number.isFinite(payload.pagination?.index) ? Number(payload.pagination?.index) : safeOffset,
+    limit: Number.isFinite(payload.pagination?.pageSize) ? Number(payload.pagination?.pageSize) : safeLimit,
   };
 }
 

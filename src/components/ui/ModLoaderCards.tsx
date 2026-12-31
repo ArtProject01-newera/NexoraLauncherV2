@@ -1,44 +1,61 @@
 import { CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import type { ModLoaderId } from '../../types';
-import { StatusBadge } from './NexoraDesignSystem';
 
 export interface LoaderMeta {
   id: ModLoaderId;
   name: string;
+  monogram: string;
+  shortRole: string;
   host: string;
   desc: string;
+  accentClass: string;
 }
 
 export const MOD_LOADER_CATALOG: ReadonlyArray<LoaderMeta> = [
   {
     id: 'vanilla',
     name: 'Vanilla',
+    monogram: 'V',
+    shortRole: 'Resmi Mojang',
     host: 'piston-meta.mojang.com',
     desc: 'Minecraft Java resmi tanpa mod loader.',
+    accentClass: 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300',
   },
   {
     id: 'fabric',
     name: 'Fabric',
+    monogram: 'F',
+    shortRole: 'Ringan & modern',
     host: 'meta.fabricmc.net',
     desc: 'Loader ringan modern dengan kompatibilitas luas.',
+    accentClass: 'bg-amber-500/15 border-amber-400/30 text-amber-200',
   },
   {
     id: 'forge',
     name: 'Forge',
+    monogram: 'Fg',
+    shortRole: 'Modpack klasik',
     host: 'files.minecraftforge.net',
     desc: 'Loader klasik untuk modpack besar & versi 1.8.9+.',
+    accentClass: 'bg-sky-500/15 border-sky-400/30 text-sky-200',
   },
   {
     id: 'neoforge',
     name: 'NeoForge',
+    monogram: 'NF',
+    shortRole: 'Fork modern 1.20.2+',
     host: 'maven.neoforged.net',
     desc: 'Fork modern Forge untuk Minecraft 1.20.2+.',
+    accentClass: 'bg-orange-500/15 border-orange-400/35 text-orange-200',
   },
   {
     id: 'quilt',
     name: 'Quilt',
+    monogram: 'Q',
+    shortRole: 'Modular Fabric',
     host: 'meta.quiltmc.org',
     desc: 'Loader modular alternatif ekosistem Fabric.',
+    accentClass: 'bg-violet-500/15 border-violet-400/30 text-violet-200',
   },
 ];
 
@@ -106,59 +123,75 @@ export function LoaderCardGrid({
   onSelect,
 }: LoaderCardGridProps) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-      {MOD_LOADER_CATALOG.map((loader) => {
-        const isSelected = selectedLoader === loader.id;
-        const isInstalled = installedLoader === loader.id;
-        const compat = getLoaderCompatibility(loader.id, mcVersion);
-        const CompatIcon =
-          compat.tone === 'ok'
-            ? ShieldCheck
-            : compat.tone === 'warning'
-              ? ShieldQuestion
-              : ShieldAlert;
+    <div className="@container w-full">
+      <div className="grid grid-cols-2 @[500px]:grid-cols-3 @[680px]:grid-cols-5 gap-2.5">
+        {MOD_LOADER_CATALOG.map((loader) => {
+          const isSelected = selectedLoader === loader.id;
+          const isInstalled = installedLoader === loader.id;
+          const compat = getLoaderCompatibility(loader.id, mcVersion);
+          const CompatIcon =
+            compat.tone === 'ok'
+              ? ShieldCheck
+              : compat.tone === 'warning'
+                ? ShieldQuestion
+                : ShieldAlert;
 
-        return (
-          <button
-            key={loader.id}
-            type="button"
-            onClick={() => onSelect(loader.id)}
-            aria-pressed={isSelected}
-            className={`h-full min-h-[146px] p-4 rounded-2xl border text-left flex flex-col justify-between gap-3 transition-all cursor-pointer ${
-              isSelected
-                ? 'nx-card-selected'
-                : 'nx-card hover:border-white/25 hover:bg-white/[0.06]'
-            }`}
-          >
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-white truncate">{loader.name}</span>
-                {isSelected && (
+          const statusColor = isInstalled
+            ? 'text-emerald-300'
+            : compat.tone === 'ok'
+              ? 'text-[#B4B4BE]'
+              : compat.tone === 'warning'
+                ? 'text-amber-300'
+                : 'text-red-300';
+
+          return (
+            <button
+              key={loader.id}
+              type="button"
+              onClick={() => onSelect(loader.id)}
+              aria-pressed={isSelected}
+              className={`group h-full min-h-[100px] last:col-span-2 @[500px]:last:col-span-1 p-3 rounded-xl border text-left flex flex-col justify-between gap-2.5 transition-colors cursor-pointer ${
+                isSelected
+                  ? 'bg-[var(--nx-accent)]/[0.15] border-[var(--nx-accent)]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                  : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08] hover:border-white/22'
+              }`}
+            >
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className="w-2.5 h-2.5 rounded-full bg-[var(--nx-accent)] shadow-[0_0_8px_var(--nx-accent)] shrink-0"
+                    className={`w-7 h-7 rounded-lg border text-[11px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${loader.accentClass}`}
                     aria-hidden="true"
-                  />
+                  >
+                    {loader.monogram}
+                  </span>
+                  <span className="text-[13px] font-semibold text-white truncate flex-1">
+                    {loader.name}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#A5A5AE] truncate leading-tight">
+                  {loader.shortRole}
+                </p>
+              </div>
+
+              <div
+                className={`flex items-center gap-1.5 pt-2 border-t border-white/[0.08] text-[11px] font-medium whitespace-nowrap overflow-hidden ${statusColor}`}
+              >
+                {isInstalled ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Aktif</span>
+                  </>
+                ) : (
+                  <>
+                    <CompatIcon className="w-3.5 h-3.5 shrink-0 opacity-85" aria-hidden="true" />
+                    <span className="truncate">{compat.label}</span>
+                  </>
                 )}
               </div>
-              <div className="text-[11px] font-mono text-[#FFB000]/85 truncate">{loader.host}</div>
-              <p className="text-xs text-[#A5A5AE] leading-snug line-clamp-2">{loader.desc}</p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.08]">
-              {isInstalled ? (
-                <StatusBadge tone="ok" icon={CheckCircle2}>
-                  Terpasang
-                </StatusBadge>
-              ) : (
-                <StatusBadge tone="neutral">Belum</StatusBadge>
-              )}
-              <StatusBadge tone={compat.tone} icon={CompatIcon}>
-                {compat.label}
-              </StatusBadge>
-            </div>
-          </button>
-        );
-      })}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

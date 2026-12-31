@@ -86,8 +86,53 @@ export default function App() {
   );
 
   const [installerVersionId, setInstallerVersionId] = useState<string>('1.21.4');
+  const [fmPath, setFmPath] = useState<string>('');
+  const [fmScope, setFmScope] = useState<'minecraft' | 'instance'>('minecraft');
+  const [vlDirs, setVlDirs] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('xora_vl_dirs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((x) => typeof x === 'string')) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return ['Folder game default'];
+  });
+  const [vlActiveDir, setVlActiveDir] = useState<number>(0);
+  const [vlMeta, setVlMeta] = useState<Record<string, { loader: string; dir: number }>>(() => {
+    try {
+      const raw = window.localStorage.getItem('xora_vl_meta_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
   const [launching, setLaunching] = useState(false);
   const [launchStatus, setLaunchStatus] = useState<LaunchScreenStatus | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('xora_vl_dirs_v1', JSON.stringify(vlDirs));
+    } catch {
+      // ignore
+    }
+  }, [vlDirs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('xora_vl_meta_v1', JSON.stringify(vlMeta));
+    } catch {
+      // ignore
+    }
+  }, [vlMeta]);
 
   const pushToast = useCallback((kind: ToastMessage['kind'], text: string) => {
     setToast({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, kind, text });
@@ -370,6 +415,11 @@ export default function App() {
               onPlayInstance={handlePlayInstance}
               onRefreshInstances={refreshInstances}
               onRefreshDownloads={refreshDownloads}
+              activeDir={vlActiveDir}
+              vlMeta={vlMeta}
+              onUpdateVlMeta={setVlMeta}
+              onClose={() => handleNavigate('home')}
+              onToast={pushToast}
             />
           );
         case 'installer':
@@ -423,7 +473,11 @@ export default function App() {
               instances={instances}
               selectedInstanceId={selectedInstanceId}
               onSelectInstance={setSelectedInstanceId}
-              onOpenProjectFiles={() => handleNavigate('files')}
+              scope={fmScope}
+              onChangeScope={setFmScope}
+              currentPath={fmPath}
+              onChangePath={setFmPath}
+              onClose={() => handleNavigate('home')}
             />
           );
         case 'multiplayer':
@@ -432,6 +486,7 @@ export default function App() {
               activeInstance={activeInstance}
               onPlayInstance={handlePlayInstance}
               onOpenVersions={() => handleNavigate('versions')}
+              onClose={() => handleNavigate('home')}
             />
           );
         case 'controls':
@@ -483,6 +538,8 @@ export default function App() {
       activeInstance,
       appearance,
       downloads,
+      fmPath,
+      fmScope,
       handleNavigate,
       handleOpenFile,
       handlePlayInstance,
@@ -499,6 +556,8 @@ export default function App() {
       selectedFilePath,
       selectedInstanceId,
       settings,
+      vlActiveDir,
+      vlMeta,
     ]
   );
 
@@ -543,6 +602,7 @@ export default function App() {
         instances={instances}
         selectedInstanceId={selectedInstanceId}
         onSelectInstance={setSelectedInstanceId}
+        onRefreshInstances={refreshInstances}
         renderers={renderers}
         downloads={downloads}
         onRefreshDownloads={refreshDownloads}
@@ -557,6 +617,16 @@ export default function App() {
         renderModule={renderModule}
         onToast={pushToast}
         launching={launching}
+        fmPath={fmPath}
+        onFmPathChange={setFmPath}
+        fmScope={fmScope}
+        onFmScopeChange={setFmScope}
+        vlDirs={vlDirs}
+        onVlDirsChange={setVlDirs}
+        vlActiveDir={vlActiveDir}
+        onVlActiveDirChange={setVlActiveDir}
+        vlMeta={vlMeta}
+        onVlMetaChange={setVlMeta}
       />
       <ToastNotification toast={toast} onDismiss={() => setToast(null)} />
     </>

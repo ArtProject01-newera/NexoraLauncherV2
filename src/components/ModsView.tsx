@@ -1051,7 +1051,7 @@ export function ModsView({
 
       {/* TAB: MOD LOADER (Unified LoaderCardGrid identical to Mod Loader page) */}
       {sectionTab === 'loader' && (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           <LoaderCardGrid
             selectedLoader={loaderChoice}
             installedLoader={activeInstance?.modLoader || null}
@@ -1063,7 +1063,7 @@ export function ModsView({
             title="Pasang Mod Loader ke Instance"
             subtitle={`Aktif: ${activeLoaderMeta?.name || activeInstance?.modLoader || 'Vanilla'}${activeInstance?.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''} · MC ${activeInstance?.versionId || '—'}`}
             headerActions={
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 {loaderSource && (
                   <span className="hidden sm:inline text-[11px] font-mono text-[#A5A5AE]">
                     {loaderSource}
@@ -1071,19 +1071,21 @@ export function ModsView({
                 )}
                 {onNavigateToLoaders && (
                   <SecondaryButton size="sm" icon={Layers} onClick={onNavigateToLoaders}>
-                    Buka Halaman Loader
+                    Buka Loader
                   </SecondaryButton>
                 )}
               </div>
             }
+            padding="sm"
           >
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <select
                   value={selectedLoaderVersion}
                   onChange={(e) => setSelectedLoaderVersion(e.target.value)}
                   disabled={loadingLoaders || loaderVersions.length === 0 || loaderChoice === 'vanilla'}
-                  className="flex-1 h-10 px-3 text-xs font-mono bg-black/45 border border-white/15 rounded-xl text-white disabled:opacity-50"
+                  aria-label="Pilih versi mod loader"
+                  className="flex-1 min-w-0 h-9 px-3 text-xs font-mono bg-black/45 border border-white/15 rounded-xl text-white disabled:opacity-50"
                 >
                   {loaderChoice === 'vanilla' && (
                     <option value="">Vanilla (tanpa mod loader)</option>
@@ -1095,32 +1097,34 @@ export function ModsView({
                   ))}
                 </select>
 
-                <SecondaryButton
-                  size="lg"
-                  icon={RefreshCw}
-                  loading={loadingLoaders}
-                  disabled={!activeInstance}
-                  onClick={() =>
-                    activeInstance &&
-                    void handleFetchLoaderVersions(loaderChoice, activeInstance.versionId)
-                  }
-                >
-                  Cek Versi
-                </SecondaryButton>
+                <div className="flex items-center gap-2 shrink-0">
+                  <SecondaryButton
+                    size="md"
+                    icon={RefreshCw}
+                    loading={loadingLoaders}
+                    disabled={!activeInstance}
+                    onClick={() =>
+                      activeInstance &&
+                      void handleFetchLoaderVersions(loaderChoice, activeInstance.versionId)
+                    }
+                  >
+                    Cek Versi
+                  </SecondaryButton>
 
-                <PrimaryButton
-                  size="lg"
-                  icon={Download}
-                  loading={busy}
-                  disabled={!activeInstance}
-                  onClick={() => void handleApplyLoader()}
-                >
-                  Pasang ke Instance
-                </PrimaryButton>
+                  <PrimaryButton
+                    size="md"
+                    icon={Download}
+                    loading={busy}
+                    disabled={!activeInstance}
+                    onClick={() => void handleApplyLoader()}
+                  >
+                    Pasang
+                  </PrimaryButton>
+                </div>
               </div>
 
               {loaderManifest && (
-                <div className="rounded-xl bg-black/35 border border-emerald-500/30 px-4 py-3 space-y-1 text-[11px] font-mono">
+                <div className="rounded-xl bg-black/35 border border-emerald-500/30 px-3.5 py-2.5 space-y-1 text-[11px] font-mono">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-emerald-300">
                       Terunduh: {loaderManifest.installerFile || 'vanilla'} ·{' '}
@@ -1144,9 +1148,9 @@ export function ModsView({
               )}
 
               {selectedLoaderObj?.installerUrl && loaderChoice !== 'vanilla' && (
-                <div className="flex items-center justify-between gap-3 text-xs text-[#A5A5AE] pt-3 border-t border-white/[0.08]">
+                <div className="flex items-center justify-between gap-3 text-xs text-[#A5A5AE] pt-2.5 border-t border-white/[0.08]">
                   <span className="font-mono text-[11px] truncate">
-                    Installer resmi: {selectedLoaderObj.sourceHost}
+                    Sumber resmi: {selectedLoaderObj.sourceHost}
                   </span>
                   <a
                     href={selectedLoaderObj.installerUrl}

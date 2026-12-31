@@ -4,7 +4,7 @@ import path from 'path';
 import JSZip from 'jszip';
 import type { GameInstanceRecord, WebInstanceStore } from './server-launch';
 
-export type ModLoaderId = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
+export type ModLoaderId = 'vanilla' | 'optifine' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
 
 export const OFFICIAL_MOD_HOSTS = new Set([
   'api.modrinth.com',
@@ -19,6 +19,7 @@ export const OFFICIAL_MOD_HOSTS = new Set([
   'files.minecraftforge.net',
   'maven.minecraftforge.net',
   'maven.neoforged.net',
+  'optifine.net',
   'piston-meta.mojang.com',
   'libraries.minecraft.net',
 ]);
@@ -83,6 +84,28 @@ export interface LoaderVersionEntry {
   installerUrl: string | null;
   metadataUrl: string | null;
   sourceHost: string;
+  releaseDate?: string | null;
+}
+
+export interface LoaderAvailabilityItem {
+  loader: ModLoaderId;
+  status: 'official' | 'available' | 'unavailable' | 'error';
+  count: number;
+  latestVersion: string | null;
+  sourceUrl: string;
+  note: string | null;
+}
+
+export interface FabricApiInfo {
+  available: boolean;
+  versionId: string | null;
+  versionNumber: string | null;
+  fileName: string | null;
+  downloadUrl: string | null;
+  sha1: string | null;
+  sizeBytes: number;
+  datePublished: string | null;
+  projectUrl: string;
 }
 
 export interface RemoteModSearchItem {
@@ -99,6 +122,8 @@ export interface RemoteModSearchItem {
   license: string | null;
   iconUrl: string | null;
   projectUrl: string;
+  categories?: string[];
+  dateModified?: string | null;
 }
 
 export interface RemoteModVersionItem {
@@ -111,6 +136,8 @@ export interface RemoteModVersionItem {
   downloadUrl: string;
   sizeBytes: number;
   sha1: string | null;
+  datePublished?: string | null;
+  changelog?: string | null;
   dependencies: Array<{
     projectId: string | null;
     versionId: string | null;
@@ -131,6 +158,8 @@ export interface LoaderInstallManifest {
   librariesCount: number;
   librariesSample: Array<{ name: string; url: string }>;
   installedAt: string;
+  manualDownloadUrl?: string | null;
+  note?: string | null;
 }
 
 export function assertOfficialHttpsUrl(rawUrl: string): URL {
@@ -415,7 +444,7 @@ export function analyzeInstanceMods(
 
   for (const m of enabled) {
     const loaderMatch =
-      inst.modLoader === 'vanilla'
+      inst.modLoader === 'vanilla' || inst.modLoader === 'optifine'
         ? false
         : inst.modLoader === 'quilt'
           ? m.loader === 'quilt' || m.loader === 'fabric'
@@ -429,7 +458,9 @@ export function analyzeInstanceMods(
         message:
           inst.modLoader === 'vanilla'
             ? `Instance menggunakan Vanilla, mod '${m.loader}' tidak akan dimuat Minecraft.`
-            : `Loader mod '${m.loader}' tidak cocok dengan instance '${inst.modLoader}'.`,
+            : inst.modLoader === 'optifine'
+              ? `Instance menggunakan OptiFine (shader/grafis), mod '${m.loader}' tidak didukung tanpa modloader.`
+              : `Loader mod '${m.loader}' tidak cocok dengan instance '${inst.modLoader}'.`,
       });
     }
 
@@ -643,10 +674,73 @@ export async function restoreModsBackup(inst: GameInstanceRecord, backupFileName
 // Official Mod Loader Metadata Queries
 // ============================================================================
 
+const LOADER_META_CACHE = new Map<string, { expiresAt: number; value: unknown }>();
+const LOADER_CACHE_TTL_MS = 300_000;
+
+function getLoaderCache<T>(key: string): T | null {
+  const hit = LOADER_META_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    LOADER_META_CACHE.delete(key);
+    return null;
+  }
+  return hit.value as T;
+}
+
+function setLoaderCache(key: string, value: unknown, ttlMs = LOADER_CACHE_TTL_MS): void {
+  if (LOADER_META_CACHE.size >= 80) {
+    const firstKey = LOADER_META_CACHE.keys().next().value;
+    if (firstKey !== undefined) LOADER_META_CACHE.delete(firstKey);
+  }
+  LOADER_META_CACHE.set(key, { expiresAt: Date.now() + ttlMs, value });
+}
+
+function parseOptiFineDownloadsHtml(html: string): Map<string, LoaderVersionEntry[]> {
+  const map = new Map<string, LoaderVersionEntry[]>();
+  const headingRe = /<h2[^>]*>\s*Minecraft\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*<\/h2>/gi;
+  const headings: Array<{ mcVersion: string; start: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = headingRe.exec(html)) !== null) {
+    headings.push({ mcVersion: m[1].trim(), start: m.index, end: headingRe.lastIndex });
+  }
+  for (let i = 0; i < headings.length; i++) {
+    const { mcVersion, end } = headings[i];
+    const sliceEnd = i + 1 < headings.length ? headings[i + 1].start : html.length;
+    const section = html.slice(end, sliceEnd);
+    const seen = new Set<string>();
+    const entries: LoaderVersionEntry[] = [];
+    // Match official OptiFine jar filenames referenced in adloadx/downloadx links
+    const linkRe = /(?:adloadx|downloadx)\?f=(OptiFine_[^"'&\s<>]+\.jar)/gi;
+    let lm: RegExpExecArray | null;
+    while ((lm = linkRe.exec(section)) !== null) {
+      const jarName = lm[1];
+      if (!jarName.includes(`_${mcVersion}_`)) continue;
+      if (seen.has(jarName)) continue;
+      seen.add(jarName);
+      const cleanLabel = jarName
+        .replace(/^OptiFine_/, '')
+        .replace(/\.jar$/i, '')
+        .replace(`${mcVersion}_`, '')
+        .replace(/_/g, ' ');
+      const isPreview = /\bpre\d*\b/i.test(cleanLabel);
+      entries.push({
+        version: cleanLabel,
+        stable: !isPreview,
+        installerUrl: `https://optifine.net/adloadx?f=${encodeURIComponent(jarName)}`,
+        metadataUrl: 'https://optifine.net/downloads',
+        sourceHost: 'optifine.net',
+        releaseDate: null,
+      });
+    }
+    if (entries.length > 0) map.set(mcVersion, entries.slice(0, 15));
+  }
+  return map;
+}
+
 export async function fetchOfficialLoaderVersions(
   loader: ModLoaderId,
   mcVersion: string
-): Promise<{ loader: ModLoaderId; mcVersion: string; source: string; versions: LoaderVersionEntry[] }> {
+): Promise<{ loader: ModLoaderId; mcVersion: string; source: string; versions: LoaderVersionEntry[]; note?: string }> {
   if (loader === 'vanilla') {
     return {
       loader: 'vanilla',
@@ -659,64 +753,110 @@ export async function fetchOfficialLoaderVersions(
           installerUrl: null,
           metadataUrl: 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
           sourceHost: 'piston-meta.mojang.com',
+          releaseDate: null,
         },
       ],
     };
   }
 
+  const cacheKey = `loader:${loader}:${mcVersion}`;
+  const cached = getLoaderCache<{ loader: ModLoaderId; mcVersion: string; source: string; versions: LoaderVersionEntry[]; note?: string }>(cacheKey);
+  if (cached) return cached;
+
+  if (loader === 'optifine') {
+    const url = 'https://optifine.net/downloads';
+    assertOfficialHttpsUrl(url);
+    const res = await fetch(url, {
+      headers: { 'User-Agent': MOD_USER_AGENT, Accept: 'text/html' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`Halaman resmi OptiFine HTTP ${res.status}`);
+    const html = await res.text();
+    const byMc = parseOptiFineDownloadsHtml(html);
+    const versions = byMc.get(mcVersion) || [];
+    const out = {
+      loader: 'optifine' as const,
+      mcVersion,
+      source: url,
+      versions,
+      note:
+        versions.length === 0
+          ? 'OptiFine belum tersedia untuk versi Minecraft ini.'
+          : 'OptiFine tidak menyediakan API unduhan langsung; installer diunduh dari halaman resmi optifine.net.',
+    };
+    setLoaderCache(cacheKey, out, 600_000);
+    return out;
+  }
+
   if (loader === 'fabric') {
     const url = `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`;
     assertOfficialHttpsUrl(url);
-    const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+    const res = await fetch(url, {
+      headers: { 'User-Agent': MOD_USER_AGENT },
+      signal: AbortSignal.timeout(10000),
+    });
     if (!res.ok) throw new Error(`Fabric Meta API HTTP ${res.status}`);
     const data = (await res.json()) as Array<{ loader: { version: string; stable: boolean } }>;
-    return {
+    const out = {
       loader,
       mcVersion,
       source: 'https://meta.fabricmc.net',
-      versions: data.slice(0, 20).map((item) => ({
+      versions: data.slice(0, 25).map((item) => ({
         version: item.loader.version,
         stable: Boolean(item.loader.stable),
         installerUrl: `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
         metadataUrl: `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
         sourceHost: 'meta.fabricmc.net',
       })),
+      note: data.length === 0 ? 'Fabric belum tersedia untuk versi Minecraft ini.' : undefined,
     };
+    setLoaderCache(cacheKey, out);
+    return out;
   }
 
   if (loader === 'quilt') {
     const url = `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}`;
     assertOfficialHttpsUrl(url);
-    const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+    const res = await fetch(url, {
+      headers: { 'User-Agent': MOD_USER_AGENT },
+      signal: AbortSignal.timeout(10000),
+    });
     if (!res.ok) throw new Error(`Quilt Meta API HTTP ${res.status}`);
     const data = (await res.json()) as Array<{ loader: { version: string } }>;
-    return {
+    const out = {
       loader,
       mcVersion,
       source: 'https://meta.quiltmc.org',
-      versions: data.slice(0, 20).map((item) => ({
+      versions: data.slice(0, 25).map((item) => ({
         version: item.loader.version,
         stable: !item.loader.version.includes('beta'),
         installerUrl: `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
         metadataUrl: `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
         sourceHost: 'meta.quiltmc.org',
       })),
+      note: data.length === 0 ? 'Quilt belum tersedia untuk versi Minecraft ini.' : undefined,
     };
+    setLoaderCache(cacheKey, out);
+    return out;
   }
 
   if (loader === 'neoforge') {
     const url = 'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge';
     assertOfficialHttpsUrl(url);
-    const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+    const res = await fetch(url, {
+      headers: { 'User-Agent': MOD_USER_AGENT },
+      signal: AbortSignal.timeout(10000),
+    });
     if (!res.ok) throw new Error(`NeoForge Maven API HTTP ${res.status}`);
     const data = (await res.json()) as { versions?: string[] };
     const all = data.versions || [];
     const parts = mcVersion.split('.');
-    const prefix = parts.length >= 2 && parts[0] === '1'
-      ? `${parts[1]}.${parts[2] || '0'}.`
-      : '';
-    const filtered = (prefix ? all.filter((v) => v.startsWith(prefix)) : all).slice(-20).reverse();
-    return {
+    const prefix =
+      parts.length >= 2 && parts[0] === '1'
+        ? `${parts[1]}.${parts[2] || '0'}.`
+        : '';
+    const filtered = prefix ? all.filter((v) => v.startsWith(prefix)).slice(-25).reverse() : [];
+    const out = {
       loader,
       mcVersion,
       source: 'https://maven.neoforged.net',
@@ -727,13 +867,19 @@ export async function fetchOfficialLoaderVersions(
         metadataUrl: url,
         sourceHost: 'maven.neoforged.net',
       })),
+      note: filtered.length === 0 ? 'NeoForge belum tersedia untuk versi Minecraft ini.' : undefined,
     };
+    setLoaderCache(cacheKey, out);
+    return out;
   }
 
-  // Forge official promotions index
+  // Forge official promotions index + maven metadata
   const url = 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json';
   assertOfficialHttpsUrl(url);
-  const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+  const res = await fetch(url, {
+    headers: { 'User-Agent': MOD_USER_AGENT },
+    signal: AbortSignal.timeout(10000),
+  });
   if (!res.ok) throw new Error(`Forge Promotions API HTTP ${res.status}`);
   const data = (await res.json()) as { promos?: Record<string, string> };
   const promos = data.promos || {};
@@ -754,36 +900,209 @@ export async function fetchOfficialLoaderVersions(
       });
     }
   }
-  return {
-    loader: 'forge',
+  const out = {
+    loader: 'forge' as const,
     mcVersion,
     source: 'https://files.minecraftforge.net',
     versions,
+    note: versions.length === 0 ? 'Forge belum tersedia untuk versi Minecraft ini.' : undefined,
   };
+  setLoaderCache(cacheKey, out);
+  return out;
+}
+
+export async function fetchFabricApiDependency(mcVersion: string): Promise<FabricApiInfo> {
+  const projectUrl = 'https://modrinth.com/mod/fabric-api';
+  const cacheKey = `fabric-api:${mcVersion}`;
+  const cached = getLoaderCache<FabricApiInfo>(cacheKey);
+  if (cached) return cached;
+
+  const q = new URLSearchParams({
+    game_versions: JSON.stringify([mcVersion]),
+    loaders: JSON.stringify(['fabric']),
+  });
+  const url = `https://api.modrinth.com/v2/project/P7dR8mSH/version?${q.toString()}`;
+  assertOfficialHttpsUrl(url);
+  const res = await fetch(url, {
+    headers: { 'User-Agent': MOD_USER_AGENT },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    return {
+      available: false,
+      versionId: null,
+      versionNumber: null,
+      fileName: null,
+      downloadUrl: null,
+      sha1: null,
+      sizeBytes: 0,
+      datePublished: null,
+      projectUrl,
+    };
+  }
+  const rows = (await res.json()) as Array<{
+    id: string;
+    version_number: string;
+    date_published?: string;
+    files?: Array<{ filename: string; url: string; size: number; primary: boolean; hashes?: { sha1?: string } }>;
+  }>;
+  const latest = rows[0];
+  const file = latest?.files?.find((f) => f.primary) || latest?.files?.[0];
+  const info: FabricApiInfo = latest && file
+    ? {
+        available: true,
+        versionId: latest.id,
+        versionNumber: latest.version_number,
+        fileName: file.filename,
+        downloadUrl: file.url,
+        sha1: file.hashes?.sha1 || null,
+        sizeBytes: file.size || 0,
+        datePublished: latest.date_published || null,
+        projectUrl,
+      }
+    : {
+        available: false,
+        versionId: null,
+        versionNumber: null,
+        fileName: null,
+        downloadUrl: null,
+        sha1: null,
+        sizeBytes: 0,
+        datePublished: null,
+        projectUrl,
+      };
+  setLoaderCache(cacheKey, info);
+  return info;
+}
+
+export async function fetchAllLoadersAvailability(mcVersion: string): Promise<LoaderAvailabilityItem[]> {
+  const loaders: ModLoaderId[] = ['vanilla', 'optifine', 'fabric', 'forge', 'neoforge', 'quilt'];
+  const sourceUrls: Record<ModLoaderId, string> = {
+    vanilla: 'https://piston-meta.mojang.com',
+    optifine: 'https://optifine.net/downloads',
+    fabric: 'https://meta.fabricmc.net',
+    forge: 'https://files.minecraftforge.net',
+    neoforge: 'https://maven.neoforged.net',
+    quilt: 'https://meta.quiltmc.org',
+  };
+  const settled = await Promise.allSettled(
+    loaders.map((loader) => fetchOfficialLoaderVersions(loader, mcVersion))
+  );
+  return loaders.map((loader, idx) => {
+    if (loader === 'vanilla') {
+      return {
+        loader: 'vanilla',
+        status: 'official',
+        count: 1,
+        latestVersion: mcVersion,
+        sourceUrl: sourceUrls.vanilla,
+        note: 'Metadata resmi Mojang',
+      };
+    }
+    const r = settled[idx];
+    if (r.status === 'rejected') {
+      return {
+        loader,
+        status: 'error',
+        count: 0,
+        latestVersion: null,
+        sourceUrl: sourceUrls[loader],
+        note: 'Metadata resmi belum dapat dijangkau.',
+      };
+    }
+    const data = r.value;
+    if (data.versions.length === 0) {
+      return {
+        loader,
+        status: 'unavailable',
+        count: 0,
+        latestVersion: null,
+        sourceUrl: data.source,
+        note:
+          data.note ||
+          (loader === 'optifine'
+            ? 'OptiFine belum tersedia untuk versi Minecraft ini.'
+            : `Belum tersedia untuk Minecraft ${mcVersion}.`),
+      };
+    }
+    return {
+      loader,
+      status: 'available',
+      count: data.versions.length,
+      latestVersion: data.versions[0]?.version || null,
+      sourceUrl: data.source,
+      note: data.note || null,
+    };
+  });
 }
 
 // ============================================================================
 // Official Modrinth API v2 & CurseForge API v1 Search/Install
 // ============================================================================
 
-export async function searchModrinth(params: {
+const MOD_SEARCH_CACHE = new Map<string, { expiresAt: number; value: unknown }>();
+const MOD_SEARCH_CACHE_TTL_MS = 180_000;
+const MOD_CACHE_MAX_ENTRIES = 120;
+
+function getModCache<T>(key: string): T | null {
+  const hit = MOD_SEARCH_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    MOD_SEARCH_CACHE.delete(key);
+    return null;
+  }
+  return hit.value as T;
+}
+
+function setModCache(key: string, value: unknown, ttlMs = MOD_SEARCH_CACHE_TTL_MS): void {
+  if (MOD_SEARCH_CACHE.size >= MOD_CACHE_MAX_ENTRIES) {
+    const firstKey = MOD_SEARCH_CACHE.keys().next().value;
+    if (firstKey !== undefined) MOD_SEARCH_CACHE.delete(firstKey);
+  }
+  MOD_SEARCH_CACHE.set(key, { expiresAt: Date.now() + ttlMs, value });
+}
+
+function normalizeModrinthIndex(sort?: string): 'relevance' | 'downloads' | 'newest' | 'updated' {
+  if (sort === 'downloads' || sort === 'newest' || sort === 'updated') return sort;
+  return 'relevance';
+}
+
+export async function searchModrinthPaged(params: {
   query: string;
   mcVersion?: string;
   loader?: string;
+  category?: string;
+  sort?: string;
   limit?: number;
-}): Promise<RemoteModSearchItem[]> {
+  offset?: number;
+}): Promise<{ items: RemoteModSearchItem[]; totalHits: number; offset: number; limit: number }> {
   const facets: string[][] = [['project_type:mod']];
   if (params.mcVersion) facets.push([`versions:${params.mcVersion}`]);
-  if (params.loader && params.loader !== 'vanilla') {
+  if (params.loader && params.loader !== 'vanilla' && params.loader !== 'all') {
     facets.push([`categories:${params.loader}`]);
   }
-  const limit = Math.max(1, Math.min(25, params.limit || 12));
-  const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(params.query || '')}&limit=${limit}&facets=${encodeURIComponent(JSON.stringify(facets))}`;
+  if (params.category && params.category !== 'all' && /^[a-z0-9_-]{2,40}$/i.test(params.category)) {
+    facets.push([`categories:${params.category.toLowerCase()}`]);
+  }
+  const limit = Math.max(1, Math.min(25, Math.floor(params.limit || 12)));
+  const offset = Math.max(0, Math.min(5000, Math.floor(params.offset || 0)));
+  const index = normalizeModrinthIndex(params.sort);
+  const query = (params.query || '').trim();
+  const url = `https://api.modrinth.com/v2/search?query=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}&index=${index}&facets=${encodeURIComponent(JSON.stringify(facets))}`;
   assertOfficialHttpsUrl(url);
 
-  const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+  const cached = getModCache<{ items: RemoteModSearchItem[]; totalHits: number; offset: number; limit: number }>(url);
+  if (cached) return cached;
+
+  const res = await fetch(url, {
+    headers: { 'User-Agent': MOD_USER_AGENT },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!res.ok) throw new Error(`Modrinth API HTTP ${res.status}`);
   const data = (await res.json()) as {
+    total_hits?: number;
+    offset?: number;
+    limit?: number;
     hits?: Array<{
       project_id: string;
       slug: string;
@@ -796,24 +1115,45 @@ export async function searchModrinth(params: {
       downloads?: number;
       license?: string;
       icon_url?: string;
+      date_modified?: string;
     }>;
   };
 
-  return (data.hits || []).map((h) => ({
-    source: 'modrinth',
-    projectId: h.project_id,
-    slug: h.slug,
-    name: h.title,
-    developer: h.author,
-    description: h.description,
-    latestVersion: h.latest_version || null,
-    gameVersions: (h.versions || []).slice(-6),
-    loaders: (h.categories || []).filter((c) => ['fabric', 'forge', 'neoforge', 'quilt'].includes(c)),
-    downloads: h.downloads || 0,
-    license: h.license || null,
-    iconUrl: h.icon_url || null,
-    projectUrl: `https://modrinth.com/mod/${h.slug}`,
-  }));
+  const loaderSet = new Set(['fabric', 'forge', 'neoforge', 'quilt']);
+  const result = {
+    totalHits: Number.isFinite(data.total_hits) ? Number(data.total_hits) : (data.hits || []).length,
+    offset: Number.isFinite(data.offset) ? Number(data.offset) : offset,
+    limit: Number.isFinite(data.limit) ? Number(data.limit) : limit,
+    items: (data.hits || []).map((h) => ({
+      source: 'modrinth' as const,
+      projectId: h.project_id,
+      slug: h.slug,
+      name: h.title,
+      developer: h.author,
+      description: h.description,
+      latestVersion: h.latest_version || null,
+      gameVersions: (h.versions || []).slice(-6),
+      loaders: (h.categories || []).filter((c) => loaderSet.has(c)),
+      downloads: h.downloads || 0,
+      license: h.license || null,
+      iconUrl: h.icon_url || null,
+      projectUrl: `https://modrinth.com/mod/${h.slug}`,
+      categories: (h.categories || []).filter((c) => !loaderSet.has(c)).slice(0, 5),
+      dateModified: h.date_modified || null,
+    })),
+  };
+  setModCache(url, result);
+  return result;
+}
+
+export async function searchModrinth(params: {
+  query: string;
+  mcVersion?: string;
+  loader?: string;
+  limit?: number;
+}): Promise<RemoteModSearchItem[]> {
+  const paged = await searchModrinthPaged(params);
+  return paged.items;
 }
 
 export async function fetchModrinthVersions(
@@ -826,23 +1166,31 @@ export async function fetchModrinthVersions(
   }
   const q = new URLSearchParams();
   if (mcVersion) q.set('game_versions', JSON.stringify([mcVersion]));
-  if (loader && loader !== 'vanilla') q.set('loaders', JSON.stringify([loader]));
+  if (loader && loader !== 'vanilla' && loader !== 'all') q.set('loaders', JSON.stringify([loader]));
   const url = `https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}/version?${q.toString()}`;
   assertOfficialHttpsUrl(url);
 
-  const res = await fetch(url, { headers: { 'User-Agent': MOD_USER_AGENT } });
+  const cached = getModCache<RemoteModVersionItem[]>(url);
+  if (cached) return cached;
+
+  const res = await fetch(url, {
+    headers: { 'User-Agent': MOD_USER_AGENT },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!res.ok) throw new Error(`Modrinth Version API HTTP ${res.status}`);
   const rows = (await res.json()) as Array<{
     id: string;
     name: string;
     version_number: string;
+    date_published?: string;
+    changelog?: string | null;
     game_versions: string[];
     loaders: string[];
     files: Array<{ filename: string; url: string; size: number; primary: boolean; hashes?: { sha1?: string } }>;
     dependencies?: Array<{ project_id: string | null; version_id: string | null; dependency_type: string }>;
   }>;
 
-  const sliced = rows.slice(0, 15);
+  const sliced = rows.slice(0, 20);
   const depIds = Array.from(
     new Set(
       sliced
@@ -857,7 +1205,10 @@ export async function fetchModrinthVersions(
     try {
       const lookupUrl = `https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(depIds))}`;
       assertOfficialHttpsUrl(lookupUrl);
-      const lRes = await fetch(lookupUrl, { headers: { 'User-Agent': MOD_USER_AGENT } });
+      const lRes = await fetch(lookupUrl, {
+        headers: { 'User-Agent': MOD_USER_AGENT },
+        signal: AbortSignal.timeout(8000),
+      });
       if (lRes.ok) {
         const projects = (await lRes.json()) as Array<{ id: string; title: string }>;
         for (const p of projects) depNames[p.id] = p.title;
@@ -867,7 +1218,7 @@ export async function fetchModrinthVersions(
     }
   }
 
-  return sliced.flatMap((row) => {
+  const out = sliced.flatMap((row) => {
     const file = row.files.find((f) => f.primary) || row.files[0];
     if (!file) return [];
     return [
@@ -881,6 +1232,8 @@ export async function fetchModrinthVersions(
         downloadUrl: file.url,
         sizeBytes: file.size || 0,
         sha1: file.hashes?.sha1 || null,
+        datePublished: row.date_published || null,
+        changelog: typeof row.changelog === 'string' ? row.changelog.slice(0, 8000) : null,
         dependencies: (row.dependencies || []).map((d) => ({
           projectId: d.project_id,
           versionId: d.version_id,
@@ -890,20 +1243,27 @@ export async function fetchModrinthVersions(
       },
     ];
   });
+  setModCache(url, out, 300_000);
+  return out;
 }
 
 export async function searchCurseForge(params: {
   query: string;
   mcVersion?: string;
   loader?: string;
+  sort?: string;
+  offset?: number;
   limit?: number;
-}): Promise<{ configured: true; items: RemoteModSearchItem[] } | { configured: false; error: string }> {
+}): Promise<
+  | { configured: true; items: RemoteModSearchItem[]; totalHits: number; offset: number; limit: number }
+  | { configured: false; error: string }
+> {
   const apiKey = process.env.CURSEFORGE_API_KEY?.trim();
   if (!apiKey) {
     return {
       configured: false,
       error:
-        'CurseForge API resmi memerlukan CURSEFORGE_API_KEY pada environment server. Tidak ada kunci API yang ditanam di kode frontend.',
+        'CurseForge API resmi memerlukan CURSEFORGE_API_KEY pada environment server. Gunakan Modrinth atau tambahkan API key di server.',
     };
   }
   const loaderTypeMap: Record<string, string> = {
@@ -912,12 +1272,21 @@ export async function searchCurseForge(params: {
     quilt: '5',
     neoforge: '6',
   };
+  const sortFieldMap: Record<string, string> = {
+    relevance: '1',
+    downloads: '6',
+    updated: '3',
+    newest: '11',
+  };
+  const limit = Math.max(1, Math.min(25, Math.floor(params.limit || 12)));
+  const offset = Math.max(0, Math.min(9000, Math.floor(params.offset || 0)));
   const q = new URLSearchParams({
     gameId: '432', // Minecraft
     classId: '6',  // Mods
-    pageSize: String(Math.max(1, Math.min(25, params.limit || 12))),
+    pageSize: String(limit),
+    index: String(offset),
     searchFilter: params.query || '',
-    sortField: '2',
+    sortField: sortFieldMap[params.sort || ''] || '2',
     sortOrder: 'desc',
   });
   if (params.mcVersion) q.set('gameVersion', params.mcVersion);
@@ -933,16 +1302,20 @@ export async function searchCurseForge(params: {
       'x-api-key': apiKey,
       Accept: 'application/json',
     },
+    signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) throw new Error(`CurseForge API HTTP ${res.status}`);
   const payload = (await res.json()) as {
+    pagination?: { index?: number; pageSize?: number; totalCount?: number };
     data?: Array<{
       id: number;
       slug: string;
       name: string;
       summary: string;
       downloadCount: number;
+      dateModified?: string;
       authors?: Array<{ name: string }>;
+      categories?: Array<{ name: string }>;
       logo?: { thumbnailUrl?: string };
       links?: { websiteUrl?: string };
       latestFilesIndexes?: Array<{ gameVersion: string; filename: string; modLoader?: number }>;
@@ -966,8 +1339,16 @@ export async function searchCurseForge(params: {
     license: 'CurseForge Terms',
     iconUrl: m.logo?.thumbnailUrl || null,
     projectUrl: m.links?.websiteUrl || `https://www.curseforge.com/minecraft/mc-mods/${m.slug}`,
+    categories: (m.categories || []).map((c) => c.name).slice(0, 5),
+    dateModified: m.dateModified || null,
   }));
-  return { configured: true, items };
+  return {
+    configured: true,
+    items,
+    totalHits: Number.isFinite(payload.pagination?.totalCount) ? Number(payload.pagination?.totalCount) : items.length,
+    offset: Number.isFinite(payload.pagination?.index) ? Number(payload.pagination?.index) : offset,
+    limit: Number.isFinite(payload.pagination?.pageSize) ? Number(payload.pagination?.pageSize) : limit,
+  };
 }
 
 export async function installModFromOfficialUrl(
@@ -1097,6 +1478,31 @@ export async function installOfficialLoaderToInstance(
       librariesCount: 0,
       librariesSample: [],
       installedAt: now,
+    };
+    fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
+    return manifest;
+  }
+
+  if (loader === 'optifine') {
+    const available = await fetchOfficialLoaderVersions('optifine', inst.versionId);
+    const chosen = available.versions.find((v) => v.version === loaderVersion) || available.versions[0];
+    if (!chosen) {
+      throw new Error('OptiFine belum tersedia untuk versi Minecraft ini.');
+    }
+    const manifest: LoaderInstallManifest = {
+      loader: 'optifine',
+      mcVersion: inst.versionId,
+      loaderVersion: chosen.version,
+      sourceUrl: chosen.metadataUrl || 'https://optifine.net/downloads',
+      mainClass: 'net.minecraft.launchwrapper.Launch',
+      installerFile: null,
+      installerSizeBytes: 0,
+      installerSha256: null,
+      librariesCount: 0,
+      librariesSample: [],
+      installedAt: now,
+      manualDownloadUrl: chosen.installerUrl,
+      note: 'OptiFine memerlukan unduhan installer manual melalui halaman resmi optifine.net karena tidak menyediakan API unduhan langsung.',
     };
     fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
     return manifest;

@@ -25,7 +25,7 @@ export interface GameInstanceRecord {
   screenshotsDir?: string;
   logsDir: string;
   crashReportsDir: string;
-  modLoader: 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
+  modLoader: 'vanilla' | 'optifine' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
   modLoaderVersion: string | null;
   modpack?: ModpackInstanceMeta | null;
   createdAt: string;
@@ -647,7 +647,7 @@ export class WebInstanceStore {
 
   setLoader(
     id: string,
-    loader: 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt',
+    loader: 'vanilla' | 'optifine' | 'fabric' | 'forge' | 'neoforge' | 'quilt',
     loaderVersion: string | null
   ): { ok: true; instance: GameInstanceRecord } | { ok: false; status: number; error: string } {
     if (!VALID_ID_RE.test(id)) {

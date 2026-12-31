@@ -84,22 +84,63 @@ class XoraSkinView @JvmOverloads constructor(
             blit(4, 20, 4, 12, 4, 20)
             blit(if (isModern) 20 else 4, if (isModern) 52 else 20, 4, 12, 8, 20)
         } else {
-            fun rect(dx: Int, dy: Int, rw: Int, rh: Int, hex: String) {
-                pixelPaint.color = Color.parseColor(hex)
-                canvas.drawRect(
-                    originX + dx * unit,
-                    originY + dy * unit,
-                    originX + (dx + rw) * unit,
-                    originY + (dy + rh) * unit,
-                    pixelPaint
-                )
+            val palette = mapOf(
+                'H' to "#2E1E12", 'h' to "#3B2616", 'd' to "#4A311E",
+                'B' to "#51311E", 'm' to "#6A4128", 'N' to "#7A4E33",
+                'S' to "#B58462", 'l' to "#C49370", 's' to "#9F6E4E",
+                'W' to "#FFFFFF", 'I' to "#46398A",
+                'C' to "#00AFAF", 'c' to "#009E9E", 't' to "#008C8C", 'k' to "#007A7A",
+                'P' to "#3F3BA1", 'p' to "#35328B", 'q' to "#2B2873",
+                'G' to "#6D6D6D", 'g' to "#555555", 'e' to "#424242"
+            )
+            val rows = arrayOf(
+                "....HHHHHHHH....",
+                "....hHdHHdHh....",
+                "....hSSSSSSh....",
+                "....SSlSSlSS....",
+                "....SWISSIWS....",
+                "....SSsNNsSS....",
+                "....SSBmmBSS....",
+                "....SSBBBBSS....",
+                "CCCCcCsSSsCcCCCC",
+                "CCcCCcCsScCcCCcC",
+                "cCtcCcCCCCcCctCc",
+                "tcktCCcCCcCCtkct",
+                "sSlsCcCCCCCCslSs",
+                "SSSsCCcCCcCCsSSS",
+                "lSSsCCCCCCCCsSSl",
+                "SSSsCcCCCCcCsSSS",
+                "sSSsCCCCCCCCsSSs",
+                "SSSsCcCCcCCcsSSS",
+                "lSSsCCCCCCCcsSSl",
+                "sSSsCCcCCcCCsSSs",
+                "....PPpPPpPP....",
+                "....PpPqqPpP....",
+                "....PPpPPpPP....",
+                "....pPPqqPPp....",
+                "....PPpqqpPP....",
+                "....pPPqqPPp....",
+                "....PPpqqpPP....",
+                "....pPPqqPPp....",
+                "....PPpqqpPP....",
+                "....pPqPPqPp....",
+                "....GGGeeGGG....",
+                "....gggeeggg...."
+            )
+            for (y in rows.indices) {
+                val row = rows[y]
+                for (x in row.indices) {
+                    val hex = palette[row[x]] ?: continue
+                    pixelPaint.color = Color.parseColor(hex)
+                    canvas.drawRect(
+                        originX + x * unit,
+                        originY + y * unit,
+                        originX + (x + 1) * unit,
+                        originY + (y + 1) * unit,
+                        pixelPaint
+                    )
+                }
             }
-            rect(4, 0, 8, 8, "#BBBBBB")
-            rect(4, 8, 8, 12, "#888888")
-            rect(0, 8, 4, 12, "#AAAAAA")
-            rect(12, 8, 4, 12, "#AAAAAA")
-            rect(4, 20, 4, 12, "#666666")
-            rect(8, 20, 4, 12, "#777777")
         }
     }
 }
