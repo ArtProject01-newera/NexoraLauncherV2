@@ -89,6 +89,12 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
+        }
         val ksPath = System.getenv("NEXORA_KEYSTORE_PATH")
         val ksPass = System.getenv("NEXORA_KEYSTORE_PASSWORD")
         val keyAliasEnv = System.getenv("NEXORA_KEY_ALIAS")
@@ -104,6 +110,7 @@ android {
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
+                enableV4Signing = false
             }
         } else if (!ksPath.isNullOrBlank() && !file(ksPath).isFile) {
             logger.warn("NEXORA: NEXORA_KEYSTORE_PATH is set but file does not exist ($ksPath); release APK will remain UNSIGNED.")
@@ -115,6 +122,7 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "NEXORA_DEBUG", "true")
             buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
             buildConfigField("boolean", "NEXORA_FIRST_DOWNLOAD_ONLY", "true")

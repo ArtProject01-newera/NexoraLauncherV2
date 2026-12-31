@@ -44,15 +44,17 @@ fi
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 APKSIGNER_BIN="$(command -v apksigner || true)"
 AAPT2_BIN="$(command -v aapt2 || true)"
+ZIPALIGN_BIN="$(command -v zipalign || true)"
 if [[ -n "$SDK_DIR" && -d "$SDK_DIR/build-tools" ]]; then
     LATEST_BT="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
     if [[ -n "$LATEST_BT" ]]; then
         [[ -z "$APKSIGNER_BIN" && -x "$LATEST_BT/apksigner" ]] && APKSIGNER_BIN="$LATEST_BT/apksigner"
         [[ -z "$AAPT2_BIN" && -x "$LATEST_BT/aapt2" ]] && AAPT2_BIN="$LATEST_BT/aapt2"
+        [[ -z "$ZIPALIGN_BIN" && -x "$LATEST_BT/zipalign" ]] && ZIPALIGN_BIN="$LATEST_BT/zipalign"
     fi
 fi
 
-python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" "$APKSIGNER_BIN" "$AAPT2_BIN" "$REQUIRE_SIGNED" <<'PY'
+python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" "$APKSIGNER_BIN" "$AAPT2_BIN" "$ZIPALIGN_BIN" "$REQUIRE_SIGNED" <<'PY'
 import hashlib
 import os
 import re
@@ -61,14 +63,15 @@ import subprocess
 import sys
 import zipfile
 
-apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, req_signed = (
+apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, zipalign_bin, req_signed = (
     sys.argv[1],
     sys.argv[2],
     sys.argv[3],
     int(sys.argv[4]),
     sys.argv[5],
     sys.argv[6],
-    sys.argv[7] == "1",
+    sys.argv[7],
+    sys.argv[8] == "1",
 )
 
 ELF_MACHINES = {
@@ -173,6 +176,7 @@ for name in apks:
 
             has_manifest = "AndroidManifest.xml" in names_list
             has_resources = "resources.arsc" in names_list
+            res_info = next((i for i in infos if i.filename == "resources.arsc"), None)
             has_defaults = "assets/config/launcher_defaults.json" in names_list
             has_v1_sig = any(
                 n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))
@@ -188,6 +192,22 @@ for name in apks:
             file=sys.stderr,
         )
         sys.exit(1)
+    if res_info is not None and res_info.compress_type != zipfile.ZIP_STORED:
+        emit(
+            f"WARNING              : resources.arsc is compressed (type={res_info.compress_type}); Android 11+ requires ZIP_STORED",
+            report_lines,
+        )
+    else:
+        emit("resources.arsc align : ZIP_STORED (uncompressed)", report_lines)
+
+    if zipalign_bin:
+        za = subprocess.run([zipalign_bin, "-c", "4", path], capture_output=True, text=True)
+        if za.returncode != 0:
+            print(f"ERROR: zipalign -c 4 failed on {name}:\n{za.stdout}\n{za.stderr}", file=sys.stderr)
+            sys.exit(1)
+        emit("zipalign -c 4        : PASS", report_lines)
+    else:
+        emit("zipalign -c 4        : SKIPPED (zipalign not installed)", report_lines)
     if forbidden_hits:
         print(f"ERROR: ABI contamination detected in {name}: {forbidden_hits}", file=sys.stderr)
         sys.exit(1)
@@ -246,6 +266,14 @@ for name in apks:
             for line in res.stdout.splitlines():
                 if any(k in line for k in ("Verified using", "Signer #1 certificate DN:", "Signer #1 certificate SHA-256")):
                     emit(f"  {line.strip()}", report_lines)
+            v1_ok = "Verified using v1 scheme (JAR signing): true" in res.stdout
+            v2_ok = "Verified using v2 scheme (APK Signature Scheme v2): true" in res.stdout
+            if req_signed and not (v1_ok and v2_ok):
+                print(
+                    f"ERROR: {name} must have BOTH v1 and v2 signatures for Android 8-15 compatibility (v1={v1_ok}, v2={v2_ok}).",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
         else:
             emit("apksigner verify     : FAIL (UNSIGNED or INVALID SIGNATURE)", report_lines)
             err_detail = (res.stderr or res.stdout).strip().splitlines()[:4]

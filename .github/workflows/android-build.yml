@@ -204,6 +204,12 @@ jobs:
           echo "=== Verified release-artifacts/ ==="
           ls -lh release-artifacts/
           cat release-artifacts/SHA256SUMS.txt
+          {
+            echo "### Nexora ${{ matrix.short }} (${{ matrix.abi }}) APK Audit"
+            echo '```'
+            cat release-artifacts/APK-AUDIT.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload verified ${{ matrix.short }} artifacts (uncompressed wrapper)
         uses: actions/upload-artifact@v4
