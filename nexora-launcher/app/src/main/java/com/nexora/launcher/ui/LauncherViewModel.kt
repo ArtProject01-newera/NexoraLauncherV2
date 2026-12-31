@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexora.launcher.bridge.NativeBridge
 import com.nexora.launcher.javaengine.JavaCoreEngine
+import com.nexora.launcher.javaengine.MinecraftDownloadEngine
 import com.nexora.launcher.launch.GameLaunchManager
 import com.nexora.launcher.runtime.RuntimeManager
 import com.nexora.launcher.storage.ContentTarget
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
 
 enum class LauncherSection(val title: String) {
     VERSIONS("Versions"),
@@ -27,6 +30,16 @@ enum class LauncherSection(val title: String) {
     LOGS("Logs")
 }
 
+data class VersionDownloadState(
+    val versionId: String = "",
+    val active: Boolean = false,
+    val completed: Boolean = false,
+    val failed: Boolean = false,
+    val progress: Int = 0,
+    val label: String = "",
+    val error: String? = null
+)
+
 data class LauncherUiState(
     val activeSection: LauncherSection = LauncherSection.VERSIONS,
     val nativeReady: Boolean = false,
@@ -37,7 +50,8 @@ data class LauncherUiState(
     val outputText: String = "",
     val isBusy: Boolean = false,
     val activeContentTarget: ContentTarget = ContentTarget.MOD,
-    val selectedRuntimeId: String = "internal-17"
+    val selectedRuntimeId: String = "internal-17",
+    val versionDownload: VersionDownloadState = VersionDownloadState()
 )
 
 class LauncherViewModel : ViewModel() {
@@ -88,6 +102,133 @@ class LauncherViewModel : ViewModel() {
     fun installMinecraftVersion(versionId: String) {
         runEngineTask("Preparing official Mojang install for Minecraft $versionId...") {
             versionManager.installVersion(versionId)
+        }
+    }
+
+    /**
+     * Installs an official Mojang version with real progress callbacks piped to UI state
+     * (used by the inline Home #bar, expanded capsule #dlt, and Account Drawer #tasks).
+     */
+    fun installMinecraftVersionWithProgress(versionId: String) {
+        if (_state.value.versionDownload.active) return
+        _state.value = _state.value.copy(
+            isBusy = true,
+            statusText = "Mengunduh Minecraft $versionId...",
+            versionDownload = VersionDownloadState(
+                versionId = versionId,
+                active = true,
+                completed = false,
+                failed = false,
+                progress = 0,
+                label = "Mengunduh 0%",
+                error = null
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val baseDir = JavaCoreEngine.requireBaseDir()
+                val engine = MinecraftDownloadEngine(
+                    minecraftRoot = File(baseDir, "minecraft"),
+                    cacheRoot = JavaCoreEngine.requireCacheDir()
+                )
+                val result = engine.installVersion(
+                    versionId = versionId,
+                    abi = JavaCoreEngine.targetAbi(),
+                    assetScope = "full"
+                ) { snap ->
+                    val pct = snap.progressPercent.coerceIn(0, 100)
+                    val label = when {
+                        snap.state == "completed" -> "Unduhan selesai"
+                        snap.state == "failed" -> "Gagal: ${snap.error ?: "kesalahan unduhan"}"
+                        pct in 1..99 -> "Mengunduh $pct%"
+                        snap.phase.isNotBlank() -> snap.phase
+                        else -> "Mengunduh 0%"
+                    }
+                    _state.value = _state.value.copy(
+                        versionDownload = VersionDownloadState(
+                            versionId = versionId,
+                            active = snap.state != "completed" && snap.state != "failed",
+                            completed = snap.state == "completed",
+                            failed = snap.state == "failed",
+                            progress = pct,
+                            label = label,
+                            error = snap.error
+                        )
+                    )
+                }
+                val ok = result.optBoolean("ok", false)
+                if (ok) {
+                    if (versionManager.getDefaultVersionId() == null) {
+                        versionManager.setDefaultVersion(versionId)
+                    }
+                    // Create a ready vanilla instance automatically if none exists for this version
+                    val existingArr = JSONObject(versionManager.listInstances()).optJSONArray("instances")
+                    var hasMatching = false
+                    if (existingArr != null) {
+                        for (i in 0 until existingArr.length()) {
+                            if (existingArr.optJSONObject(i)?.optString("versionId") == versionId) {
+                                hasMatching = true
+                                break
+                            }
+                        }
+                    }
+                    if (!hasMatching) {
+                        val maxRam = if (_state.value.engineAbi == "armeabi-v7a") 1024 else 2048
+                        versionManager.createInstance(
+                            name = "Java $versionId",
+                            versionId = versionId,
+                            javaRuntimeId = _state.value.selectedRuntimeId,
+                            maxMemoryMb = maxRam
+                        )
+                    }
+                }
+                result
+            }.onSuccess { res ->
+                val ok = res.optBoolean("ok", false)
+                val errMsg = res.optString("error").takeIf { it.isNotBlank() }
+                _state.value = _state.value.copy(
+                    isBusy = false,
+                    statusText = if (ok) "Ready" else "Error",
+                    outputText = res.toString(2),
+                    versionDownload = if (ok) {
+                        VersionDownloadState(
+                            versionId = versionId,
+                            active = false,
+                            completed = true,
+                            failed = false,
+                            progress = 100,
+                            label = "Unduhan selesai",
+                            error = null
+                        )
+                    } else {
+                        VersionDownloadState(
+                            versionId = versionId,
+                            active = false,
+                            completed = false,
+                            failed = true,
+                            progress = _state.value.versionDownload.progress,
+                            label = "Gagal: ${errMsg ?: "unduhan tidak lengkap"}",
+                            error = errMsg ?: "Unduhan gagal"
+                        )
+                    }
+                )
+            }.onFailure { err ->
+                val msg = err.message ?: "Gagal mengunduh Minecraft $versionId"
+                _state.value = _state.value.copy(
+                    isBusy = false,
+                    statusText = "Error",
+                    outputText = msg,
+                    versionDownload = VersionDownloadState(
+                        versionId = versionId,
+                        active = false,
+                        completed = false,
+                        failed = true,
+                        progress = _state.value.versionDownload.progress,
+                        label = "Gagal: $msg",
+                        error = msg
+                    )
+                )
+            }
         }
     }
 

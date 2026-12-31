@@ -99,11 +99,17 @@ android {
         val ksPass = System.getenv("NEXORA_KEYSTORE_PASSWORD")
         val keyAliasEnv = System.getenv("NEXORA_KEY_ALIAS")
         val keyPass = System.getenv("NEXORA_KEY_PASSWORD")
-        if (!ksPath.isNullOrBlank() && file(ksPath).isFile &&
-            !ksPass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()
-        ) {
+        val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
+        val missingSigningEnv = buildList {
+            if (ksPath.isNullOrBlank()) add("NEXORA_KEYSTORE_PATH")
+            else if (ksFile != null && !ksFile.isFile) add("NEXORA_KEYSTORE_PATH (file not found: $ksPath)")
+            if (ksPass.isNullOrBlank()) add("NEXORA_KEYSTORE_PASSWORD")
+            if (keyAliasEnv.isNullOrBlank()) add("NEXORA_KEY_ALIAS")
+            if (keyPass.isNullOrBlank()) add("NEXORA_KEY_PASSWORD")
+        }
+        if (ksFile != null && ksFile.isFile && missingSigningEnv.isEmpty()) {
             create("release") {
-                storeFile = file(ksPath)
+                storeFile = ksFile
                 storePassword = ksPass
                 keyAlias = keyAliasEnv
                 keyPassword = keyPass
@@ -112,8 +118,13 @@ android {
                 enableV3Signing = true
                 enableV4Signing = false
             }
-        } else if (!ksPath.isNullOrBlank() && !file(ksPath).isFile) {
-            logger.warn("NEXORA: NEXORA_KEYSTORE_PATH is set but file does not exist ($ksPath); release APK will remain UNSIGNED.")
+        } else if (!ksPath.isNullOrBlank()) {
+            val detail = "Incomplete/invalid release signing configuration. Missing/invalid: ${missingSigningEnv.joinToString(", ")}."
+            if (requireSignedRelease) {
+                throw GradleException(detail)
+            } else {
+                logger.warn("NEXORA: $detail Release APK will remain UNSIGNED (NOT ready for installation).")
+            }
         }
     }
 
@@ -223,16 +234,21 @@ androidComponents {
 
 val verifyAbiIsolation by tasks.registering(Exec::class) {
     group = "verification"
-    description = "Verifies packaged debug APKs contain strictly matching ABI native libraries"
+    description = "Verifies packaged debug APKs contain strictly matching ABI native libraries and valid v1+v2 signatures"
     workingDir = file("..")
-    commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/debug")
+    commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/debug", "--require-signed")
 }
 
 val verifyReleaseAbiIsolation by tasks.registering(Exec::class) {
     group = "verification"
-    description = "Verifies packaged release APKs contain strictly matching ABI native libraries and emits SHA-256 checksums"
+    description = "Verifies packaged release APKs contain strictly matching ABI native libraries and v1+v2 signatures when signed"
     workingDir = file("..")
-    commandLine("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/release")
+    val releaseSigned = android.signingConfigs.findByName("release") != null || signReleaseWithDebugKey || requireSignedRelease
+    val cmd = mutableListOf("bash", "scripts/verify-abi.sh", "app/build/outputs/apk/release")
+    if (releaseSigned) {
+        cmd.add("--require-signed")
+    }
+    commandLine(cmd)
 }
 
 dependencies {

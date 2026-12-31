@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ main, develop ]
   workflow_dispatch:
+    inputs:
+      require_signed_release:
+        description: "Fail build if release keystore secret is missing"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -18,7 +24,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [ armeabi-v7a, arm64-v8a ]
+        include:
+          - abi: armeabi-v7a
+            short: armv7
+          - abi: arm64-v8a
+            short: arm64
 
     env:
       ANDROID_NDK_VERSION: "27.2.12479018"
@@ -74,7 +84,6 @@ jobs:
             "ndk;${ANDROID_NDK_VERSION}" \
             "cmake;${CMAKE_VERSION}"
           echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "=== Verified Android SDK packages ==="
           "$SDKMANAGER" --sdk_root="$SDK_DIR" --list_installed
 
       - name: Setup Gradle
@@ -87,18 +96,63 @@ jobs:
           if [ ! -f ./gradlew ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-          chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh
+          chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/package-verified-zip.py
 
-      - name: Decode optional release keystore
+      - name: Decode and validate optional release keystore from GitHub Secrets
         env:
           NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
+          NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
+          NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
+          NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
           if [ -n "${NEXORA_KEYSTORE_BASE64:-}" ]; then
-            echo "$NEXORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nexora-release.jks"
-            echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
-            echo "Release keystore loaded from secrets."
+            KS_FILE="$RUNNER_TEMP/nexora-release.jks"
+            printf '%s' "$NEXORA_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
+            if [ ! -s "$KS_FILE" ]; then
+              echo "ERROR: Decoded release keystore file is empty." >&2
+              exit 1
+            fi
+            if [ -z "${NEXORA_KEYSTORE_PASSWORD:-}" ] || [ -z "${NEXORA_KEY_ALIAS:-}" ] || [ -z "${NEXORA_KEY_PASSWORD:-}" ]; then
+              echo "ERROR: NEXORA_KEYSTORE_BASE64 is set, but NEXORA_KEYSTORE_PASSWORD, NEXORA_KEY_ALIAS, or NEXORA_KEY_PASSWORD is missing." >&2
+              exit 1
+            fi
+
+            ALIAS_INFO="$(keytool -list -v -keystore "$KS_FILE" -storepass:env NEXORA_KEYSTORE_PASSWORD -alias "$NEXORA_KEY_ALIAS" 2>&1)" || {
+              echo "ERROR: Release keystore validation failed (invalid keystore format, store password, or alias)." >&2
+              exit 1
+            }
+            if ! printf '%s\n' "$ALIAS_INFO" | grep -q "PrivateKeyEntry"; then
+              echo "ERROR: Release alias is not a PrivateKeyEntry." >&2
+              exit 1
+            fi
+
+            TMP_KEYCHECK="$RUNNER_TEMP/nexora-keycheck-$$.p12"
+            trap 'rm -f "$TMP_KEYCHECK"' EXIT
+            keytool -importkeystore -noprompt \
+              -srckeystore "$KS_FILE" \
+              -srcstorepass:env NEXORA_KEYSTORE_PASSWORD \
+              -srcalias "$NEXORA_KEY_ALIAS" \
+              -srckeypass:env NEXORA_KEY_PASSWORD \
+              -destkeystore "$TMP_KEYCHECK" \
+              -deststoretype PKCS12 \
+              -deststorepass:env NEXORA_KEY_PASSWORD \
+              -destkeypass:env NEXORA_KEY_PASSWORD > /dev/null 2>&1 || {
+              echo "ERROR: Release private key password validation failed for configured alias." >&2
+              exit 1
+            }
+            rm -f "$TMP_KEYCHECK"
+            trap - EXIT
+
+            echo "NEXORA_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+            echo "NEXORA_HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
+            echo "Release keystore decoded and validated (format, store password, alias, and key password OK)."
           else
-            echo "WARNING: NEXORA_KEYSTORE_BASE64 is not set; release APK will be unsigned unless signed manually."
+            echo "NEXORA_HAS_RELEASE_KEY=false" >> "$GITHUB_ENV"
+            if [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
+              echo "ERROR: require_signed_release=true but NEXORA_KEYSTORE_BASE64 secret is missing." >&2
+              exit 1
+            fi
+            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be UNSIGNED and NOT ready for installation."
           fi
 
       - name: Build Debug & Release APKs for ${{ matrix.abi }}
@@ -107,14 +161,29 @@ jobs:
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
+          rm -rf release-artifacts app/build/outputs/apk
+          REQ_SIGNED_FLAG="false"
+          if [ "${{ inputs.require_signed_release || false }}" = "true" ] || [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
+            REQ_SIGNED_FLAG="true"
+          fi
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
-          ./gradlew assembleDebug -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
-          ./gradlew assembleRelease -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug :app:assembleRelease \
+            -PnexoraTargetAbis=${{ matrix.abi }} \
+            -PnexoraRequireSignedRelease="${REQ_SIGNED_FLAG}" \
+            --no-daemon --stacktrace
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            echo "Debug keystore verified at ~/.android/debug.keystore"
+          else
+            echo "WARNING: ~/.android/debug.keystore not found at default path after build"
+          fi
 
-      - name: Verify generated APKs, strict ABI isolation, and SHA-256 checksums
+      - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2) and package verified ZIPs
         run: |
-          DEBUG_APK="app/build/outputs/apk/debug/Nexora-debug-${{ matrix.abi }}.apk"
-          RELEASE_APK="app/build/outputs/apk/release/Nexora-${{ matrix.abi }}.apk"
+          SHORT="${{ matrix.short }}"
+          TARGET_ABI="${{ matrix.abi }}"
+          DEBUG_APK="app/build/outputs/apk/debug/Nexora-${SHORT}-debug.apk"
+          RELEASE_APK="app/build/outputs/apk/release/Nexora-${SHORT}-release.apk"
+
           if [ ! -s "$DEBUG_APK" ]; then
             echo "ERROR: Missing or empty Debug APK: $DEBUG_APK" >&2
             exit 1
@@ -123,19 +192,89 @@ jobs:
             echo "ERROR: Missing or empty Release APK: $RELEASE_APK" >&2
             exit 1
           fi
-          mkdir -p release-artifacts
-          bash scripts/verify-abi.sh app/build/outputs/apk/debug "release-artifacts/SHA256SUMS-debug-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-debug-${{ matrix.abi }}.txt"
-          bash scripts/verify-abi.sh app/build/outputs/apk/release "release-artifacts/SHA256SUMS-release-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-release-${{ matrix.abi }}.txt"
-          cp "$DEBUG_APK" release-artifacts/
-          cp "$RELEASE_APK" release-artifacts/
-          ls -lh release-artifacts/
 
-      - name: Upload ${{ matrix.abi }} Debug & Release APKs
+          mkdir -p release-artifacts
+
+          bash scripts/verify-abi.sh \
+            app/build/outputs/apk/debug \
+            "release-artifacts/SHA256SUMS-debug.txt" \
+            "release-artifacts/APK-AUDIT-debug.txt" \
+            --expect-abi "$TARGET_ABI" \
+            --require-signed \
+            --require-tools
+
+          RELEASE_SIGN_FLAG=""
+          RELEASE_STATUS="SIGNED (READY FOR INSTALL)"
+          if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
+            RELEASE_SIGN_FLAG="--require-signed"
+          else
+            RELEASE_STATUS="UNSIGNED (NOT READY FOR INSTALL — configure NEXORA_KEYSTORE_BASE64 secret)"
+          fi
+          bash scripts/verify-abi.sh \
+            app/build/outputs/apk/release \
+            "release-artifacts/SHA256SUMS-release.txt" \
+            "release-artifacts/APK-AUDIT-release.txt" \
+            --expect-abi "$TARGET_ABI" \
+            --require-tools \
+            ${RELEASE_SIGN_FLAG}
+
+          cp "$DEBUG_APK" "release-artifacts/Nexora-${SHORT}-debug.apk"
+          cp "$RELEASE_APK" "release-artifacts/Nexora-${SHORT}-release.apk"
+
+          {
+            echo "BUILD_ABI            : ${TARGET_ABI}"
+            echo "DEBUG_STATUS         : SIGNED (v1+v2 verified — READY FOR INSTALL)"
+            echo "RELEASE_STATUS       : ${RELEASE_STATUS}"
+            echo ""
+            cat "release-artifacts/APK-AUDIT-debug.txt"
+            cat "release-artifacts/APK-AUDIT-release.txt"
+          } > "release-artifacts/APK-AUDIT.txt"
+          rm -f "release-artifacts/APK-AUDIT-debug.txt" "release-artifacts/APK-AUDIT-release.txt"
+
+          cat "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt" > "release-artifacts/SHA256SUMS.txt"
+          rm -f "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt"
+
+          python3 scripts/package-verified-zip.py \
+            "release-artifacts/Nexora-${SHORT}-debug.zip" \
+            "release-artifacts/Nexora-${SHORT}-debug.apk" \
+            "release-artifacts/SHA256SUMS.txt" \
+            "release-artifacts/APK-AUDIT.txt"
+
+          python3 scripts/package-verified-zip.py \
+            "release-artifacts/Nexora-${SHORT}-release.zip" \
+            "release-artifacts/Nexora-${SHORT}-release.apk" \
+            "release-artifacts/SHA256SUMS.txt" \
+            "release-artifacts/APK-AUDIT.txt"
+
+          sha256sum "release-artifacts/Nexora-${SHORT}-debug.zip" "release-artifacts/Nexora-${SHORT}-release.zip" | sed 's|release-artifacts/||g' >> "release-artifacts/SHA256SUMS.txt"
+
+          echo "=== Verified release-artifacts/ ==="
+          ls -lh release-artifacts/
+          cat release-artifacts/SHA256SUMS.txt
+          {
+            echo "### Nexora ${{ matrix.short }} (${{ matrix.abi }}) APK Audit"
+            echo '```'
+            cat release-artifacts/APK-AUDIT.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verified ${{ matrix.short }} artifacts (uncompressed wrapper)
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-${{ matrix.abi }}
-          path: release-artifacts/*
+          name: Nexora-${{ matrix.short }}
+          path: |
+            release-artifacts/Nexora-${{ matrix.short }}-debug.apk
+            release-artifacts/Nexora-${{ matrix.short }}-release.apk
+            release-artifacts/Nexora-${{ matrix.short }}-debug.zip
+            release-artifacts/Nexora-${{ matrix.short }}-release.zip
+            release-artifacts/SHA256SUMS.txt
+            release-artifacts/APK-AUDIT.txt
+          compression-level: 0
           if-no-files-found: error
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP"/nexora-keycheck-*.p12
 
   github-release:
     name: Publish GitHub Release
@@ -149,25 +288,30 @@ jobs:
       - name: Download ARMv7 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Nexora-armeabi-v7a
-          path: dist-release
+          name: Nexora-armv7
+          path: dist-release/armv7
 
       - name: Download ARM64 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Nexora-arm64-v8a
-          path: dist-release
+          name: Nexora-arm64
+          path: dist-release/arm64
 
-      - name: Combine SHA256SUMS.txt
+      - name: Combine SHA256SUMS.txt & verify contents
         run: |
-          cat dist-release/SHA256SUMS-*.txt > dist-release/SHA256SUMS.txt
-          rm -f dist-release/SHA256SUMS-*.txt
-          cat dist-release/SHA256SUMS.txt
+          mkdir -p dist-release/publish
+          cp dist-release/armv7/*.apk dist-release/armv7/*.zip dist-release/publish/
+          cp dist-release/arm64/*.apk dist-release/arm64/*.zip dist-release/publish/
+          cat dist-release/armv7/APK-AUDIT.txt dist-release/arm64/APK-AUDIT.txt > dist-release/publish/APK-AUDIT.txt
+          cat dist-release/armv7/SHA256SUMS.txt dist-release/arm64/SHA256SUMS.txt > dist-release/publish/SHA256SUMS.txt
+          cat dist-release/publish/SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           body_path: docs/RELEASE_NOTES_v1.0.0.md
           files: |
-            dist-release/*.apk
-            dist-release/SHA256SUMS.txt
+            dist-release/publish/*.apk
+            dist-release/publish/*.zip
+            dist-release/publish/SHA256SUMS.txt
+            dist-release/publish/APK-AUDIT.txt

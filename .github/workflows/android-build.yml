@@ -101,27 +101,63 @@ jobs:
           fi
           chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/package-verified-zip.py
 
-      - name: Decode optional release keystore from GitHub Secrets
+      - name: Decode and validate optional release keystore from GitHub Secrets
         env:
           NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
+          NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
+          NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
+          NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
           if [ -n "${NEXORA_KEYSTORE_BASE64:-}" ]; then
-            echo "$NEXORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nexora-release.jks"
-            if [ -s "$RUNNER_TEMP/nexora-release.jks" ]; then
-              echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
-              echo "NEXORA_HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
-              echo "Release keystore loaded from GitHub Secrets."
-            else
-              echo "ERROR: Decoded keystore file is empty." >&2
+            KS_FILE="$RUNNER_TEMP/nexora-release.jks"
+            printf '%s' "$NEXORA_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
+            if [ ! -s "$KS_FILE" ]; then
+              echo "ERROR: Decoded release keystore file is empty." >&2
               exit 1
             fi
+            if [ -z "${NEXORA_KEYSTORE_PASSWORD:-}" ] || [ -z "${NEXORA_KEY_ALIAS:-}" ] || [ -z "${NEXORA_KEY_PASSWORD:-}" ]; then
+              echo "ERROR: NEXORA_KEYSTORE_BASE64 is set, but NEXORA_KEYSTORE_PASSWORD, NEXORA_KEY_ALIAS, or NEXORA_KEY_PASSWORD is missing." >&2
+              exit 1
+            fi
+
+            # Validate keystore integrity, store password, and alias existence (must be a PrivateKeyEntry).
+            ALIAS_INFO="$(keytool -list -v -keystore "$KS_FILE" -storepass:env NEXORA_KEYSTORE_PASSWORD -alias "$NEXORA_KEY_ALIAS" 2>&1)" || {
+              echo "ERROR: Release keystore validation failed (invalid keystore format, store password, or alias)." >&2
+              exit 1
+            }
+            if ! printf '%s\n' "$ALIAS_INFO" | grep -q "PrivateKeyEntry"; then
+              echo "ERROR: Release alias is not a PrivateKeyEntry." >&2
+              exit 1
+            fi
+
+            # Validate private key password without mutating the keystore or printing secrets.
+            TMP_KEYCHECK="$RUNNER_TEMP/nexora-keycheck-$$.p12"
+            trap 'rm -f "$TMP_KEYCHECK"' EXIT
+            keytool -importkeystore -noprompt \
+              -srckeystore "$KS_FILE" \
+              -srcstorepass:env NEXORA_KEYSTORE_PASSWORD \
+              -srcalias "$NEXORA_KEY_ALIAS" \
+              -srckeypass:env NEXORA_KEY_PASSWORD \
+              -destkeystore "$TMP_KEYCHECK" \
+              -deststoretype PKCS12 \
+              -deststorepass:env NEXORA_KEY_PASSWORD \
+              -destkeypass:env NEXORA_KEY_PASSWORD > /dev/null 2>&1 || {
+              echo "ERROR: Release private key password validation failed for configured alias." >&2
+              exit 1
+            }
+            rm -f "$TMP_KEYCHECK"
+            trap - EXIT
+
+            echo "NEXORA_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+            echo "NEXORA_HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
+            echo "Release keystore decoded and validated (format, store password, alias, and key password OK)."
           else
             echo "NEXORA_HAS_RELEASE_KEY=false" >> "$GITHUB_ENV"
             if [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
               echo "ERROR: require_signed_release=true but NEXORA_KEYSTORE_BASE64 secret is missing." >&2
               exit 1
             fi
-            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be UNSIGNED (Android will reject installation until signed)."
+            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be UNSIGNED and NOT ready for installation."
           fi
 
       - name: Build Debug & Release APKs for ${{ matrix.abi }}
@@ -140,10 +176,16 @@ jobs:
             -PnexoraTargetAbis=${{ matrix.abi }} \
             -PnexoraRequireSignedRelease="${REQ_SIGNED_FLAG}" \
             --no-daemon --stacktrace
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            echo "Debug keystore verified at ~/.android/debug.keystore"
+          else
+            echo "WARNING: ~/.android/debug.keystore not found at default path after build"
+          fi
 
-      - name: Verify APKs (CRC32, ELF/ABI, aapt2, apksigner) and package verified ZIPs
+      - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2) and package verified ZIPs
         run: |
           SHORT="${{ matrix.short }}"
+          TARGET_ABI="${{ matrix.abi }}"
           DEBUG_APK="app/build/outputs/apk/debug/Nexora-${SHORT}-debug.apk"
           RELEASE_APK="app/build/outputs/apk/release/Nexora-${SHORT}-release.apk"
 
@@ -158,34 +200,48 @@ jobs:
 
           mkdir -p release-artifacts
 
-          # Debug APK must ALWAYS pass apksigner verification
+          # Debug APK must ALWAYS pass full Android build-tools checks AND valid cryptographic v1+v2 signatures
           bash scripts/verify-abi.sh \
             app/build/outputs/apk/debug \
             "release-artifacts/SHA256SUMS-debug.txt" \
             "release-artifacts/APK-AUDIT-debug.txt" \
-            --require-signed
+            --expect-abi "$TARGET_ABI" \
+            --require-signed \
+            --require-tools
 
-          # Release APK must pass apksigner when keystore secret is present
+          # Release APK must pass full checks; enforce v1+v2 signatures whenever release keystore secret is configured
           RELEASE_SIGN_FLAG=""
+          RELEASE_STATUS="SIGNED (READY FOR INSTALL)"
           if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
             RELEASE_SIGN_FLAG="--require-signed"
+          else
+            RELEASE_STATUS="UNSIGNED (NOT READY FOR INSTALL — configure NEXORA_KEYSTORE_BASE64 secret)"
           fi
           bash scripts/verify-abi.sh \
             app/build/outputs/apk/release \
             "release-artifacts/SHA256SUMS-release.txt" \
             "release-artifacts/APK-AUDIT-release.txt" \
+            --expect-abi "$TARGET_ABI" \
+            --require-tools \
             ${RELEASE_SIGN_FLAG}
 
           cp "$DEBUG_APK" "release-artifacts/Nexora-${SHORT}-debug.apk"
           cp "$RELEASE_APK" "release-artifacts/Nexora-${SHORT}-release.apk"
 
-          cat "release-artifacts/APK-AUDIT-debug.txt" "release-artifacts/APK-AUDIT-release.txt" > "release-artifacts/APK-AUDIT.txt"
+          {
+            echo "BUILD_ABI            : ${TARGET_ABI}"
+            echo "DEBUG_STATUS         : SIGNED (v1+v2 verified — READY FOR INSTALL)"
+            echo "RELEASE_STATUS       : ${RELEASE_STATUS}"
+            echo ""
+            cat "release-artifacts/APK-AUDIT-debug.txt"
+            cat "release-artifacts/APK-AUDIT-release.txt"
+          } > "release-artifacts/APK-AUDIT.txt"
           rm -f "release-artifacts/APK-AUDIT-debug.txt" "release-artifacts/APK-AUDIT-release.txt"
 
           cat "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt" > "release-artifacts/SHA256SUMS.txt"
           rm -f "release-artifacts/SHA256SUMS-debug.txt" "release-artifacts/SHA256SUMS-release.txt"
 
-          # Package standalone CRC32-verified & round-trip extraction-tested ZIP archives
+          # Package standalone CRC32-verified & round-trip extraction-tested ZIP archives ONLY after verification succeeds
           python3 scripts/package-verified-zip.py \
             "release-artifacts/Nexora-${SHORT}-debug.zip" \
             "release-artifacts/Nexora-${SHORT}-debug.apk" \
@@ -224,6 +280,10 @@ jobs:
             nexora-launcher/release-artifacts/APK-AUDIT.txt
           compression-level: 0
           if-no-files-found: error
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP"/nexora-keycheck-*.p12
 
   github-release:
     name: Publish GitHub Release

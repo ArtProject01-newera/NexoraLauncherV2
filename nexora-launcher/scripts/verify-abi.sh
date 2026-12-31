@@ -6,20 +6,39 @@ set -euo pipefail
 # SHA-256 checksums, and writes a complete APK-AUDIT report.
 #
 # Usage:
-#   bash scripts/verify-abi.sh <apk_dir> [sha256_file] [audit_report_file] [--require-signed]
+#   bash scripts/verify-abi.sh <apk_dir> [sha256_file] [audit_report_file] [--require-signed] [--require-tools] [--expect-abi <abi>]
 
 APK_DIR=""
 SUMS_FILE=""
 REPORT_FILE=""
 REQUIRE_SIGNED=0
+REQUIRE_TOOLS=0
+EXPECTED_ABI_OVERRIDE=""
 
 POSITIONAL=()
-for arg in "$@"; do
-    if [[ "$arg" == "--require-signed" ]]; then
-        REQUIRE_SIGNED=1
-    else
-        POSITIONAL+=("$arg")
-    fi
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --require-signed)
+            REQUIRE_SIGNED=1
+            shift
+            ;;
+        --require-tools)
+            REQUIRE_TOOLS=1
+            shift
+            ;;
+        --expect-abi)
+            EXPECTED_ABI_OVERRIDE="${2:-}"
+            shift 2
+            ;;
+        --expect-abi=*)
+            EXPECTED_ABI_OVERRIDE="${1#*=}"
+            shift
+            ;;
+        *)
+            POSITIONAL+=("$1")
+            shift
+            ;;
+    esac
 done
 
 APK_DIR="${POSITIONAL[0]:-app/build/outputs/apk/release}"
@@ -40,7 +59,7 @@ if [[ -n "$REPORT_FILE" ]]; then
     : > "$REPORT_FILE"
 fi
 
-# Locate Android build-tools (apksigner & aapt2) if ANDROID_HOME / ANDROID_SDK_ROOT is set.
+# Locate Android build-tools (apksigner, aapt2, zipalign) if ANDROID_HOME / ANDROID_SDK_ROOT is set.
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 APKSIGNER_BIN="$(command -v apksigner || true)"
 AAPT2_BIN="$(command -v aapt2 || true)"
@@ -54,7 +73,18 @@ if [[ -n "$SDK_DIR" && -d "$SDK_DIR/build-tools" ]]; then
     fi
 fi
 
-python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" "$APKSIGNER_BIN" "$AAPT2_BIN" "$ZIPALIGN_BIN" "$REQUIRE_SIGNED" <<'PY'
+if [[ "$REQUIRE_TOOLS" -eq 1 ]]; then
+    MISSING_TOOLS=()
+    [[ -z "$APKSIGNER_BIN" ]] && MISSING_TOOLS+=("apksigner")
+    [[ -z "$AAPT2_BIN" ]] && MISSING_TOOLS+=("aapt2")
+    [[ -z "$ZIPALIGN_BIN" ]] && MISSING_TOOLS+=("zipalign")
+    if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
+        echo "ERROR: Required Android build-tools missing (--require-tools): ${MISSING_TOOLS[*]}" >&2
+        exit 1
+    fi
+fi
+
+python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" "$APKSIGNER_BIN" "$AAPT2_BIN" "$ZIPALIGN_BIN" "$REQUIRE_SIGNED" "$EXPECTED_ABI_OVERRIDE" <<'PY'
 import hashlib
 import os
 import re
@@ -63,7 +93,7 @@ import subprocess
 import sys
 import zipfile
 
-apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, zipalign_bin, req_signed = (
+apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, zipalign_bin, req_signed, expected_abi_override = (
     sys.argv[1],
     sys.argv[2],
     sys.argv[3],
@@ -72,6 +102,7 @@ apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, zipalign_b
     sys.argv[6],
     sys.argv[7],
     sys.argv[8] == "1",
+    sys.argv[9].strip(),
 )
 
 ELF_MACHINES = {
@@ -111,6 +142,13 @@ for name in apks:
         expected_abi, forbidden_abi = "arm64-v8a", "armeabi-v7a"
     else:
         print(f"ERROR: Unrecognized ABI in APK filename: {name}", file=sys.stderr)
+        sys.exit(1)
+
+    if expected_abi_override and expected_abi != expected_abi_override:
+        print(
+            f"ERROR: APK {name} ABI ({expected_abi}) does not match --expect-abi ({expected_abi_override}).",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     emit(f"=== APK AUDIT REPORT: {name} ===", report_lines)
@@ -178,10 +216,10 @@ for name in apks:
             has_resources = "resources.arsc" in names_list
             res_info = next((i for i in infos if i.filename == "resources.arsc"), None)
             has_defaults = "assets/config/launcher_defaults.json" in names_list
-            has_v1_sig = any(
-                n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))
-                for n in names_list
-            )
+            meta_mf = [n for n in names_list if n.upper() == "META-INF/MANIFEST.MF"]
+            meta_sf = [n for n in names_list if n.startswith("META-INF/") and n.upper().endswith(".SF")]
+            meta_sig = [n for n in names_list if n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))]
+            has_v1_sig = bool(meta_mf and meta_sf and meta_sig)
     except zipfile.BadZipFile as exc:
         print(f"ERROR: {name} is NOT a valid ZIP/APK archive: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -252,48 +290,108 @@ for name in apks:
     else:
         emit("aapt2                : SKIPPED (aapt2 not installed in environment)", report_lines)
 
-    # 3. Cryptographic signature verification via apksigner (fallback to structural marker if apksigner missing)
+    # 3. Cryptographic signature verification via apksigner.
+    # IMPORTANT: For APKs with minSdkVersion >= 24 (Nexora uses minSdk=26), `apksigner verify`
+    # without --min-sdk-version skips v1 (JAR) verification when v2/v3 is present and prints
+    # "Verified using v1 scheme (JAR signing): false" even when a valid v1 signature exists!
+    # Therefore we verify:
+    #   (a) Default Android 8.0-15 target range (manifest minSdk=26) -> verifies runtime validity & v3
+    #   (b) Explicit v1 range (--min-sdk-version 21 --max-sdk-version 23) -> cryptographically verifies JAR v1
+    #   (c) Explicit v2 range (--min-sdk-version 24 --max-sdk-version 27) -> cryptographically verifies APK Sig v2
+    v1_entries_desc = (
+        f"PRESENT ({', '.join(sorted(meta_mf + meta_sf + meta_sig))})"
+        if has_v1_sig
+        else f"MISSING (MANIFEST.MF={bool(meta_mf)}, .SF={bool(meta_sf)}, .RSA/.DSA/.EC={bool(meta_sig)})"
+    )
+    emit(f"META-INF v1 entries  : {v1_entries_desc}", report_lines)
+
     is_signed = False
+    v1_ok = False
+    v2_ok = False
+    v3_ok = False
     if apksigner_bin:
-        res = subprocess.run(
+        res_default = subprocess.run(
             [apksigner_bin, "verify", "--verbose", "--print-certs", path],
             capture_output=True,
             text=True,
         )
-        if res.returncode == 0:
+        res_v1 = subprocess.run(
+            [apksigner_bin, "verify", "--min-sdk-version", "21", "--max-sdk-version", "23", "--verbose", "--print-certs", path],
+            capture_output=True,
+            text=True,
+        )
+        res_v2 = subprocess.run(
+            [apksigner_bin, "verify", "--min-sdk-version", "24", "--max-sdk-version", "27", "--verbose", "--print-certs", path],
+            capture_output=True,
+            text=True,
+        )
+
+        v1_ok = (
+            res_v1.returncode == 0
+            and "Verified using v1 scheme (JAR signing): true" in res_v1.stdout
+            and has_v1_sig
+        )
+        v2_ok = (
+            res_v2.returncode == 0
+            and "Verified using v2 scheme (APK Signature Scheme v2): true" in res_v2.stdout
+        )
+        v3_ok = "Verified using v3 scheme (APK Signature Scheme v3): true" in res_default.stdout
+
+        if res_default.returncode == 0:
             is_signed = True
-            emit("apksigner verify     : PASS", report_lines)
-            for line in res.stdout.splitlines():
+            emit("apksigner verify     : PASS (Android 8.0+ / manifest minSdk)", report_lines)
+            for line in res_default.stdout.splitlines():
                 if any(k in line for k in ("Verified using", "Signer #1 certificate DN:", "Signer #1 certificate SHA-256")):
                     emit(f"  {line.strip()}", report_lines)
-            v1_ok = "Verified using v1 scheme (JAR signing): true" in res.stdout
-            v2_ok = "Verified using v2 scheme (APK Signature Scheme v2): true" in res.stdout
-            if req_signed and not (v1_ok and v2_ok):
-                print(
-                    f"ERROR: {name} must have BOTH v1 and v2 signatures for Android 8-15 compatibility (v1={v1_ok}, v2={v2_ok}).",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
         else:
             emit("apksigner verify     : FAIL (UNSIGNED or INVALID SIGNATURE)", report_lines)
-            err_detail = (res.stderr or res.stdout).strip().splitlines()[:4]
+            err_detail = (res_default.stderr or res_default.stdout).strip().splitlines()[:4]
             for line in err_detail:
                 emit(f"  {line}", report_lines)
-            if req_signed:
+
+        emit(
+            f"v1 (JAR) scheme      : {'PASS (verified API 21-23)' if v1_ok else 'FAIL (missing or invalid JAR signature)'}",
+            report_lines,
+        )
+        if not v1_ok:
+            for line in (res_v1.stderr or res_v1.stdout).strip().splitlines()[:3]:
+                emit(f"  v1 detail: {line}", report_lines)
+        emit(
+            f"v2 (APK Sig v2)      : {'PASS (verified API 24-27)' if v2_ok else 'FAIL (missing or invalid v2 signature)'}",
+            report_lines,
+        )
+        if not v2_ok:
+            for line in (res_v2.stderr or res_v2.stdout).strip().splitlines()[:3]:
+                emit(f"  v2 detail: {line}", report_lines)
+        emit(f"v3 (APK Sig v3)      : {'PASS' if v3_ok else 'ABSENT (optional)'}", report_lines)
+
+        if req_signed:
+            if res_default.returncode != 0:
                 print(f"ERROR: {name} failed apksigner verification and --require-signed is active.", file=sys.stderr)
+                sys.exit(1)
+            if not (v1_ok and v2_ok):
+                print(
+                    f"ERROR: {name} must have BOTH valid v1 and v2 signatures (v1={v1_ok}, v2={v2_ok}, meta_inf_v1={has_v1_sig}).",
+                    file=sys.stderr,
+                )
                 sys.exit(1)
     else:
         with open(path, "rb") as fh:
             has_v2_v3_sig = b"APK Sig Block 42" in fh.read()
         is_signed = has_v2_v3_sig or has_v1_sig
+        v1_ok = has_v1_sig
+        v2_ok = has_v2_v3_sig
         sig_label = (
-            f"MARKER FOUND ({'v2/v3' if has_v2_v3_sig else ''}{' + ' if has_v2_v3_sig and has_v1_sig else ''}{'v1' if has_v1_sig else ''}; apksigner unavailable)"
+            f"MARKER FOUND (v1={v1_ok}, v2/v3={v2_ok}; apksigner unavailable)"
             if is_signed
             else "UNSIGNED (cannot install on Android without signing)"
         )
         emit(f"APK Signature        : {sig_label}", report_lines)
-        if req_signed and not is_signed:
-            print(f"ERROR: {name} is unsigned and --require-signed is active.", file=sys.stderr)
+        if req_signed and not (v1_ok and v2_ok):
+            print(
+                f"ERROR: {name} failed signature marker check under --require-signed (v1={v1_ok}, v2/v3={v2_ok}).",
+                file=sys.stderr,
+            )
             sys.exit(1)
 
     h = hashlib.sha256()

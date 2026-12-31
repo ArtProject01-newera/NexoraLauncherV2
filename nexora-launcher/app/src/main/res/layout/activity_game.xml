@@ -245,50 +245,100 @@
     </LinearLayout>
 
     <!-- Loading Overlay shown while 9-step launch pipeline prepares JVM and Minecraft Main Class -->
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/loadingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#F2050507"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="32dp">
+        android:background="@color/xora_bg"
+        android:clickable="true"
+        android:focusable="true">
 
-        <ProgressBar
-            android:layout_width="40dp"
-            android:layout_height="40dp" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.32"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:src="@drawable/xora_banner" />
 
-        <TextView
-            android:id="@+id/tvLoadingTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/game_loading_title"
-            android:textColor="@color/nexora_text_primary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.72"
+            android:background="@drawable/bg_loading_ambient" />
 
-        <TextView
-            android:id="@+id/tvLoadingStep"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:textColor="@color/nexora_text_secondary"
-            android:textSize="13sp"
-            android:typeface="monospace" />
+            android:layout_gravity="center"
+            android:layout_marginStart="40dp"
+            android:layout_marginEnd="40dp"
+            android:background="@drawable/bg_mc_glass_panel"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="20dp">
 
-        <TextView
-            android:id="@+id/tvLoadingStepsList"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@color/nexora_surface"
-            android:padding="14dp"
-            android:textColor="@color/nexora_text_secondary"
-            android:textSize="11sp"
-            android:typeface="monospace" />
-    </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:contentDescription="@string/app_name"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/xora_logo" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvLoadingTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/game_loading_title"
+                        android:textColor="@color/nexora_white"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLoadingStep"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/xora_amber_soft"
+                        android:textSize="12sp"
+                        android:typeface="monospace" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="12dp"
+                    android:indeterminateTint="#FFB000" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvLoadingStepsList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_xora_part"
+                android:lineSpacingMultiplier="1.22"
+                android:padding="12dp"
+                android:textColor="@color/nexora_text_primary"
+                android:textSize="11sp"
+                android:typeface="monospace" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- Categorized Real Error Overlay (shown when launch/preflight/JVM fails) -->
     <LinearLayout

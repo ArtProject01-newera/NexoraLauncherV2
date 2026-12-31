@@ -47,6 +47,7 @@ import com.nexora.launcher.javaengine.SetupComponentState
 import com.nexora.launcher.javaengine.SetupDownloadService
 import com.nexora.launcher.ui.LauncherSection
 import com.nexora.launcher.ui.LauncherViewModel
+import com.nexora.launcher.ui.VersionDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -105,6 +106,11 @@ class MainActivity : AppCompatActivity() {
     private val runtimeIds = listOf("internal-8", "internal-17", "internal-21", "internal-25")
     private var suppressSpinnerCallbacks = true
     private var toastHideRunnable: Runnable? = null
+    private var dlBarHideRunnable: Runnable? = null
+    private var lastDownloadState: VersionDownloadState = VersionDownloadState()
+    private var keepDlBarVisibleAfterDone = false
+    private var lastNotifiedCompletedVersion: String? = null
+    private var lastNotifiedFailedVersion: String? = null
     private lateinit var realSetupManager: RealSetupManager
     private lateinit var queueManager: DownloadFirstQueueManager
     private var latestSetupSnapshot: RealSetupSnapshot? = null
@@ -1438,17 +1444,62 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val container = binding.accDrawer.accTasksContainer
         container.removeAllViews()
+        val dl = lastDownloadState
+        val hasLiveDlRow = dl.versionId.isNotBlank() && (dl.active || dl.completed || dl.failed)
         val queue = runCatching {
             JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue") ?: JSONArray()
         }.getOrElse { JSONArray() }
 
-        if (queue.length() == 0) {
+        if (!hasLiveDlRow && queue.length() == 0) {
             container.addView(TextView(this).apply {
                 text = getString(R.string.xora_no_tasks)
                 setTextColor(Color.parseColor("#D4D4DC"))
                 textSize = 12f
             })
             return
+        }
+
+        if (hasLiveDlRow) {
+            val liveRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_xora_part)
+                setPadding((12f * dp).toInt(), (10f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            liveRow.addView(TextView(this).apply {
+                text = "Java ${dl.versionId}"
+                setTextColor(Color.WHITE)
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+            })
+            liveRow.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = dl.progress.coerceIn(0, 100)
+                progressDrawable = getDrawable(R.drawable.bg_progress_amber)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (6f * dp).toInt()
+                ).apply {
+                    topMargin = (6f * dp).toInt()
+                    bottomMargin = (4f * dp).toInt()
+                }
+            })
+            liveRow.addView(TextView(this).apply {
+                text = dl.label.ifBlank {
+                    when {
+                        dl.completed -> "Unduhan selesai"
+                        dl.failed -> "Gagal"
+                        else -> "Mengunduh ${dl.progress}%"
+                    }
+                }
+                setTextColor(if (dl.failed) Color.parseColor("#FCA5A5") else Color.parseColor("#E4E4EA"))
+                textSize = 10.5f
+            })
+            container.addView(liveRow)
         }
 
         for (i in 0 until minOf(queue.length(), 10)) {
@@ -1697,17 +1748,19 @@ class MainActivity : AppCompatActivity() {
             else -> RectSpec(dashLeft, pad, (stageW - dashLeft - pad).coerceAtLeast(200f * dp), stageH - pad * 2f, 0f, dashTx = 56f * dp)
         }
 
+        val showInlineDlBar = (isHome || isAcc) &&
+            (lastDownloadState.active || lastDownloadState.failed || keepDlBarVisibleAfterDone)
         val dlBarTarget = RectSpec(
-            left = capTarget.left + 12f * dp,
-            top = (capTarget.top + capTarget.height + 4f * dp).coerceAtMost(stageH - 22f * dp),
-            width = (capTarget.width - 24f * dp).coerceAtLeast(120f * dp),
-            height = 20f * dp,
-            alpha = 0f
+            left = capTarget.left,
+            top = (capTarget.top + capTarget.height + 6f * dp).coerceAtMost(stageH - 30f * dp),
+            width = capTarget.width.coerceAtLeast(160f * dp),
+            height = 28f * dp,
+            alpha = if (showInlineDlBar) 1f else 0f
         )
 
         // Toggle capsule internal layout
         binding.mcCapsuleInfo.visibility = if (isSetOrVer) View.VISIBLE else View.GONE
-        binding.mcCapsuleDlBox.visibility = if (isSetOrVer && stageW >= 680f * dp) View.VISIBLE else View.GONE
+        binding.mcCapsuleDlBox.visibility = if (isSetOrVer && stageW >= 540f * dp) View.VISIBLE else View.GONE
         binding.mcCapsule.setBackgroundResource(
             if (isSetOrVer) R.drawable.bg_mc_glass_capsule_expanded else R.drawable.bg_mc_glass_capsule
         )
@@ -1760,6 +1813,7 @@ class MainActivity : AppCompatActivity() {
             binding.mcBanner.invalidateOutline()
             setFrameSpec(binding.mcCapsule, capTarget)
             setFrameSpec(binding.dlBarContainer, dlBarTarget)
+            binding.dlBarContainer.visibility = if (showInlineDlBar) View.VISIBLE else View.INVISIBLE
             setFrameSpec(binding.mcPanel, panelTarget)
             setFrameSpec(binding.btnGear, gearTarget)
             binding.btnGear.rotation = gearTarget.gearRotation
@@ -1805,6 +1859,7 @@ class MainActivity : AppCompatActivity() {
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     setFrameSpec(binding.dlBarContainer, dlBarTarget)
+                    binding.dlBarContainer.visibility = if (showInlineDlBar) View.VISIBLE else View.INVISIBLE
                     if (stageState == StageState.HOME || stageState == StageState.ACC) {
                         binding.mcPanel.visibility = View.INVISIBLE
                     }
@@ -1877,24 +1932,56 @@ class MainActivity : AppCompatActivity() {
     private fun updateCapsuleTexts() {
         val inst = selectedInstance
         val matched = inst != null && inst.versionId == selectedVersionId
+        val dl = lastDownloadState
+        val isDownloadingThis = dl.active && dl.versionId == selectedVersionId
         binding.tvCapsuleVersionTitle.text = if (matched) inst!!.name else "Java $selectedVersionId"
         binding.tvCapsuleVersionSub.text = "Ukuran ± ${estimateSizeMb(selectedVersionId)} MB"
         binding.tagMcVersion.text = "Minecraft $selectedVersionId"
         binding.tvPlayBtnLabel.text = getString(R.string.mc_play)
-        binding.tvPanelPlayLabel.text = if (matched) "Main ${inst!!.versionId}" else "Pasang $selectedVersionId"
-        binding.tvCapsuleDlLabel.text = if (matched) "Sudah diunduh" else "Belum diunduh"
-        binding.pbCapsuleDl.progress = if (matched) 100 else 0
+        binding.tvPanelPlayLabel.text = when {
+            isDownloadingThis -> "Mengunduh ${dl.progress}%"
+            matched -> "Main ${inst!!.versionId}"
+            else -> "Pasang $selectedVersionId"
+        }
+        when {
+            isDownloadingThis -> {
+                binding.tvCapsuleDlLabel.text = dl.label.ifBlank { "Mengunduh ${dl.progress}%" }
+                binding.pbCapsuleDl.progress = dl.progress.coerceIn(0, 100)
+            }
+            dl.failed && dl.versionId == selectedVersionId -> {
+                binding.tvCapsuleDlLabel.text = dl.label.ifBlank { "Gagal mengunduh" }
+                binding.pbCapsuleDl.progress = dl.progress.coerceIn(0, 100)
+            }
+            else -> {
+                binding.tvCapsuleDlLabel.text = if (matched) "Sudah diunduh" else "Belum diunduh"
+                binding.pbCapsuleDl.progress = if (matched) 100 else 0
+            }
+        }
     }
 
     private fun handlePlayOrInstallClick() {
+        val dl = lastDownloadState
+        if (dl.active) {
+            showToast("Masih mengunduh, tunggu dulu")
+            return
+        }
         val inst = selectedInstance
         if (inst != null && inst.versionId == selectedVersionId) {
             recordPlaySession(inst.versionId)
             launchSelectedInstance()
         } else {
-            viewModel.installMinecraftVersion(selectedVersionId)
-            openWorkbench("Version Installer · MC $selectedVersionId")
-            showToast("Menyiapkan instalasi Minecraft $selectedVersionId...")
+            // Stay right on the frosted-glass Xora UI (matching HTML prototype #bar & #dlt behavior)
+            lastNotifiedCompletedVersion = null
+            lastNotifiedFailedVersion = null
+            keepDlBarVisibleAfterDone = false
+            dlBarHideRunnable?.let { binding.dlBarContainer.removeCallbacks(it) }
+            binding.pbBottomDl.progress = 0
+            binding.tvBottomDlLabel.text = "Mengunduh 0%"
+            if (stageState == StageState.HOME || stageState == StageState.ACC) {
+                binding.dlBarContainer.visibility = View.VISIBLE
+                binding.dlBarContainer.animate().alpha(1f).setDuration(if (isReducedMotion()) 0L else 220L).start()
+            }
+            viewModel.installMinecraftVersionWithProgress(selectedVersionId)
         }
     }
 
@@ -2280,7 +2367,89 @@ class MainActivity : AppCompatActivity() {
                 binding.dashContent.tvStatus.text = state.statusText
                 binding.dashContent.tvOutput.text = state.outputText
                 binding.dashContent.progressBar.visibility = if (state.isBusy) View.VISIBLE else View.GONE
+                applyVersionDownloadUi(state.versionDownload)
             }
+        }
+    }
+
+    private fun applyVersionDownloadUi(dl: VersionDownloadState) {
+        val prev = lastDownloadState
+        lastDownloadState = dl
+        if (dl.versionId.isBlank()) return
+
+        val pct = dl.progress.coerceIn(0, 100)
+        val statusText = dl.label.ifBlank {
+            when {
+                dl.completed -> "Unduhan selesai"
+                dl.failed -> "Gagal mengunduh"
+                else -> "Mengunduh $pct%"
+            }
+        }
+
+        // Update slim inline bar below Play capsule (#bar) & capsule bar (#dlt)
+        binding.pbBottomDl.progress = pct
+        binding.tvBottomDlLabel.text = statusText
+        if (dl.versionId == selectedVersionId) {
+            binding.pbCapsuleDl.progress = pct
+            binding.tvCapsuleDlLabel.text = statusText
+            binding.tvPanelPlayLabel.text = if (dl.active) "Mengunduh $pct%" else binding.tvPanelPlayLabel.text
+        }
+
+        val onHomeLike = stageState == StageState.HOME || stageState == StageState.ACC
+        if (dl.active) {
+            dlBarHideRunnable?.let { binding.dlBarContainer.removeCallbacks(it) }
+            keepDlBarVisibleAfterDone = false
+            if (onHomeLike) {
+                binding.dlBarContainer.visibility = View.VISIBLE
+                binding.dlBarContainer.alpha = 1f
+            } else {
+                binding.dlBarContainer.alpha = 0f
+                binding.dlBarContainer.visibility = View.INVISIBLE
+            }
+        } else if (dl.completed && lastNotifiedCompletedVersion != dl.versionId) {
+            lastNotifiedCompletedVersion = dl.versionId
+            keepDlBarVisibleAfterDone = true
+            if (onHomeLike) {
+                binding.dlBarContainer.visibility = View.VISIBLE
+                binding.dlBarContainer.alpha = 1f
+            }
+            showToast("Java ${dl.versionId} siap dimainkan")
+            // Reload real instances created by VersionManager so Play immediately launches GameActivity
+            lifecycleScope.launch {
+                val app = application as NexoraApplication
+                val updated = withContext(Dispatchers.IO) {
+                    JavaInstanceManager(File(app.storageManager.baseDir, "instances")).listInstances()
+                }
+                installedInstances = updated
+                selectedInstance = updated.firstOrNull { it.versionId == selectedVersionId } ?: selectedInstance
+                updateCapsuleTexts()
+                updateDashboardMetrics()
+            }
+            dlBarHideRunnable?.let { binding.dlBarContainer.removeCallbacks(it) }
+            dlBarHideRunnable = Runnable {
+                keepDlBarVisibleAfterDone = false
+                binding.dlBarContainer.animate()
+                    .alpha(0f)
+                    .setDuration(if (isReducedMotion()) 0L else 260L)
+                    .withEndAction { binding.dlBarContainer.visibility = View.INVISIBLE }
+                    .start()
+            }
+            binding.dlBarContainer.postDelayed(dlBarHideRunnable!!, 1500L)
+        } else if (dl.failed && lastNotifiedFailedVersion != dl.versionId) {
+            lastNotifiedFailedVersion = dl.versionId
+            keepDlBarVisibleAfterDone = false
+            if (onHomeLike) {
+                binding.dlBarContainer.visibility = View.VISIBLE
+                binding.dlBarContainer.alpha = 1f
+            }
+            showToast(dl.error?.let { "Gagal mengunduh Java ${dl.versionId}: $it" } ?: "Gagal mengunduh Java ${dl.versionId}")
+            updateCapsuleTexts()
+        }
+
+        if ((stageState == StageState.ACC && accSubView == AccSubView.TASK) ||
+            prev.active != dl.active || prev.progress != dl.progress || prev.completed != dl.completed || prev.failed != dl.failed
+        ) {
+            refreshDrawerTasks()
         }
     }
 

@@ -199,6 +199,10 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="3"
                     android:text="Belum diunduh"
                     android:textColor="@color/nexora_white"
                     android:textSize="11sp"
@@ -208,8 +212,8 @@
                     android:id="@+id/pbCapsuleDl"
                     style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
-                    android:layout_height="7dp"
-                    android:layout_marginTop="4dp"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="5dp"
                     android:max="100"
                     android:progress="0"
                     android:progressDrawable="@drawable/bg_progress_amber" />
@@ -243,11 +247,11 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Slim bottom progress bar below capsule -->
+        <!-- Slim bottom progress bar below capsule (matches HTML #bar) -->
         <LinearLayout
             android:id="@+id/dlBarContainer"
             android:layout_width="232dp"
-            android:layout_height="wrap_content"
+            android:layout_height="28dp"
             android:alpha="0"
             android:gravity="center_horizontal"
             android:orientation="vertical"
@@ -264,11 +268,19 @@
 
             <TextView
                 android:id="@+id/tvBottomDlLabel"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:textColor="@color/nexora_white"
-                android:textSize="10sp" />
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- 4. Expanding Glass Menu / Version Picker Panel -->
