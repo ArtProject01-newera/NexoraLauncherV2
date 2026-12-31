@@ -24,10 +24,17 @@ val nexoraVersionCode = 100
 val nexoraVersionName = "1.0.0"
 val signReleaseWithDebugKey = (project.findProperty("nexoraSignReleaseWithDebugKey") as String?)
     ?.toBooleanStrictOrNull() == true
+val requireSignedRelease = (project.findProperty("nexoraRequireSignedRelease") as String?)
+    ?.toBooleanStrictOrNull() == true
 
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1000,
     "arm64-v8a" to 2000,
+)
+
+val abiShortNames = mapOf(
+    "armeabi-v7a" to "armv7",
+    "arm64-v8a" to "arm64",
 )
 
 android {
@@ -75,11 +82,8 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter(com.android.build.OutputFile.ABI)
             if (abiFilter != null) {
-                output.outputFileName = if (variant.buildType.name == "release") {
-                    "Nexora-${abiFilter}.apk"
-                } else {
-                    "Nexora-${variant.buildType.name}-${abiFilter}.apk"
-                }
+                val shortAbi = abiShortNames[abiFilter] ?: abiFilter
+                output.outputFileName = "Nexora-${shortAbi}-${variant.buildType.name}.apk"
             }
         }
     }
@@ -130,6 +134,13 @@ android {
             } else if (signReleaseWithDebugKey) {
                 logger.warn("NEXORA: Signing release APK with debug keystore (-PnexoraSignReleaseWithDebugKey=true). Use only for local testing!")
                 signingConfig = signingConfigs.getByName("debug")
+            } else if (requireSignedRelease) {
+                throw GradleException(
+                    "Release signing keystore is required (-PnexoraRequireSignedRelease=true) but " +
+                        "NEXORA_KEYSTORE_PATH / NEXORA_KEYSTORE_PASSWORD / NEXORA_KEY_ALIAS / NEXORA_KEY_PASSWORD are missing."
+                )
+            } else {
+                logger.warn("NEXORA: Release APK will be UNSIGNED (Android will reject installation until signed with a valid keystore).")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
