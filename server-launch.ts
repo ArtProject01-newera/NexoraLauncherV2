@@ -8,6 +8,12 @@ import {
   type ArgsFormat,
   type MemoryAllocationInfo,
 } from './server-launch-args';
+import {
+  readLoaderInstallManifest,
+  verifyLoaderInstallation,
+  type LoaderInstallState,
+  type LoaderVerificationStatus,
+} from './server-mods';
 import type { WebRendererStore } from './server-renderers';
 import type { WebVersionManager } from './server-versions';
 
@@ -189,7 +195,14 @@ export interface LaunchPreflightPayload {
       hasOfficialEntitlement: boolean;
     };
     resolution: { width: number; height: number };
+    modLoader: GameInstanceRecord['modLoader'];
+    modLoaderVersion: string | null;
+    loaderVersionId: string | null;
+    loaderReady: boolean;
+    loaderInstallState: LoaderInstallState;
+    loaderStatusMessage: string;
   } | null;
+  loaderStatus: LoaderVerificationStatus;
   process: ProcessStateSnapshot;
   onDeviceTests: OnDeviceTestItem[];
 }
@@ -728,6 +741,7 @@ export class WebInstanceStore {
     rendererStore: WebRendererStore;
     versionManager?: WebVersionManager;
     minecraftDir?: string;
+    modIssuesSummary?: { errors: number; warnings: number; firstError?: string | null };
   }): { ok: true; status: number; payload: LaunchPreflightPayload } | { ok: false; status: number; error: string } {
     const instance = this.get(params.instanceId);
     if (!instance) {
@@ -1046,6 +1060,42 @@ export class WebInstanceStore {
       });
     }
 
+    // Step 4b: Mod Loader verification (never launch unready/incomplete loaders as active)
+    const loaderStatus = verifyLoaderInstallation(instance, params.minecraftDir);
+    const loaderIsCustom = instance.modLoader !== 'vanilla';
+    const loaderDisplayName = loaderStatus.loader.charAt(0).toUpperCase() + loaderStatus.loader.slice(1);
+    if (loaderIsCustom && !loaderStatus.readyToLaunch) {
+      blockingReasons.push(loaderStatus.statusMessage);
+      setPrimaryError('MISSING_LIBRARIES');
+      checks.push({
+        name: `Mod loader (${loaderDisplayName})`,
+        status: loaderStatus.installState === 'failed' ? 'fail' : 'blocked',
+        detail: loaderStatus.statusMessage,
+      });
+    } else if (loaderIsCustom) {
+      checks.push({
+        name: `Mod loader (${loaderDisplayName})`,
+        status: 'pass',
+        detail: loaderStatus.statusMessage,
+      });
+    } else {
+      checks.push({
+        name: 'Mod loader (Vanilla)',
+        status: 'pass',
+        detail: 'Instance berjalan dengan Minecraft Vanilla resmi tanpa mod loader.',
+      });
+    }
+
+    if (params.modIssuesSummary && params.modIssuesSummary.errors > 0) {
+      warnings.push(
+        `Terdeteksi ${params.modIssuesSummary.errors} masalah kompatibilitas mod${
+          params.modIssuesSummary.firstError ? `: ${params.modIssuesSummary.firstError}` : '.'
+        }`
+      );
+    } else if (params.modIssuesSummary && params.modIssuesSummary.warnings > 0) {
+      warnings.push(`Ada ${params.modIssuesSummary.warnings} peringatan mod di folder mods/.`);
+    }
+
     const steps: LaunchStepItem[] = [
       { id: 1, title: 'Periksa instalasi Minecraft', status: step1Status, detail: step1Detail },
       { id: 2, title: 'Periksa akun dan profil pemain', status: step2Status, detail: step2Detail },
@@ -1107,7 +1157,21 @@ export class WebInstanceStore {
         ? `${parseMcSemver(instance.versionId)![1] === 21 ? '19' : parseMcSemver(instance.versionId)![1] === 20 ? '17' : 'legacy'}`
         : 'legacy'
     );
-    const mainClassFallback = installedRecord?.mainClass || 'net.minecraft.client.main.Main';
+    const loaderManifest = loaderIsCustom ? readLoaderInstallManifest(instance) : null;
+    const loaderLibPaths =
+      loaderIsCustom && loaderManifest?.librariesSample
+        ? loaderManifest.librariesSample
+            .filter((l) => l.path && (l.downloaded !== false))
+            .map((l) => `libraries/${l.path}`)
+        : [];
+    const launchVersionId =
+      loaderIsCustom && loaderStatus.readyToLaunch && loaderStatus.versionId
+        ? loaderStatus.versionId
+        : instance.versionId;
+    const mainClassFallback =
+      loaderIsCustom && loaderStatus.readyToLaunch && loaderStatus.mainClass
+        ? loaderStatus.mainClass
+        : installedRecord?.mainClass || 'net.minecraft.client.main.Main';
 
     const userType: 'legacy' | 'msa' = selectedAccount?.accountType === 'MICROSOFT' ? 'msa' : 'legacy';
     const tokenDisplay = selectedAccount
@@ -1120,7 +1184,7 @@ export class WebInstanceStore {
       ? path.resolve(params.minecraftDir, 'libraries')
       : '/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/libraries';
 
-    const effectiveClasspathPreview =
+    const baseClasspathPreview =
       realLibrariesPreview.length > 0
         ? realLibrariesPreview
         : [
@@ -1130,10 +1194,12 @@ export class WebInstanceStore {
             `libraries/org/lwjgl/lwjgl-glfw/${lwjgl.lwjglVersion}/lwjgl-glfw-${lwjgl.lwjglVersion}.jar`,
             `versions/${instance.versionId}/${instance.versionId}.jar`,
           ];
+    const effectiveClasspathPreview = [...loaderLibPaths, ...baseClasspathPreview];
 
     const builtArgs = buildLaunchArguments({
       minecraftDir: params.minecraftDir,
-      versionId: instance.versionId,
+      versionId: launchVersionId,
+      baseMcVersion: instance.versionId,
       mainClassFallback,
       versionTypeFallback: installedRecord?.type || 'release',
       gameDir: instance.gameDir,
@@ -1260,8 +1326,15 @@ export class WebInstanceStore {
                 hasOfficialEntitlement: selectedAccount.hasOfficialEntitlement,
               },
               resolution: { width: instance.width, height: instance.height },
+              modLoader: instance.modLoader,
+              modLoaderVersion: instance.modLoaderVersion,
+              loaderVersionId: loaderStatus.versionId,
+              loaderReady: loaderStatus.readyToLaunch,
+              loaderInstallState: loaderStatus.installState,
+              loaderStatusMessage: loaderStatus.statusMessage,
             }
           : null,
+        loaderStatus,
         process: this.getProcessState(),
         onDeviceTests: getOnDeviceTestChecklist(),
       },
@@ -1280,6 +1353,7 @@ export class WebInstanceStore {
     rendererStore: WebRendererStore;
     versionManager?: WebVersionManager;
     minecraftDir?: string;
+    modIssuesSummary?: { errors: number; warnings: number; firstError?: string | null };
   }): { status: number; body: unknown } {
     const preflight = this.buildPreflight(params);
     if (!preflight.ok) {

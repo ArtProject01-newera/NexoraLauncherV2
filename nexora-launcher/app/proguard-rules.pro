@@ -36,16 +36,8 @@
 -dontwarn javax.management.**
 -dontwarn java.lang.management.**
 
-# Keep kotlinx.serialization serializers & metadata
+# Preserve annotation/generic metadata for reflection and debuggable stack traces
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
--dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
-}
--keep,includedescriptorclasses class com.nexora.launcher.**$$serializer { *; }
--keepclassmembers class com.nexora.launcher.** {
-    *** Companion;
-}
 
 # Preserve crash report stack traces with source file and line numbers
 -keepattributes SourceFile,LineNumberTable

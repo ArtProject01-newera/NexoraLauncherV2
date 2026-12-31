@@ -18,6 +18,7 @@ import type {
   GameInstanceRecord,
   LoaderAvailabilityItem,
   LoaderAvailabilityResponse,
+  LoaderVerificationStatus,
   LoaderVersionEntry,
   ModLoaderId,
 } from '../types';
@@ -175,6 +176,7 @@ export interface VersionLoaderSelectorModalProps {
   onInstalled: (payload: {
     instance: GameInstanceRecord;
     instances: GameInstanceRecord[];
+    loaderStatus?: LoaderVerificationStatus | null;
     vanillaDownloadStarted: boolean;
     fabricApiInstalled: boolean;
     fabricApiError: string | null;
@@ -344,6 +346,7 @@ export function VersionLoaderSelectorModal({
       const data = (await res.json()) as {
         instance?: GameInstanceRecord;
         instances?: GameInstanceRecord[];
+        loaderStatus?: LoaderVerificationStatus | null;
         vanillaDownloadStarted?: boolean;
         fabricApiInstalled?: boolean;
         fabricApiError?: string | null;
@@ -359,6 +362,7 @@ export function VersionLoaderSelectorModal({
       onInstalled({
         instance: data.instance,
         instances: data.instances || [],
+        loaderStatus: data.loaderStatus || null,
         vanillaDownloadStarted: Boolean(data.vanillaDownloadStarted),
         fabricApiInstalled: Boolean(data.fabricApiInstalled),
         fabricApiError: data.fabricApiError || null,
@@ -690,9 +694,9 @@ export function VersionLoaderSelectorModal({
               )}
 
               {safeManualUrl && (
-                <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/35 p-3 text-xs text-emerald-100 space-y-2">
+                <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 p-3 text-xs text-amber-100 space-y-2">
                   <p>
-                    Instance <b>{instanceName}</b> berhasil dibuat. Silakan unduh installer resmi OptiFine melalui tautan di bawah ini:
+                    Instance <b>{instanceName}</b> dibuat, tetapi OptiFine <b>belum aktif</b>. Unduh installer resmi OptiFine lalu pasang manual:
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <a

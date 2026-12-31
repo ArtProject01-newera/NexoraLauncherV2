@@ -10,7 +10,6 @@
 
     <style name="Theme.NexoraLauncher.Fullscreen" parent="Theme.NexoraLauncher">
         <item name="android:windowFullscreen">true</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 
     <style name="Widget.Nexora.NavButton" parent="Widget.Material3.Button.TextButton">

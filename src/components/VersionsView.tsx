@@ -110,6 +110,7 @@ export function VersionsView({
 
   const [manifest, setManifest] = useState<MojangManifestResponse | null>(null);
   const [installedList, setInstalledList] = useState<InstalledVersionRecord[]>([]);
+  const [loaderProfiles, setLoaderProfiles] = useState<Array<{ id: string; inheritsFrom: string; mainClass: string | null; librariesCount: number }>>([]);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
   const [jobs, setJobs] = useState<VersionDownloadJob[]>([]);
   const [verifyResults, setVerifyResults] = useState<Record<string, IntegrityCheckResult>>({});
@@ -131,6 +132,7 @@ export function VersionsView({
       if (!res.ok) return;
       const data = await res.json();
       setInstalledList(Array.isArray(data.installed) ? data.installed : []);
+      setLoaderProfiles(Array.isArray(data.loaderProfiles) ? data.loaderProfiles : []);
       setActiveVersionId(data.activeVersionId || null);
       if (Array.isArray(data.jobs)) setJobs(data.jobs);
     } catch {
@@ -738,6 +740,10 @@ export function VersionsView({
                     </span>
                     <small className="block text-[11px] text-white/70 truncate tabular-nums">
                       {meta.loader}
+                      {(() => {
+                        const linked = loaderProfiles.filter((p) => p.inheritsFrom === item.versionId);
+                        return linked.length > 0 ? ` · +${linked.length} profil loader` : '';
+                      })()}
                       {item.totalBytesOnDisk ? ` · ${formatBytes(item.totalBytesOnDisk)}` : ''}
                       {` · ${item.assetsDownloaded}/${item.assetsTotalInIndex} aset`}
                       {check ? ` · Cek: ${check.validFiles}/${check.checkedFiles} OK` : ''}
@@ -797,31 +803,37 @@ export function VersionsView({
         deviceAbi={deviceAbi}
         installedVersions={installedIds}
         onClose={() => setPickLoaderVersion(null)}
-        onInstalled={({ instance, vanillaDownloadStarted, fabricApiInstalled, manualDownloadUrl }) => {
+        onInstalled={({ instance, loaderStatus, vanillaDownloadStarted, fabricApiInstalled, manualDownloadUrl }) => {
           const loaderLabel =
             instance.modLoader === 'optifine'
               ? 'OptiFine'
               : instance.modLoader === 'neoforge'
               ? 'NeoForge'
               : instance.modLoader.charAt(0).toUpperCase() + instance.modLoader.slice(1);
-          onUpdateVlMeta?.({
-            ...vlMeta,
-            [instance.versionId]: { loader: loaderLabel, dir: activeDir },
-          });
+          const ready = loaderStatus ? loaderStatus.readyToLaunch : instance.modLoader === 'vanilla';
+          if (ready) {
+            onUpdateVlMeta?.({
+              ...vlMeta,
+              [instance.versionId]: { loader: loaderLabel, dir: activeDir },
+            });
+          }
           onSelectActiveInstance?.(instance);
           void loadInstalledAndJobs();
           void onRefreshInstances?.();
           void onRefreshDownloads?.();
           const note = manualDownloadUrl
-            ? 'Silakan unduh installer resmi OptiFine.'
-            : [
-                fabricApiInstalled ? 'Fabric API terpasang' : '',
-                vanillaDownloadStarted ? 'mengunduh file resmi Mojang' : '',
-              ]
-                .filter(Boolean)
-                .join(' · ');
-          flashNotice(note ? `${instance.name} dibuat · ${note}` : `${instance.name} siap digunakan`);
-          onToast?.('ok', note ? `${instance.name} dibuat · ${note}` : `${instance.name} siap digunakan`);
+            ? 'OptiFine belum aktif — unduh installer resmi secara manual.'
+            : !ready && loaderStatus?.statusMessage
+              ? loaderStatus.statusMessage
+              : [
+                  fabricApiInstalled ? 'Fabric API terpasang' : '',
+                  vanillaDownloadStarted ? 'mengunduh file resmi Mojang' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+          const text = note ? `${instance.name} · ${note}` : `${instance.name} siap digunakan`;
+          flashNotice(text);
+          onToast?.(ready ? 'ok' : 'info', text);
         }}
       />
 

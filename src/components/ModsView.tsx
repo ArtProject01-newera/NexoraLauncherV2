@@ -22,9 +22,11 @@ import type {
   GameInstanceRecord,
   InstalledModView,
   LoaderInstallManifest,
+  LoaderVerificationStatus,
   LoaderVersionEntry,
   ModBackupInfo,
   ModCompatibilityReport,
+  ModDiagnosticIssue,
   ModLoaderId,
   RemoteModSearchItem,
   RemoteModVersionItem,
@@ -102,6 +104,7 @@ export function ModsView({
   const [report, setReport] = useState<ModCompatibilityReport | null>(null);
   const [backups, setBackups] = useState<ModBackupInfo[]>([]);
   const [loaderManifest, setLoaderManifest] = useState<LoaderInstallManifest | null>(null);
+  const [loaderStatus, setLoaderStatus] = useState<LoaderVerificationStatus | null>(null);
   const [curseForgeConfigured, setCurseForgeConfigured] = useState<boolean>(false);
 
   const [loaderChoice, setLoaderChoice] = useState<ModLoaderId>('fabric');
@@ -156,12 +159,14 @@ export function ModsView({
         report: ModCompatibilityReport;
         backups: ModBackupInfo[];
         loaderManifest: LoaderInstallManifest | null;
+        loaderStatus?: LoaderVerificationStatus | null;
         curseForgeConfigured: boolean;
       };
       setMods(data.mods);
       setReport(data.report);
       setBackups(data.backups);
       setLoaderManifest(data.loaderManifest || null);
+      setLoaderStatus(data.loaderStatus || data.instance.loaderStatus || null);
       setCurseForgeConfigured(data.curseForgeConfigured);
       setLoaderChoice(data.instance.modLoader);
     } finally {
@@ -230,6 +235,7 @@ export function ModsView({
         instance?: GameInstanceRecord;
         instances?: GameInstanceRecord[];
         loaderManifest?: LoaderInstallManifest;
+        loaderStatus?: LoaderVerificationStatus;
         error?: string;
       };
       if (!res.ok) {
@@ -238,10 +244,14 @@ export function ModsView({
       }
       if (data.instances) setInstances(data.instances);
       if (data.loaderManifest) setLoaderManifest(data.loaderManifest);
+      if (data.loaderStatus) setLoaderStatus(data.loaderStatus);
       await loadInstanceMods(activeInstance.id);
-      const okMsg = `Loader ${loaderChoice}${selectedLoaderVersion && loaderChoice !== 'vanilla' ? ` ${selectedLoaderVersion}` : ''} dipasang (${data.loaderManifest?.librariesCount || 0} library resmi terindeks).`;
-      setBanner({ kind: 'ok', text: okMsg });
-      onToast?.('ok', okMsg);
+      const isReady = data.loaderStatus ? data.loaderStatus.readyToLaunch : true;
+      const statusMsg =
+        data.loaderStatus?.statusMessage ||
+        `Loader ${loaderChoice}${selectedLoaderVersion && loaderChoice !== 'vanilla' ? ` ${selectedLoaderVersion}` : ''} dipasang (${data.loaderManifest?.librariesCount || 0} library resmi terindeks).`;
+      setBanner({ kind: isReady ? 'ok' : 'info', text: statusMsg });
+      onToast?.(isReady ? 'ok' : 'info', statusMsg);
     } finally {
       setBusy(false);
     }
@@ -316,6 +326,7 @@ export function ModsView({
         installed?: InstalledModView;
         mods?: InstalledModView[];
         report?: ModCompatibilityReport;
+        installedModIssues?: ModDiagnosticIssue[];
         error?: string;
       };
       if (!res.ok) {
@@ -324,10 +335,19 @@ export function ModsView({
       }
       if (data.mods) setMods(data.mods);
       if (data.report) setReport(data.report);
-      setBanner({
-        kind: 'ok',
-        text: `Mod "${data.installed?.name || ver.fileName}" dipasang ke folder mods/ instance "${activeInstance.name}".`,
-      });
+      const issues = data.installedModIssues || [];
+      if (issues.length > 0) {
+        const hasErr = issues.some((i) => i.severity === 'error');
+        setBanner({
+          kind: hasErr ? 'error' : 'info',
+          text: `Mod "${data.installed?.name || ver.fileName}" dipasang, tetapi tidak kompatibel / ada catatan: ${issues[0].message}`,
+        });
+      } else {
+        setBanner({
+          kind: 'ok',
+          text: `Mod "${data.installed?.name || ver.fileName}" dipasang ke folder mods/ instance "${activeInstance.name}".`,
+        });
+      }
     } finally {
       setBusy(false);
     }
@@ -352,6 +372,7 @@ export function ModsView({
         imported?: InstalledModView;
         mods?: InstalledModView[];
         report?: ModCompatibilityReport;
+        installedModIssues?: ModDiagnosticIssue[];
         error?: string;
       };
       if (!res.ok) {
@@ -361,10 +382,19 @@ export function ModsView({
       if (data.mods) setMods(data.mods);
       if (data.report) setReport(data.report);
       setSectionTab('installed');
-      setBanner({
-        kind: 'ok',
-        text: `Berhasil mengimpor "${data.imported?.fileName}" (loader: ${data.imported?.loader}).`,
-      });
+      const issues = data.installedModIssues || [];
+      if (issues.length > 0) {
+        const hasErr = issues.some((i) => i.severity === 'error');
+        setBanner({
+          kind: hasErr ? 'error' : 'info',
+          text: `"${data.imported?.fileName}" diimpor, tetapi terdeteksi masalah kompatibilitas: ${issues[0].message}`,
+        });
+      } else {
+        setBanner({
+          kind: 'ok',
+          text: `Berhasil mengimpor "${data.imported?.fileName}" (loader: ${data.imported?.loader}).`,
+        });
+      }
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -483,6 +513,22 @@ export function ModsView({
         m.authors.join(' ').toLowerCase().includes(q)
     );
   }, [mods, installedFilter]);
+
+  const issuesByFile = useMemo(() => {
+    const map = new Map<string, ModDiagnosticIssue[]>();
+    if (!report) return map;
+    for (const issue of [
+      ...report.incompatibleMods,
+      ...report.missingDependencies,
+      ...report.conflicts,
+    ]) {
+      const key = issue.modFile.toLowerCase();
+      const prev = map.get(key) || [];
+      prev.push(issue);
+      map.set(key, prev);
+    }
+    return map;
+  }, [report]);
 
   const activeLoaderMeta = MOD_LOADER_CATALOG.find((l) => l.id === activeInstance?.modLoader);
   const selectedLoaderObj = loaderVersions.find((v) => v.version === selectedLoaderVersion);
@@ -753,17 +799,24 @@ export function ModsView({
               />
             ) : (
               <div className="divide-y divide-white/[0.08]">
-                {filteredMods.map((m) => (
+                {filteredMods.map((m) => {
+                  const modIssues = issuesByFile.get(m.fileName.toLowerCase()) || [];
+                  const hasError = modIssues.some((i) => i.severity === 'error');
+                  return (
                   <div
                     key={m.fileName}
-                    className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                    className={`px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors ${
+                      hasError ? 'bg-red-500/[0.06] hover:bg-red-500/[0.09]' : 'hover:bg-white/[0.03]'
+                    }`}
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <div
                         className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
-                          m.enabled
-                            ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/35 text-[#FFB000]'
-                            : 'bg-white/[0.04] border-white/10 text-[#A5A5AE]'
+                          hasError
+                            ? 'bg-red-500/15 border-red-400/35 text-red-300'
+                            : m.enabled
+                              ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/35 text-[#FFB000]'
+                              : 'bg-white/[0.04] border-white/10 text-[#A5A5AE]'
                         }`}
                       >
                         <Boxes className="w-4 h-4" aria-hidden="true" />
@@ -780,6 +833,11 @@ export function ModsView({
                           <StatusBadge tone={m.enabled ? 'ok' : 'neutral'}>
                             {m.enabled ? 'Aktif' : 'Nonaktif'}
                           </StatusBadge>
+                          {modIssues.length > 0 && (
+                            <StatusBadge tone={hasError ? 'error' : 'warning'} icon={AlertTriangle}>
+                              {hasError ? 'Tidak Kompatibel' : `${modIssues.length} Peringatan`}
+                            </StatusBadge>
+                          )}
                           <span className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                             {m.version || '—'} · {m.loader} · {formatBytes(m.sizeBytes)}
                           </span>
@@ -800,6 +858,25 @@ export function ModsView({
                             {m.dependencies
                               .map((d) => `${d.modId}${d.required ? '' : '?'}`)
                               .join(', ')}
+                          </div>
+                        )}
+                        {modIssues.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            {modIssues.map((issue, idx) => (
+                              <div
+                                key={`${issue.kind}-${idx}`}
+                                className={`text-[11px] flex items-start gap-1.5 ${
+                                  issue.severity === 'error' ? 'text-red-300' : 'text-amber-300'
+                                }`}
+                              >
+                                {issue.severity === 'error' ? (
+                                  <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                ) : (
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                )}
+                                <span>{issue.message}</span>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -828,7 +905,8 @@ export function ModsView({
                       </SecondaryButton>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </PageCard>
@@ -1055,6 +1133,7 @@ export function ModsView({
           <LoaderCardGrid
             selectedLoader={loaderChoice}
             installedLoader={activeInstance?.modLoader || null}
+            installedLoaderState={loaderStatus?.installState ?? activeInstance?.loaderStatus?.installState ?? null}
             mcVersion={activeInstance?.versionId}
             onSelect={setLoaderChoice}
           />
@@ -1123,27 +1202,33 @@ export function ModsView({
                 </div>
               </div>
 
-              {loaderManifest && (
-                <div className="rounded-xl bg-black/35 border border-emerald-500/30 px-3.5 py-2.5 space-y-1 text-[11px] font-mono">
+              {(loaderManifest || loaderStatus) && (
+                <div
+                  className={`rounded-xl bg-black/35 border px-3.5 py-2.5 space-y-1 text-[11px] font-mono ${
+                    loaderStatus?.readyToLaunch
+                      ? 'border-emerald-500/30'
+                      : 'border-amber-500/35'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-emerald-300">
-                      Terunduh: {loaderManifest.installerFile || 'vanilla'} ·{' '}
-                      {formatBytes(loaderManifest.installerSizeBytes)}
-                      {loaderManifest.librariesCount > 0
-                        ? ` · ${loaderManifest.librariesCount} library resmi`
-                        : ''}
+                    <span className={loaderStatus?.readyToLaunch ? 'text-emerald-300' : 'text-amber-300'}>
+                      {loaderStatus?.statusMessage ||
+                        `${loaderManifest?.installerFile || 'vanilla'} · ${formatBytes(loaderManifest?.installerSizeBytes || 0)}`}
                     </span>
-                    {loaderManifest.installerSha256 && (
+                    {loaderManifest?.installerSha256 && (
                       <span className="text-[#A5A5AE]">
                         sha256:{loaderManifest.installerSha256.slice(0, 12)}
                       </span>
                     )}
                   </div>
-                  {loaderManifest.mainClass && (
-                    <div className="text-[#A5A5AE] truncate">
-                      mainClass={loaderManifest.mainClass}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[#A5A5AE]">
+                    {loaderStatus && (
+                      <span>Libs: {loaderStatus.librariesDownloaded}/{loaderStatus.librariesTotal}</span>
+                    )}
+                    {loaderManifest?.mainClass && (
+                      <span className="truncate">mainClass={loaderManifest.mainClass}</span>
+                    )}
+                  </div>
                 </div>
               )}
 

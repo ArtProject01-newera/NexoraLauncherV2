@@ -10,16 +10,16 @@ if(ANDROID_ABI STREQUAL "armeabi-v7a")
     message(STATUS "Configuring nexora_renderer for ARMv7 32-bit (armeabi-v7a)")
     add_compile_options(-marm -mfpu=neon -mfloat-abi=softfp)
     add_compile_definitions(NEXORA_ABI_NAME="armeabi-v7a" NEXORA_POINTER_BITS=32 _FILE_OFFSET_BITS=64)
+    add_link_options(-Wl,-z,max-page-size=16384)
 elseif(ANDROID_ABI STREQUAL "arm64-v8a")
     message(STATUS "Configuring nexora_renderer for ARM64 64-bit (arm64-v8a)")
     add_compile_options(-march=armv8-a)
     add_compile_definitions(NEXORA_ABI_NAME="arm64-v8a" NEXORA_POINTER_BITS=64)
+    # Enforce 16KB ELF LOAD segment alignment for Android 15+ 16KB page-size devices
+    add_link_options(-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 else()
     message(FATAL_ERROR "Unsupported Android ABI for Nexora Launcher: ${ANDROID_ABI}")
 endif()
-
-# Enforce 16KB ELF page-size alignment for Android 15+ compatibility
-add_link_options(-Wl,-z,max-page-size=16384)
 
 add_library(nexora_renderer SHARED
     src/nexora_renderer.cpp

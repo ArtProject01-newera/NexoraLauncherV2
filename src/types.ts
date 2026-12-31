@@ -456,6 +456,7 @@ export interface GameInstanceRecord {
   crashReportsDir: string;
   modLoader: ModLoaderId;
   modLoaderVersion: string | null;
+  loaderStatus?: LoaderVerificationStatus;
   createdAt: string;
   updatedAt: string;
 }
@@ -602,17 +603,60 @@ export interface RemoteModVersionItem {
   }>;
 }
 
+export type LoaderInstallState = 'vanilla' | 'installed' | 'incomplete' | 'manual_required' | 'failed';
+
+export interface LoaderVerificationStatus {
+  loader: ModLoaderId;
+  loaderVersion: string | null;
+  mcVersion: string;
+  installState: LoaderInstallState;
+  readyToLaunch: boolean;
+  versionId: string | null;
+  inheritsFrom: string | null;
+  mainClass: string | null;
+  librariesTotal: number;
+  librariesDownloaded: number;
+  librariesMissing: string[];
+  processorsCount: number;
+  processorsPending: boolean;
+  hasCustomVersionJson: boolean;
+  hasNexoraLoaderJson: boolean;
+  hasInstallerFile: boolean;
+  statusMessage: string;
+  manualDownloadUrl?: string | null;
+  checkedAt: string;
+}
+
+export interface InstalledLoaderProfile {
+  id: string;
+  inheritsFrom: string;
+  mainClass: string | null;
+  librariesCount: number;
+  type: string;
+  jsonPath: string;
+}
+
 export interface LoaderInstallManifest {
   loader: ModLoaderId;
   mcVersion: string;
   loaderVersion: string | null;
+  versionId?: string | null;
+  inheritsFrom?: string | null;
+  installState?: LoaderInstallState;
+  readyToLaunch?: boolean;
   sourceUrl: string | null;
   mainClass: string | null;
   installerFile: string | null;
   installerSizeBytes: number;
   installerSha256: string | null;
   librariesCount: number;
-  librariesSample: Array<{ name: string; url: string }>;
+  librariesDownloaded?: number;
+  librariesMissing?: string[];
+  librariesSample: Array<{ name: string; url: string; path?: string; downloaded?: boolean }>;
+  processorsCount?: number;
+  processorsPending?: boolean;
+  hasCustomVersionJson?: boolean;
+  hasNexoraLoaderJson?: boolean;
   installedAt: string;
   manualDownloadUrl?: string | null;
   note?: string | null;
@@ -749,7 +793,14 @@ export interface LaunchPreflightResponse {
       hasOfficialEntitlement: boolean;
     };
     resolution: { width: number; height: number };
+    modLoader?: ModLoaderId;
+    modLoaderVersion?: string | null;
+    loaderVersionId?: string | null;
+    loaderReady?: boolean;
+    loaderInstallState?: LoaderInstallState;
+    loaderStatusMessage?: string;
   } | null;
+  loaderStatus?: LoaderVerificationStatus;
   process: ProcessStateSnapshot;
   onDeviceTests: OnDeviceTestItem[];
 }

@@ -10,7 +10,12 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
-import type { GameInstanceRecord, LoaderVersionEntry, ModLoaderId } from '../types';
+import type {
+  GameInstanceRecord,
+  LoaderVerificationStatus,
+  LoaderVersionEntry,
+  ModLoaderId,
+} from '../types';
 import {
   EmptyState,
   InlineNotice,
@@ -52,12 +57,28 @@ export function ModLoaderManagerView({
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [releaseFilter, setReleaseFilter] = useState<'all' | 'stable'>('all');
   const [versionQuery, setVersionQuery] = useState('');
+  const [liveStatus, setLiveStatus] = useState<LoaderVerificationStatus | null>(
+    activeInstance?.loaderStatus || null
+  );
+
+  const fetchLoaderStatus = useCallback(async (instanceId: string) => {
+    try {
+      const res = await fetch(`/api/loaders/status/${encodeURIComponent(instanceId)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { loaderStatus?: LoaderVerificationStatus };
+      if (data.loaderStatus) setLiveStatus(data.loaderStatus);
+    } catch {
+      // non-fatal
+    }
+  }, []);
 
   useEffect(() => {
     if (activeInstance) {
       setSelectedLoader(activeInstance.modLoader);
+      setLiveStatus(activeInstance.loaderStatus || null);
+      void fetchLoaderStatus(activeInstance.id);
     }
-  }, [activeInstance?.id]);
+  }, [activeInstance?.id, fetchLoaderStatus]);
 
   useEffect(() => {
     setReleaseFilter('all');
@@ -122,12 +143,16 @@ export function ModLoaderManagerView({
       if (Array.isArray(data.instances)) {
         onInstancesUpdated(data.instances);
       }
+      const nextStatus = data.loaderStatus as LoaderVerificationStatus | undefined;
+      if (nextStatus) setLiveStatus(nextStatus);
+      const isReady = nextStatus ? nextStatus.readyToLaunch : true;
       const msg =
         loader === 'vanilla'
           ? `Instance "${activeInstance.name}" dikembalikan ke Vanilla murni.`
-          : `${loader.toUpperCase()} ${version || ''} terpasang pada "${activeInstance.name}" (${data.loaderManifest?.librariesCount ?? 0} library resmi).`;
-      setNotice({ kind: 'ok', text: msg });
-      onToast?.('ok', msg);
+          : nextStatus?.statusMessage ||
+            `${loader.toUpperCase()} ${version || ''} dipasang pada "${activeInstance.name}".`;
+      setNotice({ kind: isReady ? 'ok' : 'info', text: msg });
+      onToast?.(isReady ? 'ok' : 'info', msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memasang mod loader.';
       setNotice({ kind: 'error', text: msg });
@@ -169,19 +194,33 @@ export function ModLoaderManagerView({
             onSelectInstance={onSelectInstance}
             className="w-full sm:w-auto sm:min-w-[210px] sm:max-w-[250px]"
           />
-          {activeInstance && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#A5A5AE] min-w-0">
-              <span>Aktif:</span>
-              <span className="font-semibold text-[#FFD27A] whitespace-nowrap">
-                {activeLoaderLabel}
-                {activeInstance.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''}
-              </span>
-              <span aria-hidden="true" className="text-white/25">·</span>
-              <span className="font-mono tabular-nums text-white/85 whitespace-nowrap">
-                MC {activeInstance.versionId}
-              </span>
-            </div>
-          )}
+          {activeInstance && (() => {
+            const effectiveState = liveStatus?.installState ?? activeInstance.loaderStatus?.installState;
+            const isVerified =
+              activeInstance.modLoader === 'vanilla' ||
+              effectiveState === 'installed' ||
+              effectiveState === 'vanilla';
+            const stateTag =
+              effectiveState === 'manual_required'
+                ? 'Perlu manual'
+                : effectiveState === 'failed'
+                  ? 'Gagal'
+                  : 'Belum lengkap';
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#A5A5AE] min-w-0">
+                <span>{isVerified ? 'Aktif:' : 'Status:'}</span>
+                <span className={`font-semibold whitespace-nowrap ${isVerified ? 'text-[#FFD27A]' : 'text-amber-300'}`}>
+                  {activeLoaderLabel}
+                  {activeInstance.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''}
+                  {!isVerified ? ` (${stateTag})` : ''}
+                </span>
+                <span aria-hidden="true" className="text-white/25">·</span>
+                <span className="font-mono tabular-nums text-white/85 whitespace-nowrap">
+                  MC {activeInstance.versionId}
+                </span>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -213,9 +252,57 @@ export function ModLoaderManagerView({
       <LoaderCardGrid
         selectedLoader={selectedLoader}
         installedLoader={activeInstance?.modLoader || null}
+        installedLoaderState={liveStatus?.installState ?? activeInstance?.loaderStatus?.installState ?? null}
         mcVersion={activeInstance?.versionId}
         onSelect={setSelectedLoader}
       />
+
+      {activeInstance && liveStatus && liveStatus.loader !== 'vanilla' && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            liveStatus.readyToLaunch
+              ? 'bg-emerald-500/[0.08] border-emerald-400/30 text-emerald-100'
+              : liveStatus.installState === 'failed'
+                ? 'bg-red-500/[0.08] border-red-400/30 text-red-100'
+                : 'bg-amber-500/[0.08] border-amber-400/30 text-amber-100'
+          }`}
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              {liveStatus.readyToLaunch ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+              )}
+              <span>{liveStatus.statusMessage}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono opacity-85">
+              <span>
+                Libs: {liveStatus.librariesDownloaded}/{liveStatus.librariesTotal}
+              </span>
+              {liveStatus.versionId && <span>id: {liveStatus.versionId}</span>}
+              {liveStatus.mainClass && <span className="truncate max-w-xs">mainClass: {liveStatus.mainClass}</span>}
+              <span>version.json: {liveStatus.hasCustomVersionJson ? 'OK' : '—'}</span>
+              <span>nexora-loader.json: {liveStatus.hasNexoraLoaderJson ? 'OK' : '—'}</span>
+              {liveStatus.processorsPending && (
+                <span className="text-amber-200">processor JVM pending ({liveStatus.processorsCount})</span>
+              )}
+            </div>
+          </div>
+          {!liveStatus.readyToLaunch && liveStatus.loaderVersion && liveStatus.installState !== 'manual_required' && (
+            <SecondaryButton
+              size="sm"
+              icon={RefreshCw}
+              loading={installing === `${liveStatus.loader}:${liveStatus.loaderVersion}`}
+              disabled={installing !== null}
+              onClick={() => void handleInstallLoader(liveStatus.loader, liveStatus.loaderVersion)}
+              className="shrink-0"
+            >
+              Pasang Ulang
+            </SecondaryButton>
+          )}
+        </div>
+      )}
 
       {notice && (
         <InlineNotice
@@ -425,6 +512,8 @@ export function ModLoaderManagerView({
               const isCurrent =
                 activeInstance.modLoader === selectedLoader &&
                 activeInstance.modLoaderVersion === ver.version;
+              const isVerifiedInstalled =
+                isCurrent && (liveStatus?.readyToLaunch ?? activeInstance.loaderStatus?.readyToLaunch ?? false);
               const busyKey = `${selectedLoader}:${ver.version}`;
               return (
                 <div
@@ -445,7 +534,9 @@ export function ModLoaderManagerView({
                       {isCurrent && (
                         <>
                           <span aria-hidden="true" className="text-white/25">·</span>
-                          <span className="text-[#FFD27A]">Aktif</span>
+                          <span className={isVerifiedInstalled ? 'text-emerald-300' : 'text-amber-300'}>
+                            {isVerifiedInstalled ? 'Aktif' : 'Belum lengkap'}
+                          </span>
                         </>
                       )}
                     </span>
@@ -465,7 +556,7 @@ export function ModLoaderManagerView({
                         <span className="hidden sm:inline">Sumber</span>
                       </a>
                     )}
-                    {isCurrent ? (
+                    {isVerifiedInstalled ? (
                       <SecondaryButton
                         size="sm"
                         variant="success"
@@ -484,7 +575,7 @@ export function ModLoaderManagerView({
                         onClick={() => void handleInstallLoader(selectedLoader, ver.version)}
                         className="min-w-[96px]"
                       >
-                        {installing === busyKey ? 'Memasang' : 'Install'}
+                        {installing === busyKey ? 'Memasang' : isCurrent ? 'Lengkapi' : 'Install'}
                       </PrimaryButton>
                     )}
                   </div>

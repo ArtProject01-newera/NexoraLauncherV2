@@ -146,17 +146,51 @@ export interface RemoteModVersionItem {
   }>;
 }
 
+export type LoaderInstallState = 'vanilla' | 'installed' | 'incomplete' | 'manual_required' | 'failed';
+
+export interface LoaderVerificationStatus {
+  loader: ModLoaderId;
+  loaderVersion: string | null;
+  mcVersion: string;
+  installState: LoaderInstallState;
+  readyToLaunch: boolean;
+  versionId: string | null;
+  inheritsFrom: string | null;
+  mainClass: string | null;
+  librariesTotal: number;
+  librariesDownloaded: number;
+  librariesMissing: string[];
+  processorsCount: number;
+  processorsPending: boolean;
+  hasCustomVersionJson: boolean;
+  hasNexoraLoaderJson: boolean;
+  hasInstallerFile: boolean;
+  statusMessage: string;
+  manualDownloadUrl?: string | null;
+  checkedAt: string;
+}
+
 export interface LoaderInstallManifest {
   loader: ModLoaderId;
   mcVersion: string;
   loaderVersion: string | null;
+  versionId?: string | null;
+  inheritsFrom?: string | null;
+  installState?: LoaderInstallState;
+  readyToLaunch?: boolean;
   sourceUrl: string | null;
   mainClass: string | null;
   installerFile: string | null;
   installerSizeBytes: number;
   installerSha256: string | null;
   librariesCount: number;
-  librariesSample: Array<{ name: string; url: string }>;
+  librariesDownloaded?: number;
+  librariesMissing?: string[];
+  librariesSample: Array<{ name: string; url: string; path?: string; downloaded?: boolean }>;
+  processorsCount?: number;
+  processorsPending?: boolean;
+  hasCustomVersionJson?: boolean;
+  hasNexoraLoaderJson?: boolean;
   installedAt: string;
   manualDownloadUrl?: string | null;
   note?: string | null;
@@ -423,6 +457,156 @@ export async function scanInstanceMods(inst: GameInstanceRecord): Promise<Instal
   return mods.sort((a, b) => a.fileName.toLowerCase().localeCompare(b.fileName.toLowerCase()));
 }
 
+const FRIENDLY_DEP_NAMES: Record<string, string> = {
+  'fabric-api': 'Fabric API',
+  fabric: 'Fabric API',
+  'fabric-key-binding-api-v1': 'Fabric API',
+  'fabric-resource-loader-v0': 'Fabric API',
+  qsl: 'Quilt Standard Libraries',
+  quilt_standard_libraries: 'Quilt Standard Libraries',
+  'cloth-config': 'Cloth Config',
+  cloth_config: 'Cloth Config',
+  yet_another_config_lib_v3: 'YetAnotherConfigLib',
+  modmenu: 'Mod Menu',
+  sodium: 'Sodium',
+  iris: 'Iris Shaders',
+  geckolib: 'GeckoLib',
+  curios: 'Curios API',
+  architectury: 'Architectury API',
+  kotlinforforge: 'Kotlin for Forge',
+  'fabric-language-kotlin': 'Fabric Language Kotlin',
+};
+
+function parseVersionTuple(raw: string): number[] | null {
+  const cleaned = raw.trim().replace(/^v/i, '').split('-')[0].split('+')[0];
+  if (!cleaned || !/^\d+(?:\.\d+){0,3}$/.test(cleaned)) return null;
+  return cleaned.split('.').map((p) => Number(p));
+}
+
+function compareVersionTuples(a: number[], b: number[]): number {
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av < bv ? -1 : 1;
+  }
+  return 0;
+}
+
+function matchesSingleSemverAtom(atom: string, mc: number[], mcRaw: string): boolean | null {
+  const t = atom.trim();
+  if (!t || t === '*' || t === 'x' || t === 'X') return true;
+  if (/^\d+\.(?:x|X|\*)$/.test(t)) {
+    const maj = Number(t.split('.')[0]);
+    return mc[0] === maj;
+  }
+  if (/^\d+\.\d+\.(?:x|X|\*)$/.test(t)) {
+    const [maj, min] = t.split('.').map(Number);
+    return mc[0] === maj && (mc[1] ?? 0) === min;
+  }
+  const m = /^(>=|<=|>|<|=|\^|~)?\s*(\d+(?:\.\d+){0,3})$/.exec(t);
+  if (!m) {
+    if (t === mcRaw) return true;
+    return null;
+  }
+  const op = m[1] || '=';
+  const target = parseVersionTuple(m[2]);
+  if (!target) return null;
+  const cmp = compareVersionTuples(mc, target);
+  if (op === '=') return cmp === 0;
+  if (op === '>=') return cmp >= 0;
+  if (op === '>') return cmp > 0;
+  if (op === '<=') return cmp <= 0;
+  if (op === '<') return cmp < 0;
+  if (op === '~') {
+    const sameMinor = mc[0] === target[0] && (mc[1] ?? 0) === (target[1] ?? 0);
+    return sameMinor && cmp >= 0;
+  }
+  if (op === '^') {
+    return mc[0] === target[0] && cmp >= 0;
+  }
+  return null;
+}
+
+function matchesMavenRange(range: string, mc: number[]): boolean | null {
+  const trimmed = range.trim();
+  const m = /^([[(])\s*([^,]*)\s*(?:,\s*([^\]\)]*)\s*)?([\])])$/.exec(trimmed);
+  if (!m) return null;
+  const [, open, lowRaw, highRaw, close] = m;
+  const isSingle = highRaw === undefined;
+  if (isSingle) {
+    const exact = parseVersionTuple(lowRaw);
+    if (!exact) return null;
+    if (open === '[' && close === ']') return compareVersionTuples(mc, exact) === 0;
+    return null;
+  }
+  if (lowRaw.trim()) {
+    const low = parseVersionTuple(lowRaw);
+    if (!low) return null;
+    const c = compareVersionTuples(mc, low);
+    if (open === '[' ? c < 0 : c <= 0) return false;
+  }
+  if (highRaw.trim()) {
+    const high = parseVersionTuple(highRaw);
+    if (!high) return null;
+    const c = compareVersionTuples(mc, high);
+    if (close === ']' ? c > 0 : c >= 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether a mod's Minecraft version requirement (Fabric SemVer, Forge/NeoForge Maven range,
+ * or exact version string) matches the instance's Minecraft version.
+ * Returns true (compatible), false (incompatible), or null (cannot be parsed reliably).
+ */
+export function isMcVersionCompatible(requirement: string, mcVersion: string): boolean | null {
+  const req = requirement.trim();
+  if (!req || req === '*' || req === mcVersion.trim()) return true;
+  if (req.startsWith('${')) return null; // unexpanded Gradle placeholder like ${minecraft_version}
+
+  const mc = parseVersionTuple(mcVersion);
+  if (!mc) return req.includes(mcVersion) ? true : null;
+
+  // Maven range syntax used by Forge/NeoForge (supports comma-separated OR unions like "[1.20.1,1.20.4],[1.21,)")
+  if (/^[\[(]/.test(req)) {
+    const segments = req.match(/[\[(][^\[\])]*[\])]/g);
+    if (segments && segments.length > 0) {
+      let sawKnown = false;
+      for (const seg of segments) {
+        const res = matchesMavenRange(seg, mc);
+        if (res === true) return true;
+        if (res === false) sawKnown = true;
+      }
+      return sawKnown ? false : null;
+    }
+  }
+
+  // Fabric/Quilt SemVer syntax (supports || unions and space-separated AND clauses)
+  const orGroups = req.split(/\s*\|\|\s*/).map((s) => s.trim()).filter(Boolean);
+  if (orGroups.length === 0) return null;
+  let sawDeterminate = false;
+  for (const grp of orGroups) {
+    // Keep operator attached to version e.g. ">= 1.21" -> ">=1.21"
+    const normalized = grp.replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1');
+    const atoms = normalized.split(/\s+/).filter(Boolean);
+    let grpMatch = true;
+    let grpKnown = true;
+    for (const atom of atoms) {
+      const r = matchesSingleSemverAtom(atom, mc, mcVersion.trim());
+      if (r === false) {
+        grpMatch = false;
+        sawDeterminate = true;
+        break;
+      }
+      if (r === null) grpKnown = false;
+    }
+    if (grpMatch && grpKnown) return true;
+    if (grpKnown) sawDeterminate = true;
+  }
+  return sawDeterminate ? false : null;
+}
+
 export function analyzeInstanceMods(
   inst: GameInstanceRecord,
   mods: InstalledModView[]
@@ -443,6 +627,16 @@ export function analyzeInstanceMods(
   }
 
   for (const m of enabled) {
+    if (m.loader === 'unknown') {
+      incompatibleMods.push({
+        severity: 'error',
+        kind: 'loader_mismatch',
+        modFile: m.fileName,
+        message: 'Metadata mod tidak ditemukan atau file JAR rusak (tidak ada fabric.mod.json / quilt.mod.json / mods.toml / neoforge.mods.toml / mcmod.info).',
+      });
+      continue;
+    }
+
     const loaderMatch =
       inst.modLoader === 'vanilla' || inst.modLoader === 'optifine'
         ? false
@@ -451,35 +645,35 @@ export function analyzeInstanceMods(
           : m.loader === inst.modLoader;
 
     if (!loaderMatch) {
+      let msg: string;
+      if (inst.modLoader === 'vanilla') {
+        msg = `Instance menggunakan Vanilla, mod '${m.loader}' tidak akan dimuat Minecraft.`;
+      } else if (inst.modLoader === 'optifine') {
+        msg = `Instance menggunakan OptiFine (shader/grafis), mod '${m.loader}' tidak didukung tanpa modloader.`;
+      } else if (inst.modLoader === 'neoforge' && m.loader === 'forge') {
+        msg = `Mod Forge tidak kompatibel langsung dengan instance NeoForge (${inst.versionId}). Gunakan versi mod khusus NeoForge.`;
+      } else if (inst.modLoader === 'forge' && m.loader === 'neoforge') {
+        msg = `Mod NeoForge tidak kompatibel dengan instance Forge (${inst.versionId}). Gunakan versi mod khusus Forge.`;
+      } else {
+        msg = `Loader mod '${m.loader}' tidak cocok dengan instance '${inst.modLoader}'.`;
+      }
       incompatibleMods.push({
         severity: 'error',
         kind: 'loader_mismatch',
         modFile: m.fileName,
-        message:
-          inst.modLoader === 'vanilla'
-            ? `Instance menggunakan Vanilla, mod '${m.loader}' tidak akan dimuat Minecraft.`
-            : inst.modLoader === 'optifine'
-              ? `Instance menggunakan OptiFine (shader/grafis), mod '${m.loader}' tidak didukung tanpa modloader.`
-              : `Loader mod '${m.loader}' tidak cocok dengan instance '${inst.modLoader}'.`,
+        message: msg,
       });
     }
 
     if (m.gameVersionRequirement) {
       const req = m.gameVersionRequirement.trim();
-      if (
-        req &&
-        req !== '*' &&
-        !req.includes(inst.versionId) &&
-        !req.includes('>=') &&
-        !req.includes('<=') &&
-        !req.includes('^') &&
-        !req.includes('~')
-      ) {
+      const compat = isMcVersionCompatible(req, inst.versionId);
+      if (compat === false) {
         incompatibleMods.push({
-          severity: 'warning',
+          severity: 'error',
           kind: 'mc_version_mismatch',
           modFile: m.fileName,
-          message: `Membutuhkan Minecraft '${req}', instance memakai '${inst.versionId}'.`,
+          message: `Tidak kompatibel dengan Minecraft ${inst.versionId} (mod membutuhkan versi '${req}').`,
         });
       }
     }
@@ -488,12 +682,20 @@ export function analyzeInstanceMods(
       if (!dep.required) continue;
       const key = dep.modId.toLowerCase();
       if (builtins.has(key)) continue;
-      if (!idToFiles.has(key)) {
+      // Treat fabric & fabric-api as equivalent aliases in fabric.mod.json
+      const satisfied =
+        idToFiles.has(key) ||
+        (key === 'fabric' && idToFiles.has('fabric-api')) ||
+        (key === 'fabric-api' && idToFiles.has('fabric')) ||
+        (key === 'qsl' && idToFiles.has('quilt_standard_libraries')) ||
+        (key === 'quilt_standard_libraries' && idToFiles.has('qsl'));
+      if (!satisfied) {
+        const friendly = FRIENDLY_DEP_NAMES[key];
         missingDependencies.push({
           severity: 'error',
           kind: 'missing_dependency',
           modFile: m.fileName,
-          message: `Dependency wajib '${dep.modId}' (${dep.versionRequirement}) tidak ditemukan di instance ini.`,
+          message: `Dependency wajib '${friendly ? `${friendly} (${dep.modId})` : dep.modId}' (${dep.versionRequirement}) tidak ditemukan di folder mods/.`,
         });
       }
     }
@@ -841,7 +1043,11 @@ export async function fetchOfficialLoaderVersions(
   }
 
   if (loader === 'neoforge') {
-    const url = 'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge';
+    // Minecraft 1.20.1 uses legacy net.neoforged:forge; 1.20.2+ uses net.neoforged:neoforge
+    const isLegacy1201 = mcVersion === '1.20.1';
+    const url = isLegacy1201
+      ? 'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge'
+      : 'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge';
     assertOfficialHttpsUrl(url);
     const res = await fetch(url, {
       headers: { 'User-Agent': MOD_USER_AGENT },
@@ -850,24 +1056,35 @@ export async function fetchOfficialLoaderVersions(
     if (!res.ok) throw new Error(`NeoForge Maven API HTTP ${res.status}`);
     const data = (await res.json()) as { versions?: string[] };
     const all = data.versions || [];
-    const parts = mcVersion.split('.');
-    const prefix =
-      parts.length >= 2 && parts[0] === '1'
-        ? `${parts[1]}.${parts[2] || '0'}.`
-        : '';
-    const filtered = prefix ? all.filter((v) => v.startsWith(prefix)).slice(-25).reverse() : [];
+    let filtered: string[] = [];
+    if (isLegacy1201) {
+      filtered = all.filter((v) => v.startsWith('1.20.1-')).slice(-25).reverse();
+    } else {
+      const parts = mcVersion.split('.');
+      const prefix =
+        parts.length >= 2 && parts[0] === '1'
+          ? `${parts[1]}.${parts[2] || '0'}.`
+          : '';
+      filtered = prefix ? all.filter((v) => v.startsWith(prefix)).slice(-25).reverse() : [];
+    }
+    const artifact = isLegacy1201 ? 'forge' : 'neoforge';
     const out = {
       loader,
       mcVersion,
       source: 'https://maven.neoforged.net',
       versions: filtered.map((ver) => ({
         version: ver,
-        stable: !ver.includes('beta'),
-        installerUrl: `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(ver)}/neoforge-${encodeURIComponent(ver)}-installer.jar`,
+        stable: !ver.includes('beta') && !ver.includes('alpha'),
+        installerUrl: `https://maven.neoforged.net/releases/net/neoforged/${artifact}/${encodeURIComponent(ver)}/${artifact}-${encodeURIComponent(ver)}-installer.jar`,
         metadataUrl: url,
         sourceHost: 'maven.neoforged.net',
       })),
-      note: filtered.length === 0 ? 'NeoForge belum tersedia untuk versi Minecraft ini.' : undefined,
+      note:
+        filtered.length === 0
+          ? `NeoForge belum tersedia untuk Minecraft ${mcVersion} (mendukung 1.20.1 dan 1.20.2+).`
+          : isLegacy1201
+            ? 'NeoForge 1.20.1 menggunakan artefak resmi net.neoforged:forge.'
+            : undefined,
     };
     setLoaderCache(cacheKey, out);
     return out;
@@ -1442,8 +1659,222 @@ export async function fetchCurseForgeModFiles(
   return { configured: true, versions };
 }
 
+function getNexoraLoaderJsonPath(inst: GameInstanceRecord): string {
+  return path.join(inst.gameDir, 'nexora-loader.json');
+}
+
 function getLoaderManifestPath(inst: GameInstanceRecord): string {
   return path.join(inst.gameDir, 'loaders', 'loader-manifest.json');
+}
+
+function mavenCoordToRelPath(coord: string): string | null {
+  const clean = coord.trim();
+  if (!clean) return null;
+  let ext = 'jar';
+  let main = clean;
+  const atIdx = clean.indexOf('@');
+  if (atIdx > 0) {
+    ext = clean.slice(atIdx + 1).replace(/[^a-zA-Z0-9]/g, '') || 'jar';
+    main = clean.slice(0, atIdx);
+  }
+  const parts = main.split(':');
+  if (parts.length < 3) return null;
+  const [group, artifact, version, classifier] = parts;
+  if (!group || !artifact || !version) return null;
+  const groupPath = group.replace(/\./g, '/');
+  const suffix = classifier ? `-${classifier}` : '';
+  const rel = `${groupPath}/${artifact}/${version}/${artifact}-${version}${suffix}.${ext}`;
+  if (rel.includes('..') || rel.includes('\\') || rel.includes('\0') || path.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+}
+
+function resolveLibraryFile(minecraftDir: string, relPath: string): string | null {
+  const base = path.resolve(minecraftDir, 'libraries');
+  const full = path.resolve(base, relPath);
+  if (!full.startsWith(base + path.sep)) return null;
+  return full;
+}
+
+interface RawProfileLibrary {
+  name?: string;
+  url?: string;
+  sha1?: string;
+  size?: number;
+  downloads?: {
+    artifact?: {
+      path?: string;
+      url?: string;
+      sha1?: string;
+      size?: number;
+    };
+  };
+}
+
+function buildLibraryDownloadUrl(lib: RawProfileLibrary, defaultMavenBase: string): {
+  relPath: string;
+  url: string | null;
+  sha1: string | null;
+  size: number;
+} | null {
+  const artifact = lib.downloads?.artifact;
+  const relPath =
+    (artifact?.path && !artifact.path.includes('..') && !path.isAbsolute(artifact.path)
+      ? artifact.path
+      : null) || (lib.name ? mavenCoordToRelPath(lib.name) : null);
+  if (!relPath) return null;
+
+  if (artifact?.url && artifact.url.trim()) {
+    return {
+      relPath,
+      url: artifact.url.trim(),
+      sha1: artifact.sha1 || null,
+      size: Number(artifact.size || 0),
+    };
+  }
+  if (lib.url && lib.url.trim()) {
+    const base = lib.url.trim().replace(/\/+$/, '');
+    return {
+      relPath,
+      url: `${base}/${relPath}`,
+      sha1: lib.sha1 || null,
+      size: Number(lib.size || 0),
+    };
+  }
+  if (artifact && !artifact.url) {
+    // Generated locally by Forge/NeoForge installer processors (empty URL in official version.json)
+    return { relPath, url: null, sha1: artifact.sha1 || null, size: Number(artifact.size || 0) };
+  }
+  if (defaultMavenBase) {
+    const base = defaultMavenBase.replace(/\/+$/, '');
+    return { relPath, url: `${base}/${relPath}`, sha1: lib.sha1 || null, size: Number(lib.size || 0) };
+  }
+  return { relPath, url: null, sha1: lib.sha1 || null, size: Number(lib.size || 0) };
+}
+
+async function downloadLoaderLibraries(
+  libs: RawProfileLibrary[],
+  minecraftDir: string,
+  defaultMavenBase: string
+): Promise<{
+  total: number;
+  downloaded: number;
+  missing: string[];
+  sample: Array<{ name: string; url: string; path?: string; downloaded?: boolean }>;
+  requiresProcessorGenerated: number;
+}> {
+  const missing: string[] = [];
+  const sample: Array<{ name: string; url: string; path?: string; downloaded?: boolean }> = [];
+  let downloaded = 0;
+  let requiresProcessorGenerated = 0;
+
+  const jobs = libs
+    .map((lib) => {
+      const name = String(lib.name || '').trim();
+      const spec = buildLibraryDownloadUrl(lib, defaultMavenBase);
+      return spec && name ? { name, spec } : null;
+    })
+    .filter((x): x is { name: string; spec: NonNullable<ReturnType<typeof buildLibraryDownloadUrl>> } => Boolean(x));
+
+  const CONCURRENCY = 4;
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < jobs.length) {
+      const idx = cursor++;
+      const { name, spec } = jobs[idx];
+      const dest = resolveLibraryFile(minecraftDir, spec.relPath);
+      if (!dest) {
+        missing.push(name);
+        continue;
+      }
+
+      if (fs.existsSync(dest)) {
+        const st = fs.statSync(dest);
+        if (st.size > 0 && (!spec.size || st.size === spec.size)) {
+          if (!spec.sha1) {
+            downloaded++;
+            if (sample.length < 10) sample.push({ name, url: spec.url || 'local', path: spec.relPath, downloaded: true });
+            continue;
+          }
+          const actualSha = crypto.createHash('sha1').update(fs.readFileSync(dest)).digest('hex');
+          if (actualSha.toLowerCase() === spec.sha1.toLowerCase()) {
+            downloaded++;
+            if (sample.length < 10) sample.push({ name, url: spec.url || 'local', path: spec.relPath, downloaded: true });
+            continue;
+          }
+        }
+      }
+
+      if (!spec.url) {
+        requiresProcessorGenerated++;
+        missing.push(name);
+        if (sample.length < 10) sample.push({ name, url: 'processor-generated', path: spec.relPath, downloaded: false });
+        continue;
+      }
+
+      try {
+        assertOfficialHttpsUrl(spec.url);
+        const res = await fetch(spec.url, {
+          headers: { 'User-Agent': MOD_USER_AGENT },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) {
+          missing.push(name);
+          if (sample.length < 10) sample.push({ name, url: spec.url, path: spec.relPath, downloaded: false });
+          continue;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength === 0 || buf.byteLength > MAX_JAR_BYTES) {
+          missing.push(name);
+          continue;
+        }
+        if (spec.sha1) {
+          const actualSha = crypto.createHash('sha1').update(buf).digest('hex');
+          if (actualSha.toLowerCase() !== spec.sha1.toLowerCase()) {
+            missing.push(name);
+            continue;
+          }
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const tmp = `${dest}.tmp`;
+        fs.writeFileSync(tmp, buf);
+        fs.renameSync(tmp, dest);
+        downloaded++;
+        if (sample.length < 10) sample.push({ name, url: spec.url, path: spec.relPath, downloaded: true });
+      } catch {
+        missing.push(name);
+        if (sample.length < 10) sample.push({ name, url: spec.url, path: spec.relPath, downloaded: false });
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, jobs.length)) }, () => worker()));
+
+  return {
+    total: jobs.length,
+    downloaded,
+    missing,
+    sample,
+    requiresProcessorGenerated,
+  };
+}
+
+function writeSafeVersionProfileJson(minecraftDir: string, versionId: string, profileObj: unknown): string {
+  const safeId = versionId.trim();
+  if (!/^[a-zA-Z0-9._+-]{1,96}$/.test(safeId) || safeId.includes('..')) {
+    throw new Error(`ID versi loader tidak valid: ${versionId}`);
+  }
+  const base = path.resolve(minecraftDir, 'versions');
+  const dir = path.resolve(base, safeId);
+  if (!dir.startsWith(base + path.sep)) {
+    throw new Error('Lokasi version JSON loader ditolak.');
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, `${safeId}.json`);
+  fs.writeFileSync(filePath, JSON.stringify(profileObj, null, 2), 'utf8');
+  return filePath;
 }
 
 export function readLoaderInstallManifest(inst: GameInstanceRecord): LoaderInstallManifest | null {
@@ -1456,27 +1887,213 @@ export function readLoaderInstallManifest(inst: GameInstanceRecord): LoaderInsta
   }
 }
 
+export function verifyLoaderInstallation(
+  inst: GameInstanceRecord,
+  minecraftDir?: string
+): LoaderVerificationStatus {
+  const checkedAt = new Date().toISOString();
+  if (inst.modLoader === 'vanilla') {
+    return {
+      loader: 'vanilla',
+      loaderVersion: null,
+      mcVersion: inst.versionId,
+      installState: 'vanilla',
+      readyToLaunch: true,
+      versionId: inst.versionId,
+      inheritsFrom: null,
+      mainClass: 'net.minecraft.client.main.Main',
+      librariesTotal: 0,
+      librariesDownloaded: 0,
+      librariesMissing: [],
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson: false,
+      hasNexoraLoaderJson: false,
+      hasInstallerFile: false,
+      statusMessage: 'Vanilla resmi Mojang aktif.',
+      checkedAt,
+    };
+  }
+
+  const manifest = readLoaderInstallManifest(inst);
+  const nexoraPath = getNexoraLoaderJsonPath(inst);
+  const hasNexoraLoaderJson = fs.existsSync(nexoraPath);
+
+  if (inst.modLoader === 'optifine') {
+    return {
+      loader: 'optifine',
+      loaderVersion: inst.modLoaderVersion || manifest?.loaderVersion || null,
+      mcVersion: inst.versionId,
+      installState: 'manual_required',
+      readyToLaunch: false,
+      versionId: null,
+      inheritsFrom: inst.versionId,
+      mainClass: manifest?.mainClass || 'net.minecraft.launchwrapper.Launch',
+      librariesTotal: 0,
+      librariesDownloaded: 0,
+      librariesMissing: [],
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson: false,
+      hasNexoraLoaderJson,
+      hasInstallerFile: false,
+      statusMessage: 'OptiFine belum terpasang otomatis; unduh installer resmi dari optifine.net.',
+      manualDownloadUrl: manifest?.manualDownloadUrl || null,
+      checkedAt,
+    };
+  }
+
+  if (!manifest || manifest.loader !== inst.modLoader || manifest.mcVersion !== inst.versionId) {
+    return {
+      loader: inst.modLoader,
+      loaderVersion: inst.modLoaderVersion,
+      mcVersion: inst.versionId,
+      installState: 'incomplete',
+      readyToLaunch: false,
+      versionId: null,
+      inheritsFrom: inst.versionId,
+      mainClass: null,
+      librariesTotal: 0,
+      librariesDownloaded: 0,
+      librariesMissing: [],
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson: false,
+      hasNexoraLoaderJson,
+      hasInstallerFile: false,
+      statusMessage: `Instalasi ${inst.modLoader.toUpperCase()} ${inst.modLoaderVersion || ''} belum selesai atau tidak cocok dengan MC ${inst.versionId}.`,
+      checkedAt,
+    };
+  }
+
+  const customId = manifest.versionId || null;
+  let hasCustomVersionJson = false;
+  let librariesTotal = manifest.librariesCount || 0;
+  let librariesDownloaded = manifest.librariesDownloaded ?? 0;
+  const librariesMissing: string[] = [];
+
+  if (minecraftDir && customId && /^[a-zA-Z0-9._+-]{1,96}$/.test(customId) && !customId.includes('..')) {
+    const vJsonPath = path.resolve(minecraftDir, 'versions', customId, `${customId}.json`);
+    if (vJsonPath.startsWith(path.resolve(minecraftDir, 'versions') + path.sep) && fs.existsSync(vJsonPath)) {
+      hasCustomVersionJson = true;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(vJsonPath, 'utf8')) as { libraries?: RawProfileLibrary[] };
+        const libs = Array.isArray(parsed.libraries) ? parsed.libraries : [];
+        if (libs.length > 0) {
+          librariesTotal = libs.length;
+          librariesDownloaded = 0;
+          for (const lib of libs) {
+            const name = String(lib.name || '').trim();
+            const rel =
+              (lib.downloads?.artifact?.path && !lib.downloads.artifact.path.includes('..')
+                ? lib.downloads.artifact.path
+                : null) || (name ? mavenCoordToRelPath(name) : null);
+            if (!rel) continue;
+            const full = resolveLibraryFile(minecraftDir, rel);
+            if (full && fs.existsSync(full) && fs.statSync(full).size > 0) {
+              librariesDownloaded++;
+            } else {
+              librariesMissing.push(name || rel);
+            }
+          }
+        }
+      } catch {
+        hasCustomVersionJson = false;
+      }
+    }
+  } else if (Array.isArray(manifest.librariesMissing)) {
+    librariesMissing.push(...manifest.librariesMissing);
+  }
+
+  const slotDir = path.join(inst.gameDir, 'loaders', `${manifest.loader}-${manifest.loaderVersion || ''}`);
+  const hasInstallerFile = Boolean(manifest.installerFile && fs.existsSync(path.join(slotDir, manifest.installerFile)));
+  const processorsCount = manifest.processorsCount || 0;
+  const processorsPending = Boolean(manifest.processorsPending);
+
+  const readyToLaunch =
+    hasCustomVersionJson &&
+    hasNexoraLoaderJson &&
+    librariesTotal > 0 &&
+    librariesMissing.length === 0 &&
+    !processorsPending;
+
+  let installState: LoaderInstallState = 'installed';
+  let statusMessage = `${manifest.loader.toUpperCase()} ${manifest.loaderVersion || ''} lengkap & siap (${librariesDownloaded}/${librariesTotal} library terverifikasi).`;
+
+  if (!hasCustomVersionJson || !hasNexoraLoaderJson) {
+    installState = 'incomplete';
+    statusMessage = `Konfigurasi instalasi ${manifest.loader.toUpperCase()} ${manifest.loaderVersion || ''} belum lengkap. Klik Install ulang untuk membuat version JSON & nexora-loader.json.`;
+  } else if (processorsPending) {
+    installState = 'incomplete';
+    statusMessage = `Library dasar ${manifest.loader.toUpperCase()} ${manifest.loaderVersion || ''} terunduh (${librariesDownloaded}/${librariesTotal}), tetapi ${processorsCount} installer processor JVM belum dijalankan (memerlukan Android JVM).`;
+  } else if (librariesMissing.length > 0) {
+    installState = 'incomplete';
+    statusMessage = `${librariesMissing.length} dari ${librariesTotal} library ${manifest.loader.toUpperCase()} belum tersedia di disk.`;
+  }
+
+  return {
+    loader: manifest.loader,
+    loaderVersion: manifest.loaderVersion,
+    mcVersion: inst.versionId,
+    installState,
+    readyToLaunch,
+    versionId: customId,
+    inheritsFrom: manifest.inheritsFrom || inst.versionId,
+    mainClass: manifest.mainClass,
+    librariesTotal,
+    librariesDownloaded,
+    librariesMissing,
+    processorsCount,
+    processorsPending,
+    hasCustomVersionJson,
+    hasNexoraLoaderJson,
+    hasInstallerFile,
+    statusMessage,
+    manualDownloadUrl: manifest.manualDownloadUrl || null,
+    checkedAt,
+  };
+}
+
 export async function installOfficialLoaderToInstance(
   inst: GameInstanceRecord,
   loader: ModLoaderId,
-  loaderVersion: string | null
+  loaderVersion: string | null,
+  minecraftDir?: string
 ): Promise<LoaderInstallManifest> {
   const loadersRoot = path.join(inst.gameDir, 'loaders');
   fs.mkdirSync(loadersRoot, { recursive: true });
   const now = new Date().toISOString();
 
   if (loader === 'vanilla') {
+    const nexoraFile = getNexoraLoaderJsonPath(inst);
+    if (fs.existsSync(nexoraFile)) {
+      try {
+        fs.unlinkSync(nexoraFile);
+      } catch {
+        // ignore
+      }
+    }
     const manifest: LoaderInstallManifest = {
       loader: 'vanilla',
       mcVersion: inst.versionId,
       loaderVersion: null,
+      versionId: inst.versionId,
+      inheritsFrom: null,
+      installState: 'vanilla',
+      readyToLaunch: true,
       sourceUrl: 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
       mainClass: 'net.minecraft.client.main.Main',
       installerFile: null,
       installerSizeBytes: 0,
       installerSha256: null,
       librariesCount: 0,
+      librariesDownloaded: 0,
+      librariesMissing: [],
       librariesSample: [],
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson: false,
+      hasNexoraLoaderJson: false,
       installedAt: now,
     };
     fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
@@ -1493,16 +2110,26 @@ export async function installOfficialLoaderToInstance(
       loader: 'optifine',
       mcVersion: inst.versionId,
       loaderVersion: chosen.version,
+      versionId: null,
+      inheritsFrom: inst.versionId,
+      installState: 'manual_required',
+      readyToLaunch: false,
       sourceUrl: chosen.metadataUrl || 'https://optifine.net/downloads',
       mainClass: 'net.minecraft.launchwrapper.Launch',
       installerFile: null,
       installerSizeBytes: 0,
       installerSha256: null,
       librariesCount: 0,
+      librariesDownloaded: 0,
+      librariesMissing: [],
       librariesSample: [],
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson: false,
+      hasNexoraLoaderJson: false,
       installedAt: now,
       manualDownloadUrl: chosen.installerUrl,
-      note: 'OptiFine memerlukan unduhan installer manual melalui halaman resmi optifine.net karena tidak menyediakan API unduhan langsung.',
+      note: 'OptiFine tidak menyediakan API unduhan langsung. Unduh installer resmi secara manual dari optifine.net; status tidak ditandai aktif sebelum installer dipasang.',
     };
     fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
     return manifest;
@@ -1522,48 +2149,118 @@ export async function installOfficialLoaderToInstance(
         : `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(inst.versionId)}/${encodeURIComponent(loaderVersion)}/profile/json`;
     assertOfficialHttpsUrl(profileUrl);
 
-    const res = await fetch(profileUrl, { headers: { 'User-Agent': MOD_USER_AGENT } });
-    if (!res.ok) throw new Error(`Gagal mengunduh profile resmi ${loader} (HTTP ${res.status}).`);
+    const res = await fetch(profileUrl, {
+      headers: { 'User-Agent': MOD_USER_AGENT },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Gagal mengunduh profile resmi ${loader} untuk Minecraft ${inst.versionId} (HTTP ${res.status}).`);
     const raw = await res.text();
     const profile = JSON.parse(raw) as {
+      id?: string;
+      inheritsFrom?: string;
       mainClass?: string;
-      libraries?: Array<{ name: string; url?: string }>;
+      arguments?: { game?: unknown[]; jvm?: unknown[] };
+      libraries?: RawProfileLibrary[];
     };
-    const fileName = `${loader}-${loaderVersion}-profile.json`;
-    const filePath = path.join(slotDir, fileName);
-    const buf = Buffer.from(raw, 'utf8');
-    fs.writeFileSync(filePath, buf);
 
-    const libs = profile.libraries || [];
+    const customId = (profile.id || `${loader}-loader-${loaderVersion}-${inst.versionId}`).trim();
+    const inheritsFrom = (profile.inheritsFrom || inst.versionId).trim();
+    const mainClass =
+      profile.mainClass ||
+      (loader === 'fabric'
+        ? 'net.fabricmc.loader.impl.launch.knot.KnotClient'
+        : 'org.quiltmc.loader.impl.launch.knot.KnotClient');
+
+    const fileName = `${loader}-${loaderVersion}-profile.json`;
+    const buf = Buffer.from(raw, 'utf8');
+    fs.writeFileSync(path.join(slotDir, fileName), buf);
+
+    const libs = Array.isArray(profile.libraries) ? profile.libraries : [];
+    const defaultMaven =
+      loader === 'fabric' ? 'https://maven.fabricmc.net/' : 'https://maven.quiltmc.org/repository/release/';
+
+    // Write inheritsFrom version JSON into minecraftDir/versions/<id>/<id>.json
+    let hasCustomVersionJson = false;
+    let dlResult = {
+      total: libs.length,
+      downloaded: 0,
+      missing: libs.map((l) => String(l.name || 'unknown')),
+      sample: libs.slice(0, 10).map((l) => ({
+        name: String(l.name || ''),
+        url: String(l.url || defaultMaven),
+      })),
+      requiresProcessorGenerated: 0,
+    };
+
+    if (minecraftDir) {
+      writeSafeVersionProfileJson(minecraftDir, customId, profile);
+      hasCustomVersionJson = true;
+      dlResult = await downloadLoaderLibraries(libs, minecraftDir, defaultMaven);
+    }
+
+    // Write nexora-loader.json used by Android JavaModLoaderManager.kt
+    const nexoraProfile = {
+      loader,
+      mcVersion: inst.versionId,
+      loaderVersion,
+      versionId: customId,
+      inheritsFrom,
+      mainClass,
+      arguments: profile.arguments || { game: [], jvm: [] },
+      libraries: libs.map((l) => ({
+        name: l.name,
+        url: l.url || defaultMaven,
+      })),
+      installedAt: now,
+    };
+    fs.writeFileSync(getNexoraLoaderJsonPath(inst), JSON.stringify(nexoraProfile, null, 2), 'utf8');
+
+    const ready = hasCustomVersionJson && dlResult.total > 0 && dlResult.missing.length === 0;
     const manifest: LoaderInstallManifest = {
       loader,
       mcVersion: inst.versionId,
       loaderVersion,
+      versionId: customId,
+      inheritsFrom,
+      installState: ready ? 'installed' : 'incomplete',
+      readyToLaunch: ready,
       sourceUrl: profileUrl,
-      mainClass: profile.mainClass || null,
+      mainClass,
       installerFile: fileName,
       installerSizeBytes: buf.byteLength,
       installerSha256: crypto.createHash('sha256').update(buf).digest('hex'),
-      librariesCount: libs.length,
-      librariesSample: libs.slice(0, 8).map((l) => ({
-        name: l.name,
-        url: l.url || (loader === 'fabric' ? 'https://maven.fabricmc.net/' : 'https://maven.quiltmc.org/repository/release/'),
-      })),
+      librariesCount: dlResult.total,
+      librariesDownloaded: dlResult.downloaded,
+      librariesMissing: dlResult.missing,
+      librariesSample: dlResult.sample,
+      processorsCount: 0,
+      processorsPending: false,
+      hasCustomVersionJson,
+      hasNexoraLoaderJson: true,
       installedAt: now,
+      note: ready
+        ? `${loader === 'fabric' ? 'Fabric' : 'Quilt'} ${loaderVersion} lengkap (${dlResult.downloaded}/${dlResult.total} library resmi terunduh & terhubung ke Version Manager).`
+        : `${dlResult.missing.length} library ${loader} gagal diunduh. Coba pasang ulang saat koneksi stabil.`,
     };
     fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
     return manifest;
   }
 
-  // Forge / NeoForge official installer JAR download
+  // Forge / NeoForge official installer JAR download & profile extraction
+  const isLegacyNeoForge = loader === 'neoforge' && inst.versionId === '1.20.1';
   const installerUrl =
     loader === 'neoforge'
-      ? `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(loaderVersion)}/neoforge-${encodeURIComponent(loaderVersion)}-installer.jar`
+      ? isLegacyNeoForge
+        ? `https://maven.neoforged.net/releases/net/neoforged/forge/${encodeURIComponent(loaderVersion)}/forge-${encodeURIComponent(loaderVersion)}-installer.jar`
+        : `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(loaderVersion)}/neoforge-${encodeURIComponent(loaderVersion)}-installer.jar`
       : `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(loaderVersion)}/forge-${encodeURIComponent(loaderVersion)}-installer.jar`;
   assertOfficialHttpsUrl(installerUrl);
 
   const fileName = `${loader}-${loaderVersion}-installer.jar`;
-  const res = await fetch(installerUrl, { headers: { 'User-Agent': MOD_USER_AGENT } });
+  const res = await fetch(installerUrl, {
+    headers: { 'User-Agent': MOD_USER_AGENT },
+    signal: AbortSignal.timeout(30000),
+  });
   if (!res.ok) throw new Error(`Gagal mengunduh installer resmi ${loader} (HTTP ${res.status}).`);
   const arr = await res.arrayBuffer();
   if (arr.byteLength > MAX_JAR_BYTES) {
@@ -1572,18 +2269,144 @@ export async function installOfficialLoaderToInstance(
   const buf = Buffer.from(arr);
   fs.writeFileSync(path.join(slotDir, fileName), buf);
 
+  // Extract real version.json & install_profile.json from the official installer JAR
+  const zip = await JSZip.loadAsync(buf);
+  const vEntry = zip.file('version.json');
+  const ipEntry = zip.file('install_profile.json');
+
+  let extractedVersion: {
+    id?: string;
+    inheritsFrom?: string;
+    mainClass?: string;
+    minecraftArguments?: string;
+    arguments?: { game?: unknown[]; jvm?: unknown[] };
+    libraries?: RawProfileLibrary[];
+  } | null = null;
+  let processorsCount = 0;
+
+  if (vEntry) {
+    extractedVersion = JSON.parse(await vEntry.async('text'));
+  }
+  if (ipEntry) {
+    const ip = JSON.parse(await ipEntry.async('text')) as {
+      processors?: unknown[];
+      versionInfo?: {
+        id?: string;
+        inheritsFrom?: string;
+        mainClass?: string;
+        minecraftArguments?: string;
+        libraries?: RawProfileLibrary[];
+      };
+    };
+    if (Array.isArray(ip.processors)) processorsCount = ip.processors.length;
+    if (!extractedVersion && ip.versionInfo) {
+      extractedVersion = ip.versionInfo;
+    }
+  }
+
+  if (!extractedVersion) {
+    throw new Error(`Installer resmi ${loader} ${loaderVersion} tidak memuat version.json atau install_profile.json yang valid.`);
+  }
+
+  const customId = (
+    extractedVersion.id ||
+    (loader === 'neoforge' ? `neoforge-${loaderVersion}` : `${inst.versionId}-forge-${loaderVersion}`)
+  ).trim();
+  const inheritsFrom = (extractedVersion.inheritsFrom || inst.versionId).trim();
+  const mainClass =
+    extractedVersion.mainClass ||
+    (loader === 'neoforge'
+      ? 'cpw.mods.bootstraplauncher.BootstrapLauncher'
+      : 'net.minecraftforge.bootstrap.ForgeBootstrap');
+
+  const libs = Array.isArray(extractedVersion.libraries) ? extractedVersion.libraries : [];
+  const defaultMaven =
+    loader === 'neoforge' ? 'https://maven.neoforged.net/releases/' : 'https://maven.minecraftforge.net/';
+
+  // Extract launchTarget if present in arguments.game
+  let launchTarget = '';
+  const gameArgsArr = extractedVersion.arguments?.game;
+  if (Array.isArray(gameArgsArr)) {
+    for (let i = 0; i < gameArgsArr.length - 1; i++) {
+      if (gameArgsArr[i] === '--launchTarget' && typeof gameArgsArr[i + 1] === 'string') {
+        launchTarget = String(gameArgsArr[i + 1]);
+        break;
+      }
+    }
+  }
+
+  // Save extracted version.json in slot dir AND minecraftDir/versions/<customId>/<customId>.json
+  fs.writeFileSync(path.join(slotDir, `${customId}.json`), JSON.stringify(extractedVersion, null, 2), 'utf8');
+
+  let hasCustomVersionJson = false;
+  let dlResult = {
+    total: libs.length,
+    downloaded: 0,
+    missing: libs.map((l) => String(l.name || 'unknown')),
+    sample: [] as Array<{ name: string; url: string; path?: string; downloaded?: boolean }>,
+    requiresProcessorGenerated: 0,
+  };
+
+  if (minecraftDir) {
+    writeSafeVersionProfileJson(minecraftDir, customId, extractedVersion);
+    hasCustomVersionJson = true;
+    dlResult = await downloadLoaderLibraries(libs, minecraftDir, defaultMaven);
+  }
+
+  // Save nexora-loader.json for Android JavaModLoaderManager.kt
+  const nexoraProfile = {
+    loader,
+    mcVersion: inst.versionId,
+    loaderVersion,
+    versionId: customId,
+    inheritsFrom,
+    mainClass,
+    launchTarget: launchTarget || (loader === 'neoforge' ? 'forgeclient' : ''),
+    arguments: extractedVersion.arguments || { game: [], jvm: [] },
+    minecraftArguments: extractedVersion.minecraftArguments || '',
+    libraries: libs.map((l) => ({
+      name: l.name,
+      url: l.downloads?.artifact?.url || l.url || defaultMaven,
+      path: l.downloads?.artifact?.path || (l.name ? mavenCoordToRelPath(l.name) : null),
+    })),
+    processorsCount,
+    processorsPending: processorsCount > 0 || dlResult.requiresProcessorGenerated > 0,
+    installerFile: fileName,
+    installedAt: now,
+  };
+  fs.writeFileSync(getNexoraLoaderJsonPath(inst), JSON.stringify(nexoraProfile, null, 2), 'utf8');
+
+  const processorsPending = processorsCount > 0 || dlResult.requiresProcessorGenerated > 0;
+  const ready = hasCustomVersionJson && dlResult.total > 0 && dlResult.missing.length === 0 && !processorsPending;
+  const label = loader === 'neoforge' ? 'NeoForge' : 'Forge';
+
   const manifest: LoaderInstallManifest = {
     loader,
     mcVersion: inst.versionId,
     loaderVersion,
+    versionId: customId,
+    inheritsFrom,
+    installState: ready ? 'installed' : 'incomplete',
+    readyToLaunch: ready,
     sourceUrl: installerUrl,
-    mainClass: loader === 'neoforge' ? 'cpw.mods.bootstraplauncher.BootstrapLauncher' : 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    mainClass,
     installerFile: fileName,
     installerSizeBytes: buf.byteLength,
     installerSha256: crypto.createHash('sha256').update(buf).digest('hex'),
-    librariesCount: 0,
-    librariesSample: [],
+    librariesCount: dlResult.total,
+    librariesDownloaded: dlResult.downloaded,
+    librariesMissing: dlResult.missing,
+    librariesSample: dlResult.sample,
+    processorsCount,
+    processorsPending,
+    hasCustomVersionJson,
+    hasNexoraLoaderJson: true,
     installedAt: now,
+    note: ready
+      ? `${label} ${loaderVersion} lengkap & siap dijalankan.`
+      : processorsPending
+        ? `${label} ${loaderVersion}: installer, version JSON (${mainClass}), dan ${dlResult.downloaded}/${dlResult.total} library resmi telah diunduh. ${processorsCount} processor Java belum dijalankan (akan dijalankan oleh runtime JVM Android sebelum game boot).`
+        : `${label} ${loaderVersion}: ${dlResult.missing.length} library belum berhasil diunduh.`,
   };
   fs.writeFileSync(getLoaderManifestPath(inst), JSON.stringify(manifest, null, 2), 'utf8');
   return manifest;

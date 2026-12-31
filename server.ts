@@ -56,6 +56,8 @@ import {
   searchCurseForge,
   searchModrinthPaged,
   toggleInstanceMod,
+  verifyLoaderInstallation,
+  type ModCompatibilityReport,
   type ModLoaderId,
 } from './server-mods';
 import {
@@ -813,6 +815,73 @@ async function startServer() {
     }
   });
 
+  const attachLoaderStatus = <T extends ReturnType<typeof instanceStore.list>[number]>(inst: T) => ({
+    ...inst,
+    loaderStatus: verifyLoaderInstallation(inst, MINECRAFT_DIR),
+  });
+
+  const attachLoaderStatusList = (list: ReturnType<typeof instanceStore.list>) => list.map(attachLoaderStatus);
+
+  const collectModIssuesForFile = (report: ModCompatibilityReport, fileName: string) => {
+    const clean = fileName.toLowerCase();
+    return [
+      ...report.incompatibleMods.filter((i) => i.modFile.toLowerCase() === clean),
+      ...report.missingDependencies.filter((i) => i.modFile.toLowerCase() === clean),
+      ...report.conflicts.filter((i) => i.modFile.toLowerCase() === clean),
+    ];
+  };
+
+  const listLocalLoaderProfiles = () => {
+    const versionsDir = path.join(MINECRAFT_DIR, 'versions');
+    if (!fs.existsSync(versionsDir)) return [];
+    const profiles: Array<{
+      id: string;
+      inheritsFrom: string;
+      mainClass: string | null;
+      librariesCount: number;
+      type: string;
+      jsonPath: string;
+    }> = [];
+    try {
+      for (const entry of fs.readdirSync(versionsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const jsonPath = path.join(versionsDir, entry.name, `${entry.name}.json`);
+        if (!fs.existsSync(jsonPath)) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+          if (typeof parsed?.inheritsFrom === 'string' && parsed.inheritsFrom.trim()) {
+            profiles.push({
+              id: typeof parsed.id === 'string' ? parsed.id : entry.name,
+              inheritsFrom: parsed.inheritsFrom.trim(),
+              mainClass: typeof parsed.mainClass === 'string' ? parsed.mainClass : null,
+              librariesCount: Array.isArray(parsed.libraries) ? parsed.libraries.length : 0,
+              type: typeof parsed.type === 'string' ? parsed.type : 'release',
+              jsonPath,
+            });
+          }
+        } catch {
+          // skip corrupt JSON
+        }
+      }
+    } catch {
+      return [];
+    }
+    return profiles;
+  };
+
+  app.get('/api/loaders/status/:instanceId', (req: Request, res: Response) => {
+    try {
+      const inst = resolveInstanceOrThrow(instanceStore, req.params.instanceId);
+      res.json({
+        instanceId: inst.id,
+        loaderStatus: verifyLoaderInstallation(inst, MINECRAFT_DIR),
+        loaderManifest: readLoaderInstallManifest(inst),
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Instance tidak ditemukan.' });
+    }
+  });
+
   app.post('/api/instances/install-with-loader', async (req: Request, res: Response) => {
     const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId.trim() : '';
     const rawLoader = typeof req.body?.loader === 'string' ? req.body.loader.trim().toLowerCase() : 'vanilla';
@@ -884,13 +953,14 @@ async function startServer() {
 
     try {
       const effectiveLoaderVer = loader === 'vanilla' ? null : loaderVersion || null;
-      const manifest = await installOfficialLoaderToInstance(created.instance, loader, effectiveLoaderVer);
+      const manifest = await installOfficialLoaderToInstance(created.instance, loader, effectiveLoaderVer, MINECRAFT_DIR);
       const updated = instanceStore.setLoader(created.instance.id, loader, manifest.loaderVersion || effectiveLoaderVer);
       if (!updated.ok) throw new Error(updated.error);
+      const loaderStatus = verifyLoaderInstallation(updated.instance, MINECRAFT_DIR);
 
       let fabricApiInstalled = false;
       let fabricApiError: string | null = null;
-      if (loader === 'fabric' && installFabricApi) {
+      if (loader === 'fabric' && installFabricApi && loaderStatus.readyToLaunch) {
         try {
           const fapi = await fetchFabricApiDependency(versionId);
           if (fapi.available && fapi.downloadUrl && fapi.fileName) {
@@ -930,20 +1000,30 @@ async function startServer() {
         }
       }
 
+      const downloadTaskStatus = loaderStatus.readyToLaunch
+        ? 'completed'
+        : loaderStatus.installState === 'failed'
+          ? 'failed'
+          : 'paused';
       uiStore.recordDownload({
         title: `${finalName} (${manifest.loaderVersion || 'Mojang'})`,
         source: loader,
         kind: 'loader',
-        progress: 100,
-        status: 'completed',
-        detail: manifest.note || `Instance ${finalName} siap digunakan.`,
+        progress: loaderStatus.readyToLaunch ? 100 : Math.max(10, Math.round((loaderStatus.librariesDownloaded / Math.max(1, loaderStatus.librariesTotal)) * 90)),
+        status: downloadTaskStatus,
+        detail: loaderStatus.statusMessage,
       });
-      uiStore.appendLog('info', 'version-selector', `Instance ${finalName} dibuat (${loader} ${manifest.loaderVersion || ''}).`);
+      uiStore.appendLog(
+        loaderStatus.readyToLaunch ? 'info' : 'warn',
+        'version-selector',
+        `Instance ${finalName} dibuat (${loader} ${manifest.loaderVersion || ''}) — status: ${loaderStatus.installState}.`
+      );
 
       res.status(201).json({
-        instance: updated.instance,
-        instances: instanceStore.list(),
+        instance: { ...updated.instance, loaderStatus },
+        instances: attachLoaderStatusList(instanceStore.list()),
         loaderManifest: manifest,
+        loaderStatus,
         fabricApiInstalled,
         fabricApiError,
         vanillaDownloadStarted,
@@ -969,22 +1049,37 @@ async function startServer() {
     const loader = rawLoader as ModLoaderId;
     try {
       const existing = resolveInstanceOrThrow(instanceStore, req.params.id);
-      const manifest = await installOfficialLoaderToInstance(existing, loader, ver || null);
+      const manifest = await installOfficialLoaderToInstance(existing, loader, ver || null, MINECRAFT_DIR);
       const result = instanceStore.setLoader(req.params.id, loader, manifest.loaderVersion || ver || null);
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      res.json({ instance: result.instance, instances: instanceStore.list(), loaderManifest: manifest });
+      const loaderStatus = verifyLoaderInstallation(result.instance, MINECRAFT_DIR);
+      const downloadTaskStatus = loaderStatus.readyToLaunch
+        ? 'completed'
+        : loaderStatus.installState === 'failed'
+          ? 'failed'
+          : 'paused';
       uiStore.recordDownload({
         title: `Loader ${loader} ${manifest.loaderVersion || ver || ''}`.trim(),
         source: loader,
         kind: 'loader',
-        progress: 100,
-        status: 'completed',
-        detail: manifest.note || `Terpasang pada instance ${existing.name} (MC ${existing.versionId}).`,
+        progress: loaderStatus.readyToLaunch ? 100 : Math.max(10, Math.round((loaderStatus.librariesDownloaded / Math.max(1, loaderStatus.librariesTotal)) * 90)),
+        status: downloadTaskStatus,
+        detail: loaderStatus.statusMessage,
       });
-      uiStore.appendLog('info', 'loader-manager', `Loader ${loader} ${manifest.loaderVersion || ver || ''} dipasang ke ${existing.name}.`);
+      uiStore.appendLog(
+        loaderStatus.readyToLaunch ? 'info' : 'warn',
+        'loader-manager',
+        `Loader ${loader} ${manifest.loaderVersion || ver || ''} pada ${existing.name} — status: ${loaderStatus.installState}.`
+      );
+      res.json({
+        instance: { ...result.instance, loaderStatus },
+        instances: attachLoaderStatusList(instanceStore.list()),
+        loaderManifest: manifest,
+        loaderStatus,
+      });
     } catch (err) {
       uiStore.appendLog('error', 'loader-manager', err instanceof Error ? err.message : 'Gagal memasang loader.');
       res.status(400).json({
@@ -1167,12 +1262,14 @@ async function startServer() {
       const report = analyzeInstanceMods(inst, mods);
       const backups = await listModsBackups(inst);
       const loaderManifest = readLoaderInstallManifest(inst);
+      const loaderStatus = verifyLoaderInstallation(inst, MINECRAFT_DIR);
       res.json({
-        instance: inst,
+        instance: { ...inst, loaderStatus },
         mods,
         report,
         backups,
         loaderManifest,
+        loaderStatus,
         curseForgeConfigured: Boolean(process.env.CURSEFORGE_API_KEY?.trim()),
       });
     } catch (err) {
@@ -1192,12 +1289,14 @@ async function startServer() {
         });
         return;
       }
+      const loaderStatus = verifyLoaderInstallation(inst, MINECRAFT_DIR);
       const downloadUrl = typeof req.body?.downloadUrl === 'string' ? req.body.downloadUrl : '';
       const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName : '';
       const expectedSha1 = typeof req.body?.sha1 === 'string' ? req.body.sha1 : null;
       const installed = await installModFromOfficialUrl(inst, downloadUrl, fileName, expectedSha1);
       const mods = await scanInstanceMods(inst);
       const report = analyzeInstanceMods(inst, mods);
+      const installedModIssues = collectModIssuesForFile(report, installed.fileName || fileName);
       uiStore.recordDownload({
         title: fileName || 'Mod JAR',
         source: downloadUrl.includes('curseforge') ? 'curseforge' : 'modrinth',
@@ -1206,10 +1305,19 @@ async function startServer() {
         bytesDone: installed.sizeBytes,
         bytesTotal: installed.sizeBytes,
         status: 'completed',
-        detail: `Installed to ${inst.name} (${inst.versionId})`,
+        detail:
+          installedModIssues.length > 0
+            ? `Dipasang ke ${inst.name} dengan ${installedModIssues.length} catatan kompatibilitas.`
+            : `Installed to ${inst.name} (${inst.versionId})`,
       });
-      uiStore.appendLog('info', 'mod-manager', `Mod ${fileName} berhasil dipasang ke instance ${inst.name}.`);
-      res.status(201).json({ installed, mods, report });
+      uiStore.appendLog(
+        installedModIssues.some((i) => i.severity === 'error') ? 'warn' : 'info',
+        'mod-manager',
+        installedModIssues.length > 0
+          ? `Mod ${installed.fileName} dipasang ke ${inst.name} tetapi memiliki masalah: ${installedModIssues[0].message}`
+          : `Mod ${installed.fileName} berhasil dipasang ke instance ${inst.name}.`
+      );
+      res.status(201).json({ installed, mods, report, installedModIssues, loaderStatus });
     } catch (err) {
       uiStore.appendLog('error', 'mod-manager', err instanceof Error ? err.message : 'Gagal memasang mod.');
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memasang mod.' });
@@ -1222,12 +1330,14 @@ async function startServer() {
     async (req: Request, res: Response) => {
       try {
         const inst = resolveInstanceOrThrow(instanceStore, req.params.id);
+        const loaderStatus = verifyLoaderInstallation(inst, MINECRAFT_DIR);
         const headerName = typeof req.headers['x-file-name'] === 'string' ? decodeURIComponent(req.headers['x-file-name']) : '';
         const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         const imported = await importJarBufferToInstance(inst, headerName, buf);
         const mods = await scanInstanceMods(inst);
         const report = analyzeInstanceMods(inst, mods);
-        res.status(201).json({ imported, mods, report });
+        const installedModIssues = collectModIssuesForFile(report, imported.fileName || headerName);
+        res.status(201).json({ imported, mods, report, installedModIssues, loaderStatus });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengimpor file .jar.' });
       }
@@ -1857,7 +1967,7 @@ async function startServer() {
   // =========================================================================
 
   app.get('/api/instances', (_req: Request, res: Response) => {
-    res.json({ instances: instanceStore.list() });
+    res.json({ instances: attachLoaderStatusList(instanceStore.list()) });
   });
 
   app.post('/api/instances', (req: Request, res: Response) => {
@@ -1866,7 +1976,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.status(201).json({ instance: result.instance, instances: instanceStore.list() });
+    res.status(201).json({ instance: attachLoaderStatus(result.instance), instances: attachLoaderStatusList(instanceStore.list()) });
   });
 
   app.put('/api/instances/:id', (req: Request, res: Response) => {
@@ -1875,7 +1985,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ instance: result.instance, instances: instanceStore.list() });
+    res.json({ instance: attachLoaderStatus(result.instance), instances: attachLoaderStatusList(instanceStore.list()) });
   });
 
   app.post('/api/instances/:id/duplicate', (req: Request, res: Response) => {
@@ -1885,7 +1995,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.status(201).json({ instance: result.instance, instances: instanceStore.list() });
+    res.status(201).json({ instance: attachLoaderStatus(result.instance), instances: attachLoaderStatusList(instanceStore.list()) });
   });
 
   app.get('/api/instances/:id/summary', (req: Request, res: Response) => {
@@ -1903,11 +2013,32 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ removed: true, instances: instanceStore.list() });
+    res.json({ removed: true, instances: attachLoaderStatusList(instanceStore.list()) });
   });
 
-  app.post('/api/launch/preflight', (req: Request, res: Response) => {
+  const computeModIssuesSummary = async (instanceId: string) => {
+    try {
+      const inst = instanceStore.get(instanceId);
+      if (!inst || inst.modLoader === 'vanilla') return undefined;
+      const mods = await scanInstanceMods(inst);
+      if (mods.length === 0) return undefined;
+      const report = analyzeInstanceMods(inst, mods);
+      const allIssues = [...report.incompatibleMods, ...report.missingDependencies, ...report.conflicts];
+      const errors = allIssues.filter((i) => i.severity === 'error');
+      const warnings = allIssues.filter((i) => i.severity === 'warning');
+      return {
+        errors: errors.length,
+        warnings: warnings.length,
+        firstError: errors[0]?.message || null,
+      };
+    } catch {
+      return undefined;
+    }
+  };
+
+  app.post('/api/launch/preflight', async (req: Request, res: Response) => {
     const instanceId = typeof req.body?.instanceId === 'string' ? req.body.instanceId : '';
+    const modIssuesSummary = await computeModIssuesSummary(instanceId);
     const result = instanceStore.buildPreflight({
       instanceId,
       accountUuid: typeof req.body?.accountUuid === 'string' ? req.body.accountUuid : undefined,
@@ -1920,6 +2051,7 @@ async function startServer() {
       rendererStore,
       versionManager,
       minecraftDir: MINECRAFT_DIR,
+      modIssuesSummary,
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
@@ -1928,8 +2060,9 @@ async function startServer() {
     res.status(result.status).json(result.payload);
   });
 
-  app.post('/api/launch/start', (req: Request, res: Response) => {
+  app.post('/api/launch/start', async (req: Request, res: Response) => {
     const instanceId = typeof req.body?.instanceId === 'string' ? req.body.instanceId : '';
+    const modIssuesSummary = await computeModIssuesSummary(instanceId);
     const outcome = instanceStore.attemptLaunch({
       instanceId,
       accountUuid: typeof req.body?.accountUuid === 'string' ? req.body.accountUuid : undefined,
@@ -1942,6 +2075,7 @@ async function startServer() {
       rendererStore,
       versionManager,
       minecraftDir: MINECRAFT_DIR,
+      modIssuesSummary,
     });
     res.status(outcome.status).json(outcome.body);
     const bodyObj = outcome.body as {
@@ -2868,6 +3002,7 @@ async function startServer() {
   app.get('/api/versions/installed', (_req: Request, res: Response) => {
     res.json({
       installed: versionManager.listInstalled(),
+      loaderProfiles: listLocalLoaderProfiles(),
       activeVersionId: versionManager.getActiveVersionId(),
       jobs: versionManager.listJobs(),
       diskUsage: versionManager.getDiskUsageSummary(),

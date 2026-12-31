@@ -1,5 +1,5 @@
-import { CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
-import type { ModLoaderId } from '../../types';
+import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import type { LoaderInstallState, ModLoaderId } from '../../types';
 
 export interface LoaderMeta {
   id: ModLoaderId;
@@ -43,9 +43,9 @@ export const MOD_LOADER_CATALOG: ReadonlyArray<LoaderMeta> = [
     id: 'neoforge',
     name: 'NeoForge',
     monogram: 'NF',
-    shortRole: 'Fork modern 1.20.2+',
+    shortRole: 'Fork modern 1.20.1+',
     host: 'maven.neoforged.net',
-    desc: 'Fork modern Forge untuk Minecraft 1.20.2+.',
+    desc: 'Fork modern Forge untuk Minecraft 1.20.1+.',
     accentClass: 'bg-orange-500/15 border-orange-400/35 text-orange-200',
   },
   {
@@ -89,10 +89,13 @@ export function getLoaderCompatibility(loader: ModLoaderId, mcVersion?: string):
     return { compatible: true, tone: 'warning', label: 'Cek versi' };
   }
   if (loader === 'neoforge') {
-    if (minor > 20 || (minor === 20 && patch >= 2)) {
+    if (minor > 20 || (minor === 20 && patch >= 1)) {
       return { compatible: true, tone: 'ok', label: 'Kompatibel' };
     }
-    return { compatible: false, tone: 'error', label: 'Butuh 1.20.2+' };
+    return { compatible: false, tone: 'error', label: 'Butuh 1.20.1+' };
+  }
+  if (loader === 'optifine') {
+    return { compatible: true, tone: 'warning', label: 'Manual' };
   }
   if (loader === 'fabric' || loader === 'quilt') {
     if (minor >= 14) {
@@ -112,6 +115,7 @@ export function getLoaderCompatibility(loader: ModLoaderId, mcVersion?: string):
 interface LoaderCardGridProps {
   selectedLoader: ModLoaderId;
   installedLoader?: ModLoaderId | null;
+  installedLoaderState?: LoaderInstallState | null;
   mcVersion?: string;
   onSelect: (loader: ModLoaderId) => void;
 }
@@ -119,6 +123,7 @@ interface LoaderCardGridProps {
 export function LoaderCardGrid({
   selectedLoader,
   installedLoader,
+  installedLoaderState,
   mcVersion,
   onSelect,
 }: LoaderCardGridProps) {
@@ -127,7 +132,14 @@ export function LoaderCardGrid({
       <div className="grid grid-cols-2 @[500px]:grid-cols-3 @[680px]:grid-cols-5 gap-2.5">
         {MOD_LOADER_CATALOG.map((loader) => {
           const isSelected = selectedLoader === loader.id;
-          const isInstalled = installedLoader === loader.id;
+          const isAssigned = installedLoader === loader.id;
+          const isVerifiedActive =
+            isAssigned &&
+            (loader.id === 'vanilla' ||
+              !installedLoaderState ||
+              installedLoaderState === 'installed' ||
+              installedLoaderState === 'vanilla');
+          const isIncomplete = isAssigned && !isVerifiedActive;
           const compat = getLoaderCompatibility(loader.id, mcVersion);
           const CompatIcon =
             compat.tone === 'ok'
@@ -136,13 +148,24 @@ export function LoaderCardGrid({
                 ? ShieldQuestion
                 : ShieldAlert;
 
-          const statusColor = isInstalled
+          const statusColor = isVerifiedActive
             ? 'text-emerald-300'
-            : compat.tone === 'ok'
-              ? 'text-[#B4B4BE]'
-              : compat.tone === 'warning'
-                ? 'text-amber-300'
-                : 'text-red-300';
+            : isIncomplete
+              ? installedLoaderState === 'failed'
+                ? 'text-red-300'
+                : 'text-amber-300'
+              : compat.tone === 'ok'
+                ? 'text-[#B4B4BE]'
+                : compat.tone === 'warning'
+                  ? 'text-amber-300'
+                  : 'text-red-300';
+
+          const incompleteLabel =
+            installedLoaderState === 'manual_required'
+              ? 'Perlu manual'
+              : installedLoaderState === 'failed'
+                ? 'Gagal'
+                : 'Belum lengkap';
 
           return (
             <button
@@ -176,10 +199,15 @@ export function LoaderCardGrid({
               <div
                 className={`flex items-center gap-1.5 pt-2 border-t border-white/[0.08] text-[11px] font-medium whitespace-nowrap overflow-hidden ${statusColor}`}
               >
-                {isInstalled ? (
+                {isVerifiedActive ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
                     <span className="truncate">Aktif</span>
+                  </>
+                ) : isIncomplete ? (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{incompleteLabel}</span>
                   </>
                 ) : (
                   <>

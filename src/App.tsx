@@ -266,8 +266,14 @@ export default function App() {
           body: JSON.stringify({
             instanceId,
             accountUuid: activeAccount?.uuid,
-            rendererId: settings.defaultRendererId,
-            runtimeId: settings.defaultRuntimeId,
+            rendererId:
+              targetInst?.rendererId && targetInst.rendererId !== 'auto'
+                ? targetInst.rendererId
+                : settings.defaultRendererId,
+            runtimeId:
+              targetInst?.runtimeId && targetInst.runtimeId !== 'auto'
+                ? targetInst.runtimeId
+                : settings.defaultRuntimeId,
             profileId: settings.gpuProfileId,
             allowExperimentalJava25: settings.allowExperimentalJava25,
           }),

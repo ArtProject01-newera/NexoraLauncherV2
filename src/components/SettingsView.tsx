@@ -64,7 +64,7 @@ export function SettingsView({
   const [tab, setTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [storage, setStorage] = useState<StorageInfoResponse | null>(null);
   const [storageLoading, setStorageLoading] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -74,11 +74,22 @@ export function SettingsView({
     setDraft(settings);
   }, [settings]);
 
+  const flashNotice = (text: string, kind: 'ok' | 'error' = 'ok') => {
+    setNotice({ kind, text });
+    window.setTimeout(() => setNotice((p) => (p?.text === text ? null : p)), 3400);
+  };
+
   const loadStorage = useCallback(async () => {
     setStorageLoading(true);
     try {
       const res = await fetch('/api/storage-info');
-      if (res.ok) setStorage((await res.json()) as StorageInfoResponse);
+      if (!res.ok) {
+        flashNotice(`Gagal membaca info penyimpanan (HTTP ${res.status}).`, 'error');
+        return;
+      }
+      setStorage((await res.json()) as StorageInfoResponse);
+    } catch {
+      flashNotice('Tidak dapat menghubungi server untuk membaca penyimpanan.', 'error');
     } finally {
       setStorageLoading(false);
     }
@@ -89,7 +100,7 @@ export function SettingsView({
       const res = await fetch('/api/env-check');
       if (res.ok) setEnvInfo((await res.json()) as EnvCheckResponse);
     } catch {
-      // ignore
+      flashNotice('Gagal memeriksa informasi environment host.', 'error');
     }
   }, []);
 
@@ -98,16 +109,18 @@ export function SettingsView({
     if (tab === 'performance' && !envInfo) void loadEnv();
   }, [envInfo, loadEnv, loadStorage, storage, tab]);
 
-  const flashNotice = (msg: string) => {
-    setNotice(msg);
-    window.setTimeout(() => setNotice((p) => (p === msg ? null : p)), 2600);
-  };
-
   const handleSubmit = async () => {
     setSaving(true);
     try {
-      await onSave(draft);
+      const maxCap = draft.deviceAbi === 'armeabi-v7a' ? 1536 : 8192;
+      const safeDraft: LauncherSettings = {
+        ...draft,
+        defaultRamMb: Math.max(256, Math.min(maxCap, Math.round(draft.defaultRamMb || 2048))),
+      };
+      await onSave(safeDraft);
       flashNotice('Pengaturan berhasil disimpan.');
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
     } finally {
       setSaving(false);
     }
@@ -117,15 +130,19 @@ export function SettingsView({
     setClearingCache(true);
     try {
       const res = await fetch('/api/storage-clear-cache', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        flashNotice(
-          data.removedFiles > 0
-            ? `Cache dibersihkan: ${data.removedFiles} file (${formatBytes(data.freedBytes)}).`
-            : 'Tidak ada file cache sementara yang perlu dihapus.'
-        );
-        await loadStorage();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flashNotice(data.error || 'Gagal membersihkan cache.', 'error');
+        return;
       }
+      flashNotice(
+        data.removedFiles > 0
+          ? `Cache dibersihkan: ${data.removedFiles} file (${formatBytes(data.freedBytes)}).`
+          : 'Tidak ada file cache sementara yang perlu dihapus.'
+      );
+      await loadStorage();
+    } catch {
+      flashNotice('Tidak dapat menghubungi server untuk membersihkan cache.', 'error');
     } finally {
       setClearingCache(false);
     }
@@ -156,9 +173,18 @@ export function SettingsView({
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs text-amber-100 inline-flex items-center gap-2 w-full">
-          <CheckCircle2 className="w-4 h-4 text-[#FFB000]" aria-hidden="true" />
-          <span>{notice}</span>
+        <div
+          className={`p-3.5 rounded-xl border text-xs inline-flex items-center gap-2 w-full ${
+            notice.kind === 'error'
+              ? 'bg-red-500/18 border-red-400/35 text-red-100'
+              : 'bg-amber-500/12 border-amber-400/35 text-amber-100'
+          }`}
+        >
+          <CheckCircle2
+            className={`w-4 h-4 shrink-0 ${notice.kind === 'error' ? 'text-red-300' : 'text-[#FFB000]'}`}
+            aria-hidden="true"
+          />
+          <span>{notice.text}</span>
         </div>
       )}
 
@@ -366,12 +392,14 @@ export function SettingsView({
               <span className="text-xs text-[#A5A5AE]">Arsitektur Perangkat (ABI)</span>
               <select
                 value={draft.deviceAbi}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextAbi = e.target.value as 'arm64-v8a' | 'armeabi-v7a';
                   setDraft((p) => ({
                     ...p,
-                    deviceAbi: e.target.value as 'arm64-v8a' | 'armeabi-v7a',
-                  }))
-                }
+                    deviceAbi: nextAbi,
+                    defaultRamMb: nextAbi === 'armeabi-v7a' ? Math.min(p.defaultRamMb, 1536) : p.defaultRamMb,
+                  }));
+                }}
                 className="w-full h-10 px-3 rounded-xl border border-white/15 text-sm text-white"
               >
                 <option value="arm64-v8a">arm64-v8a (64-bit, maks 8192 MB)</option>

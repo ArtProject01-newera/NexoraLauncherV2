@@ -21,16 +21,19 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
   const [jobs, setJobs] = useState<VersionDownloadJob[]>([]);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
       const res = await fetch('/api/versions/jobs');
-      if (res.ok) {
-        const data = await res.json();
-        setJobs(Array.isArray(data.jobs) ? data.jobs : []);
+      if (!res.ok) {
+        setErrorMsg(`Gagal memuat antrean unduhan (HTTP ${res.status}).`);
+        return;
       }
+      const data = await res.json();
+      setJobs(Array.isArray(data.jobs) ? data.jobs : []);
     } catch {
-      // ignore
+      setErrorMsg('Tidak dapat terhubung ke server untuk memuat antrean unduhan.');
     }
   }, []);
 
@@ -38,11 +41,32 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
     void loadJobs();
   }, [loadJobs]);
 
+  const hasActiveJob = jobs.some((j) =>
+    ['queued', 'downloading', 'verifying', 'installing'].includes(j.state)
+  );
+
+  useEffect(() => {
+    if (!hasActiveJob) return;
+    const timer = window.setInterval(() => {
+      void loadJobs();
+      void onRefresh();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveJob, loadJobs, onRefresh]);
+
   const handleJobAction = async (jobId: string, action: 'pause' | 'resume' | 'cancel') => {
     setBusy(true);
+    setErrorMsg(null);
     try {
-      await fetch(`/api/versions/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' });
+      const res = await fetch(`/api/versions/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || `Gagal menjalankan aksi '${action}' (HTTP ${res.status}).`);
+        return;
+      }
       await Promise.all([loadJobs(), onRefresh()]);
+    } catch {
+      setErrorMsg(`Gagal menghubungi server saat melakukan '${action}'.`);
     } finally {
       setBusy(false);
     }
@@ -50,9 +74,17 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
 
   const handleClearCompleted = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
-      await fetch('/api/downloads/completed', { method: 'DELETE' });
+      const res = await fetch('/api/downloads/completed', { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Gagal membersihkan riwayat unduhan.');
+        return;
+      }
       await onRefresh();
+    } catch {
+      setErrorMsg('Gagal menghubungi server saat membersihkan riwayat unduhan.');
     } finally {
       setBusy(false);
     }
@@ -60,13 +92,25 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
 
   const handleRemove = async (id: string) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
-      await fetch(`/api/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Gagal menghapus item unduhan.');
+        return;
+      }
       await onRefresh();
+    } catch {
+      setErrorMsg('Gagal menghubungi server saat menghapus item unduhan.');
     } finally {
       setBusy(false);
     }
   };
+
+  const hasClearable = downloads.some(
+    (d) => d.status === 'completed' || d.status === 'failed' || d.status === 'cancelled'
+  );
 
   const filteredTasks = downloads.filter((item) => {
     if (filter === 'all') return true;
@@ -106,7 +150,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
           <button
             type="button"
             onClick={handleClearCompleted}
-            disabled={busy || downloads.length === 0}
+            disabled={busy || !hasClearable}
             className="h-9 px-3.5 rounded-xl text-xs font-medium bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 text-red-100 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -114,6 +158,19 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-red-500/18 border border-red-400/35 text-xs text-red-100 flex items-center justify-between gap-2">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-red-200 hover:text-white font-semibold cursor-pointer px-1.5"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {/* Filter Tabs */}
       <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/30 border border-white/10">

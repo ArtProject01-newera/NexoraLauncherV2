@@ -20,6 +20,11 @@ if (invalidAbis.isNotEmpty()) {
 
 // Pure Java Engine (Kotlin/Java + Android APIs + JNI libnexora_renderer.so for OpenGL ES & JVM host).
 
+val nexoraVersionCode = 100
+val nexoraVersionName = "1.0.0"
+val signReleaseWithDebugKey = (project.findProperty("nexoraSignReleaseWithDebugKey") as String?)
+    ?.toBooleanStrictOrNull() == true
+
 val abiVersionCodes = mapOf(
     "armeabi-v7a" to 1000,
     "arm64-v8a" to 2000,
@@ -34,8 +39,8 @@ android {
         applicationId = "com.nexora.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.0.0"
+        versionCode = nexoraVersionCode
+        versionName = nexoraVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -105,7 +110,7 @@ android {
             buildConfigField("boolean", "NEXORA_DEBUG", "true")
             buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
             buildConfigField("boolean", "NEXORA_FIRST_DOWNLOAD_ONLY", "true")
-            buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
+            buildConfigField("int", "NEXORA_BUILD_NUMBER", "$nexoraVersionCode")
         }
         release {
             isDebuggable = false
@@ -114,8 +119,14 @@ android {
             buildConfigField("boolean", "NEXORA_DEBUG", "false")
             buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
             buildConfigField("boolean", "NEXORA_FIRST_DOWNLOAD_ONLY", "true")
-            buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
-            signingConfigs.findByName("release")?.let { signingConfig = it }
+            buildConfigField("int", "NEXORA_BUILD_NUMBER", "$nexoraVersionCode")
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            } else if (signReleaseWithDebugKey) {
+                logger.warn("NEXORA: Signing release APK with debug keystore (-PnexoraSignReleaseWithDebugKey=true). Use only for local testing!")
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -160,8 +171,11 @@ android {
             excludes += listOf(
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
+                "META-INF/DEPENDENCIES",
                 "META-INF/AL2.0",
-                "META-INF/LGPL2.1"
+                "META-INF/ASL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/INDEX.LIST"
             )
         }
     }
@@ -205,12 +219,8 @@ dependencies {
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.recyclerview)
-    implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.serialization.json)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
 

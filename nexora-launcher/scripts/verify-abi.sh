@@ -160,11 +160,26 @@ for name in apks:
         emit("  - OpenJDK runtime       : NOT bundled in APK (fetched per-ABI via First Download)", report_lines)
     emit("  - Minecraft game data   : NOT bundled in APK (fetched via First Download)", report_lines)
 
+    with open(path, "rb") as fh:
+        raw_tail = fh.read()
+        has_v2_v3_sig = b"APK Sig Block 42" in raw_tail
+
+    with zipfile.ZipFile(path, "r") as zf:
+        has_v1_sig = any(
+            n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC"))
+            for n in zf.namelist()
+        )
+    if has_v2_v3_sig or has_v1_sig:
+        sig_label = f"SIGNED ({'v2/v3' if has_v2_v3_sig else ''}{' + ' if has_v2_v3_sig and has_v1_sig else ''}{'v1' if has_v1_sig else ''})"
+    else:
+        sig_label = "UNSIGNED (cannot install on Android without signing)"
+
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     digest = h.hexdigest()
+    emit(f"APK Signature        : {sig_label}", report_lines)
     emit(f"SHA-256              : {digest}", report_lines)
     emit(f"ABI Verification     : PASS (strict {expected_abi}, zero {forbidden_abi} contamination)", report_lines)
     emit("", report_lines)

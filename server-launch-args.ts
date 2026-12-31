@@ -17,6 +17,7 @@ export interface MemoryAllocationInfo {
 export interface LaunchArgBuildInput {
   minecraftDir?: string;
   versionId: string;
+  baseMcVersion?: string;
   mainClassFallback: string;
   versionTypeFallback: string;
   gameDir: string;
@@ -158,7 +159,26 @@ export function loadAndMergeLocalVersionJson(
     if (raw.downloads?.client) merged.downloads = raw.downloads;
     if (raw.logging?.client?.file) merged.logging = raw.logging;
 
-    merged.libraries = [...(parentMeta.libraries || []), ...(raw.libraries || [])];
+    const getLibKey = (lib: NonNullable<VersionMetaShape['libraries']>[number]): string | null => {
+      if (typeof lib?.name !== 'string') return null;
+      const parts = lib.name.split(':');
+      if (parts.length < 3) return lib.name;
+      // Key by group:artifact[:classifier] so child/loader overrides parent version
+      const classifier = parts.length >= 4 ? parts[3] : '';
+      return `${parts[0]}:${parts[1]}:${classifier}`;
+    };
+    const mergedLibs: NonNullable<VersionMetaShape['libraries']> = [];
+    const libIndexByKey = new Map<string, number>();
+    for (const lib of [...(parentMeta.libraries || []), ...(raw.libraries || [])]) {
+      const key = getLibKey(lib);
+      if (key && libIndexByKey.has(key)) {
+        mergedLibs[libIndexByKey.get(key)!] = lib;
+      } else {
+        if (key) libIndexByKey.set(key, mergedLibs.length);
+        mergedLibs.push(lib);
+      }
+    }
+    merged.libraries = mergedLibs;
     if (parentMeta.arguments || raw.arguments) {
       merged.arguments = {
         game: [...(parentMeta.arguments?.game || []), ...(raw.arguments?.game || [])],
@@ -419,10 +439,30 @@ function normalizeJvmArgs(
     ) {
       continue;
     }
+    // Trim accidental leading/trailing whitespace in loader JVM properties like "-DFabricMcEmu= net.minecraft.client.main.Main "
+    if (token.startsWith('-D') && token.includes('=')) {
+      const eqIdx = token.indexOf('=');
+      const key = token.slice(0, eqIdx);
+      const val = token.slice(eqIdx + 1).trim();
+      out.push(`${key}=${val}`);
+      continue;
+    }
     out.push(token);
   }
   return out;
 }
+
+const TWO_TOKEN_JVM_FLAGS = new Set([
+  '--add-opens',
+  '--add-exports',
+  '--add-modules',
+  '--add-reads',
+  '-p',
+  '--module-path',
+  '--patch-module',
+  '--upgrade-module-path',
+  '--limit-modules',
+]);
 
 function deduplicateJvmArgs(rawArgs: string[], allocatedMaxMb: number, minMb: number): string[] {
   const singletonPrefixes = [
@@ -439,13 +479,29 @@ function deduplicateJvmArgs(rawArgs: string[], allocatedMaxMb: number, minMb: nu
   ];
   const lastByKey = new Map<string, string>();
   const other: string[] = [];
+  const seenSingletons = new Set<string>();
+  const seenPairs = new Set<string>();
 
-  for (const arg of rawArgs) {
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i];
     if (!arg) continue;
     const matched = singletonPrefixes.find((p) => arg.startsWith(p));
     if (matched) {
       lastByKey.set(matched, arg);
-    } else if (!other.includes(arg)) {
+      continue;
+    }
+    if (TWO_TOKEN_JVM_FLAGS.has(arg) && i + 1 < rawArgs.length) {
+      const nextVal = rawArgs[i + 1];
+      const pairKey = `${arg}\u0000${nextVal}`;
+      if (!seenPairs.has(pairKey)) {
+        seenPairs.add(pairKey);
+        other.push(arg, nextVal);
+      }
+      i += 1;
+      continue;
+    }
+    if (!seenSingletons.has(arg)) {
+      seenSingletons.add(arg);
       other.push(arg);
     }
   }
@@ -580,6 +636,10 @@ export function buildLaunchArguments(input: LaunchArgBuildInput): BuiltLaunchArg
   const classpathStr = dedupedCp.join(':');
   const uuidNoHyphen = safeUuid.replace(/-/g, '');
 
+  const resolvedBaseMc =
+    input.baseMcVersion?.trim() ||
+    (inheritsFromChain.length > 0 ? inheritsFromChain[inheritsFromChain.length - 1] : input.versionId);
+
   const placeholders: Record<string, string> = {
     auth_player_name: safeUsername,
     version_name: input.versionId,
@@ -603,7 +663,7 @@ export function buildLaunchArguments(input: LaunchArgBuildInput): BuiltLaunchArg
     library_directory: input.librariesDir,
     resolution_width: String(safeWidth),
     resolution_height: String(safeHeight),
-    primary_jar: `versions/${input.versionId}/${input.versionId}.jar`,
+    primary_jar: `versions/${resolvedBaseMc}/${resolvedBaseMc}.jar`,
     arch: archBits,
     quickPlayPath: '',
     quickPlaySingleplayer: '',

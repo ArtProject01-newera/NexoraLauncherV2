@@ -874,9 +874,25 @@ export function HomeDashboard({
     ? previewMatchesInstalled.name
     : `Java ${previewVersion}`;
 
-  const activeVersionSubtitle = previewMatchesInstalled
-    ? `Ukuran ± ${estimateSizeMb(previewMatchesInstalled.versionId)} MB`
-    : `Ukuran ± ${estimateSizeMb(previewVersion)} MB`;
+  const activeVersionSubtitle = (() => {
+    if (!previewMatchesInstalled) return `Ukuran ± ${estimateSizeMb(previewVersion)} MB`;
+    const l = previewMatchesInstalled.modLoader;
+    const lLabel =
+      l === 'optifine'
+        ? 'OptiFine'
+        : l === 'neoforge'
+          ? 'NeoForge'
+          : l.charAt(0).toUpperCase() + l.slice(1);
+    const verSuffix = previewMatchesInstalled.modLoaderVersion ? ` ${previewMatchesInstalled.modLoaderVersion}` : '';
+    const ls = previewMatchesInstalled.loaderStatus;
+    const stateSuffix =
+      l !== 'vanilla' && ls && !ls.readyToLaunch
+        ? ls.installState === 'manual_required'
+          ? ' · Perlu manual'
+          : ' · Belum lengkap'
+        : '';
+    return `${lLabel}${verSuffix}${stateSuffix} · MC ${previewMatchesInstalled.versionId}`;
+  })();
 
   const chipUsername = activeAccount?.username || 'Belum Login';
   const chipInitial = (chipUsername.trim()[0] || 'N').toUpperCase();

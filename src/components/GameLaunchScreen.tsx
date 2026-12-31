@@ -24,6 +24,7 @@ import type {
   LaunchErrorCategory,
   LauncherSettings,
   LaunchStepItem,
+  NexoraPageId,
 } from '../types';
 
 export interface LaunchScreenStatus {
@@ -49,6 +50,7 @@ interface GameLaunchScreenProps {
   onReturnToLauncher: () => void;
   onOpenLogs: () => void;
   onOpenVersions?: () => void;
+  onNavigatePage?: (page: NexoraPageId) => void;
 }
 
 const DEFAULT_STEPS: LaunchStepItem[] = [
@@ -74,6 +76,7 @@ export function GameLaunchScreen({
   onReturnToLauncher,
   onOpenLogs,
   onOpenVersions,
+  onNavigatePage,
 }: GameLaunchScreenProps) {
   const [showOverlay, setShowOverlay] = useState(settings.showTouchOverlayDefault);
   const [overlayOpacity, setOverlayOpacity] = useState(settings.overlayOpacityDefault);
@@ -173,23 +176,23 @@ export function GameLaunchScreen({
       />
 
       {/* Minimal Top Bar */}
-      <div className="absolute top-3 left-3 right-3 z-40 flex items-center justify-between gap-3 pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/70 backdrop-blur-xl border border-white/10">
+      <div className="absolute top-2.5 left-2.5 right-2.5 z-40 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/70 backdrop-blur-xl border border-white/10 min-w-0 max-w-full">
           <button
             type="button"
             onClick={onReturnToLauncher}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-1.5 py-1"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-1 py-0.5 shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             Launcher
           </button>
-          <span className="h-4 w-px bg-white/15" aria-hidden="true" />
-          <span className="text-xs text-white font-medium truncate max-w-[220px]">
+          <span className="h-4 w-px bg-white/15 shrink-0" aria-hidden="true" />
+          <span className="text-xs text-white font-medium truncate max-w-[160px] sm:max-w-[260px]">
             {instance ? `${instance.name} · MC ${instance.versionId}` : 'Game Launch Engine'}
           </span>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/70 backdrop-blur-xl border border-white/10">
+        <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/70 backdrop-blur-xl border border-white/10">
           {isGameRunning && (
             <>
               <button
@@ -439,6 +442,42 @@ export function GameLaunchScreen({
                   >
                     <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     Version Manager
+                  </button>
+                )}
+                {onNavigatePage && launchStatus?.errorCategory === 'AUTH_ERROR' && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage('login')}
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 cursor-pointer"
+                  >
+                    Account Manager
+                  </button>
+                )}
+                {onNavigatePage && launchStatus?.errorCategory === 'JAVA_RUNTIME_ERROR' && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage('runtimes')}
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 cursor-pointer"
+                  >
+                    Runtime Manager
+                  </button>
+                )}
+                {onNavigatePage && launchStatus?.errorCategory === 'OPENGL_INIT_ERROR' && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage('renderers')}
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 cursor-pointer"
+                  >
+                    Renderer Settings
+                  </button>
+                )}
+                {onNavigatePage && launchStatus?.errorCategory === 'MISSING_LIBRARIES' && instance && instance.modLoader !== 'vanilla' && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage('mod-loaders')}
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 cursor-pointer"
+                  >
+                    Mod Loader
                   </button>
                 )}
               </div>

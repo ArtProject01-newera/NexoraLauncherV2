@@ -7,12 +7,15 @@
         <!-- Excludes minecraft and all subdirectories including minecraft/assets and minecraft/libraries -->
         <exclude domain="file" path="minecraft" />
         <exclude domain="file" path="logs" />
+        <!-- Encrypted with device-bound Android KeyStore key; cannot be restored across devices -->
+        <exclude domain="file" path="accounts/microsoft_token_vault.enc" />
 
         <!-- StorageManager prefers getExternalFilesDir(null) with fallback to filesDir -->
         <include domain="external" path="." />
         <exclude domain="external" path="runtime" />
         <exclude domain="external" path="minecraft" />
         <exclude domain="external" path="logs" />
+        <exclude domain="external" path="accounts/microsoft_token_vault.enc" />
 
         <include domain="sharedpref" path="." />
     </cloud-backup>
@@ -22,11 +25,13 @@
         <exclude domain="file" path="runtime" />
         <exclude domain="file" path="minecraft" />
         <exclude domain="file" path="logs" />
+        <exclude domain="file" path="accounts/microsoft_token_vault.enc" />
 
         <include domain="external" path="." />
         <exclude domain="external" path="runtime" />
         <exclude domain="external" path="minecraft" />
         <exclude domain="external" path="logs" />
+        <exclude domain="external" path="accounts/microsoft_token_vault.enc" />
 
         <include domain="sharedpref" path="." />
     </device-transfer>
