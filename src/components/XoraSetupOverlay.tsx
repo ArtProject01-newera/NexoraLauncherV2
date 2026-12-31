@@ -7,6 +7,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 
@@ -38,6 +39,8 @@ export interface SetupComponentView {
   progressPct: number;
   speedBytesPerSec: number;
   etaSeconds: number | null;
+  activeConnections?: number;
+  retryCount?: number;
   sourceLabel: string;
   fileCount: number;
   installedPath: string | null;
@@ -49,10 +52,12 @@ export interface SetupComponentView {
   nativeLibsOk?: number | null;
   nativeLibsTotal?: number | null;
   missingNativeLibs?: string[];
+  dtNeededLibs?: string[];
   testMode?: 'android-jvm' | 'elf-bionic' | null;
   testPassed?: boolean | null;
   runtimeConfigPath?: string | null;
   runtimeTestNote: string | null;
+  canDelete?: boolean;
   error: string | null;
   updatedAt: string | null;
 }
@@ -262,6 +267,21 @@ export function XoraSetupOverlay({
     }
   };
 
+  const handleDeleteRuntime = async (componentId: string) => {
+    setRequestError(null);
+    try {
+      const res = await fetch(
+        `/api/setup/runtime/${encodeURIComponent(componentId)}?abi=${encodeURIComponent(abi)}&mcVersion=${encodeURIComponent(mcVersion)}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      setSnapshot(data as SetupSnapshot);
+    } catch (err) {
+      setRequestError(err instanceof Error ? err.message : 'Gagal menghapus runtime Java.');
+    }
+  };
+
   const handleInstallAll = async () => {
     setRequestError(null);
     try {
@@ -406,6 +426,17 @@ export function XoraSetupOverlay({
                             <span>Tes</span>
                           </button>
                         )}
+                        {comp.canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRuntime(comp.id)}
+                            className="h-6 px-1.5 rounded-lg bg-white/10 hover:bg-red-500/40 border border-white/15 text-[9.5px] font-semibold text-white/85 inline-flex items-center cursor-pointer transition-colors"
+                            title={`Hapus ${comp.name} (${abi})`}
+                            aria-label={`Hapus ${comp.name} (${abi})`}
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        )}
                         <CheckCircle2 className="w-4 h-4 text-[#ffd27a]" aria-hidden="true" />
                       </>
                     ) : (
@@ -456,6 +487,8 @@ export function XoraSetupOverlay({
                           `${formatBytes(comp.downloadedBytes)} / ${formatBytes(comp.totalBytes)}`,
                           formatSpeed(comp.speedBytesPerSec),
                           formatEta(comp.etaSeconds),
+                          comp.activeConnections && comp.activeConnections > 1 ? `${comp.activeConnections}x` : '',
+                          comp.retryCount && comp.retryCount > 0 ? `retry ${comp.retryCount}` : '',
                         ]
                           .filter(Boolean)
                           .join(' · ')

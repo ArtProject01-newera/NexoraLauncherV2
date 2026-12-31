@@ -61,16 +61,63 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         }
     }
 
-    fun inspectRuntime(runtimeId: String, targetAbi: String = primaryAbi()): JavaRuntimeSpec {
-        val major = when (runtimeId) {
-            "internal-8" -> 8
-            "internal-17" -> 17
-            "internal-25" -> 25
-            else -> 21
+    fun runtimeBaseDir(runtimeId: String, targetAbi: String = primaryAbi()): File {
+        val major = majorForRuntimeId(runtimeId)
+        val perAbiDir = File(runtimeRootDir, "java$major/$targetAbi")
+        if (perAbiDir.isDirectory && findFileRecursive(perAbiDir, "libjvm.so", 6) != null) {
+            return perAbiDir
         }
-        // AngelAuraMC provides Android-compatible builds for both arm64-v8a and armeabi-v7a on Java 8, 17, 21, and 25
+        // Fallback discovery for legacy runtime/internal-<major> only if ABI matches
+        val legacyDir = File(runtimeRootDir, runtimeId)
+        val legacyJvm = findFileRecursive(legacyDir, "libjvm.so", 6)
+        if (legacyJvm != null && verifyElfMachine(legacyJvm, targetAbi)) {
+            return legacyDir
+        }
+        return perAbiDir
+    }
+
+    fun deleteRuntime(runtimeId: String, targetAbi: String = primaryAbi()): Boolean {
+        val major = majorForRuntimeId(runtimeId)
+        var removed = false
+        val perAbiDir = File(runtimeRootDir, "java$major/$targetAbi")
+        if (perAbiDir.exists()) {
+            removed = perAbiDir.deleteRecursively() || removed
+            perAbiDir.mkdirs()
+        }
+        return removed
+    }
+
+    fun resolveWithManualOverride(
+        mcVersion: String,
+        metadataJavaMajor: Int = 0,
+        overrideRuntimeId: String? = null
+    ): Triple<String, Boolean, String?> {
+        val autoId = recommendForMinecraft(mcVersion, metadataJavaMajor, allowExperimental25 = false)
+        val cleanOverride = overrideRuntimeId?.trim()
+        if (cleanOverride.isNullOrEmpty() || cleanOverride == "auto") {
+            return Triple(autoId, true, null)
+        }
+        val autoMajor = majorForRuntimeId(autoId)
+        val overrideMajor = majorForRuntimeId(cleanOverride)
+        return when {
+            overrideMajor < autoMajor -> Triple(
+                cleanOverride,
+                false,
+                "Java $overrideMajor tidak kompatibel untuk Minecraft $mcVersion (membutuhkan Java $autoMajor+)."
+            )
+            overrideMajor > autoMajor -> Triple(
+                cleanOverride,
+                true,
+                "Menggunakan Java $overrideMajor secara manual (direkomendasikan Java $autoMajor)."
+            )
+            else -> Triple(cleanOverride, true, null)
+        }
+    }
+
+    fun inspectRuntime(runtimeId: String, targetAbi: String = primaryAbi()): JavaRuntimeSpec {
+        val major = majorForRuntimeId(runtimeId)
         val supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
-        val runtimeBase = File(runtimeRootDir, runtimeId)
+        val runtimeBase = runtimeBaseDir(runtimeId, targetAbi)
         val archSubdir = if (targetAbi == "armeabi-v7a") "arm" else "aarch64"
 
         // Dynamically discover real libjvm.so & javaHome (supports server/client & nested archive roots)
@@ -86,11 +133,15 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
 
         val missingLibs = mutableListOf<String>()
         var nativeOk = 0
-        val installed = discoveredJvm != null && discoveredJvm.length() > 1024L
+        val installed = discoveredJvm != null && discoveredJvm.length() > 1024L && discoveredJvm.canRead()
         if (installed) {
+            val javaBin = File(javaHome, "bin/java")
+            if (javaBin.exists() && !javaBin.canExecute()) {
+                javaBin.setExecutable(true, false)
+            }
             for (libName in REQUIRED_NATIVE_LIBS) {
                 val found = if (libName == "libjvm.so") discoveredJvm else findFileRecursive(javaHome, libName, 6)
-                if (found != null && found.length() > 0L && verifyElfMachine(found, targetAbi)) {
+                if (found != null && found.length() > 0L && found.canRead() && verifyElfMachine(found, targetAbi)) {
                     nativeOk++
                 } else {
                     missingLibs.add(libName)
@@ -108,7 +159,7 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         return JavaRuntimeSpec(
             id = runtimeId,
             majorVersion = major,
-            label = "Android OpenJDK $major ($runtimeId)",
+            label = "Android OpenJDK $major ($runtimeId · $targetAbi)",
             supportedAbis = supportedAbis,
             javaHome = javaHome,
             libjvmFile = libjvmFile,
@@ -127,6 +178,13 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         listOf("internal-8", "internal-17", "internal-21", "internal-25").map {
             inspectRuntime(it, targetAbi)
         }
+
+    private fun majorForRuntimeId(runtimeId: String): Int = when (runtimeId) {
+        "internal-8", "java8" -> 8
+        "internal-17", "java17" -> 17
+        "internal-25", "java25" -> 25
+        else -> 21
+    }
 
     fun buildJvmArgs(
         spec: JavaRuntimeSpec,
@@ -223,10 +281,16 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
             if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() ||
                 header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
             ) return false
-            val eMachine = (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
+            val elfClass = header[4].toInt() and 0xFF // 1 = ELF32, 2 = ELF64
+            val isLittleEndian = (header[5].toInt() and 0xFF) == 1
+            val eMachine = if (isLittleEndian) {
+                (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
+            } else {
+                ((header[18].toInt() and 0xFF) shl 8) or (header[19].toInt() and 0xFF)
+            }
             when (expectedAbi) {
-                "arm64-v8a" -> eMachine == 183
-                "armeabi-v7a" -> eMachine == 40
+                "arm64-v8a" -> elfClass == 2 && eMachine == 183
+                "armeabi-v7a" -> elfClass == 1 && eMachine == 40
                 else -> false
             }
         }

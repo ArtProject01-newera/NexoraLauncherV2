@@ -1761,6 +1761,7 @@ async function startServer() {
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : '1.21.4';
     const abi = req.query.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
     const allowExp25 = req.query.experimental25 === '1';
+    const overrideRuntimeIdRaw = typeof req.query.overrideRuntimeId === 'string' ? req.query.overrideRuntimeId.trim() : '';
     const heapMaxInput = Number(req.query.heapMaxMb || 2048);
 
     const parseSemver = (v: string): [number, number, number] | null => {
@@ -1773,34 +1774,105 @@ async function startServer() {
       return [major, minor, patch];
     };
 
-    let slotId = 'internal-8';
-    let majorJava = 8;
-    let reason = 'Legacy/unrecognized Minecraft version defaults to Java 8 unless version metadata declares otherwise.';
+    const readCachedMetadataJavaMajor = (verId: string): number | null => {
+      if (!verId || !/^[a-zA-Z0-9._-]+$/.test(verId)) return null;
+      const candidates = [
+        path.join(MINECRAFT_DIR, 'versions', verId, `${verId}.json`),
+        path.join(MINECRAFT_DIR, 'files', 'versions', verId, `${verId}.json`),
+      ];
+      for (const file of candidates) {
+        try {
+          if (!fs.existsSync(file)) continue;
+          const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as {
+            javaVersion?: { majorVersion?: number };
+          };
+          const maj = Number(parsed?.javaVersion?.majorVersion);
+          if (Number.isFinite(maj) && maj >= 8) {
+            return maj;
+          }
+        } catch {
+          // ignore unreadable metadata cache
+        }
+      }
+      return null;
+    };
 
-    if (allowExp25) {
-      slotId = 'internal-25';
-      majorJava = 25;
-      reason = 'Experimental Java 25 explicitly opted in by user (never forced for Minecraft 1.21.4).';
+    const slotForMajor = (maj: number): { slotId: string; major: number } => {
+      if (maj <= 8) return { slotId: 'internal-8', major: 8 };
+      if (maj <= 17) return { slotId: 'internal-17', major: 17 };
+      if (maj <= 21) return { slotId: 'internal-21', major: 21 };
+      return { slotId: 'internal-25', major: 25 };
+    };
+
+    const majorForSlot = (slot: string): number | null => {
+      if (slot === 'internal-8' || slot === 'java8') return 8;
+      if (slot === 'internal-17' || slot === 'java17') return 17;
+      if (slot === 'internal-21' || slot === 'java21') return 21;
+      if (slot === 'internal-25' || slot === 'java25') return 25;
+      return null;
+    };
+
+    let recommendedSlotId = 'internal-8';
+    let requiredMajorJava = 8;
+    let recommendedByMetadata = false;
+    let reason = 'Versi Minecraft lama/tidak dikenal menggunakan Java 8 kecuali metadata menyatakan lain.';
+
+    const metaJavaMajor = readCachedMetadataJavaMajor(version);
+    if (metaJavaMajor !== null) {
+      const mapped = slotForMajor(metaJavaMajor);
+      recommendedSlotId = mapped.slotId;
+      requiredMajorJava = mapped.major;
+      recommendedByMetadata = true;
+      reason = `Dipilih dari metadata resmi Minecraft ${version} (javaVersion.majorVersion = ${metaJavaMajor}).`;
+    } else if (allowExp25) {
+      recommendedSlotId = 'internal-25';
+      requiredMajorJava = 25;
+      reason = 'Java 25 diaktifkan manual oleh pengguna.';
     } else {
       const parsed = parseSemver(version);
       if (parsed) {
         const [maj, min, patch] = parsed;
         if (maj >= 25) {
-          slotId = 'internal-25';
-          majorJava = 25;
-          reason = `Minecraft ${version} requires Java 25 (latest runtime slot).`;
+          recommendedSlotId = 'internal-25';
+          requiredMajorJava = 25;
+          reason = `Minecraft ${version} membutuhkan Java 25.`;
         } else if (maj === 1 && min <= 16) {
-          slotId = 'internal-8';
-          majorJava = 8;
-          reason = 'Minecraft <= 1.16.5 runs on Java 8.';
+          recommendedSlotId = 'internal-8';
+          requiredMajorJava = 8;
+          reason = 'Minecraft <= 1.16.5 menggunakan Java 8.';
         } else if (maj === 1 && (min <= 19 || (min === 20 && patch <= 4))) {
-          slotId = 'internal-17';
-          majorJava = 17;
-          reason = 'Minecraft 1.17 – 1.20.4 uses Java 17.';
+          recommendedSlotId = 'internal-17';
+          requiredMajorJava = 17;
+          reason = 'Minecraft 1.17 – 1.20.4 menggunakan Java 17.';
         } else {
-          slotId = 'internal-21';
-          majorJava = 21;
-          reason = 'Minecraft 1.20.5+ requires Java 21. Java 25 remains experimental for older versions.';
+          recommendedSlotId = 'internal-21';
+          requiredMajorJava = 21;
+          reason = 'Minecraft 1.20.5 – 1.21.11 membutuhkan Java 21.';
+        }
+      } else if (/^(25w|26w)/i.test(version)) {
+        recommendedSlotId = 'internal-21';
+        requiredMajorJava = 21;
+        reason = `Snapshot ${version} default ke Java 21 (periksa metadata resmi bila butuh Java 25).`;
+      }
+    }
+
+    let selectedSlotId = recommendedSlotId;
+    let selectedMajorJava = requiredMajorJava;
+    let manualOverride = false;
+    let overrideCompatible = true;
+    let overrideWarning: string | null = null;
+
+    if (overrideRuntimeIdRaw && overrideRuntimeIdRaw !== 'auto') {
+      const overrideMaj = majorForSlot(overrideRuntimeIdRaw);
+      if (overrideMaj !== null) {
+        manualOverride = true;
+        selectedMajorJava = overrideMaj;
+        selectedSlotId = `internal-${overrideMaj}`;
+        if (overrideMaj < requiredMajorJava) {
+          overrideCompatible = false;
+          overrideWarning = `Java ${overrideMaj} lebih rendah dari syarat minimum Minecraft ${version} (butuh Java ${requiredMajorJava}+).`;
+        } else if (overrideMaj > requiredMajorJava) {
+          overrideWarning = `Menggunakan Java ${overrideMaj} manual (Minecraft ${version} direkomendasikan Java ${requiredMajorJava}).`;
         }
       }
     }
@@ -1808,17 +1880,17 @@ async function startServer() {
     const supportedAbisMap: Record<string, string[]> = {
       'internal-8': ['arm64-v8a', 'armeabi-v7a'],
       'internal-17': ['arm64-v8a', 'armeabi-v7a'],
-      'internal-21': ['arm64-v8a'],
-      'internal-25': ['arm64-v8a'],
+      'internal-21': ['arm64-v8a', 'armeabi-v7a'],
+      'internal-25': ['arm64-v8a', 'armeabi-v7a'],
     };
 
     const abiCap = abi === 'armeabi-v7a' ? 1536 : 8192;
     const clampedMax = Math.max(256, Math.min(Number.isFinite(heapMaxInput) ? heapMaxInput : 1024, abiCap));
     const clampedMin = Math.max(128, Math.min(512, clampedMax));
-    const javaHome = `/storage/emulated/0/Android/data/com.nexora.launcher/files/runtime/${slotId}`;
+    const javaHome = `/storage/emulated/0/Android/data/com.nexora.launcher/files/runtime/java${selectedMajorJava}/${abi}`;
     const archSubdir = abi === 'armeabi-v7a' ? 'arm' : 'aarch64';
     const ldLibraryPath =
-      majorJava === 8
+      selectedMajorJava === 8
         ? `${javaHome}/lib:${javaHome}/lib/${archSubdir}:${javaHome}/lib/${archSubdir}/server:${javaHome}/lib/${archSubdir}/jli`
         : `${javaHome}/lib:${javaHome}/lib/server:${javaHome}/lib/jli`;
 
@@ -1829,19 +1901,25 @@ async function startServer() {
       `-Djava.library.path=${ldLibraryPath}`,
       '-Djava.awt.headless=false',
       '-Dorg.lwjgl.opengl.libname=libGL.so.1',
-      ...(majorJava >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
-      ...(majorJava >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
+      ...(selectedMajorJava >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
+      ...(selectedMajorJava >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
     ];
 
     res.json({
       minecraftVersion: version,
-      recommendedRuntimeId: slotId,
-      requiredJavaMajor: majorJava,
-      reason,
+      recommendedRuntimeId: selectedSlotId,
+      autoRecommendedRuntimeId: recommendedSlotId,
+      requiredJavaMajor: requiredMajorJava,
+      selectedJavaMajor: selectedMajorJava,
+      recommendedByMetadata,
+      manualOverride,
+      overrideCompatible,
+      overrideWarning,
+      reason: manualOverride && overrideWarning ? overrideWarning : reason,
       deviceAbi: abi,
-      abiSupported: supportedAbisMap[slotId].includes(abi),
-      supportedAbis: supportedAbisMap[slotId],
-      experimental: slotId === 'internal-25',
+      abiSupported: supportedAbisMap[selectedSlotId]?.includes(abi) ?? false,
+      supportedAbis: supportedAbisMap[selectedSlotId] || [],
+      experimental: selectedSlotId === 'internal-25',
       javaHome,
       ldLibraryPath,
       heapMinMb: clampedMin,
@@ -2156,15 +2234,47 @@ async function startServer() {
     }
   });
 
+  app.get('/api/setup/runtimes/matrix', async (req: Request, res: Response) => {
+    try {
+      const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion.trim() : undefined;
+      const runtimes = await setupManager.getRuntimeMatrix(mcVersion);
+      res.json({ runtimes, updatedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat matriks runtime Java.' });
+    }
+  });
+
+  app.delete('/api/setup/runtime/:componentId', async (req: Request, res: Response) => {
+    const componentId = req.params.componentId;
+    if (!isValidSetupComponentId(componentId)) {
+      res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
+      return;
+    }
+    try {
+      const mcVersion =
+        typeof req.query.mcVersion === 'string'
+          ? req.query.mcVersion.trim()
+          : typeof req.body?.mcVersion === 'string'
+            ? req.body.mcVersion.trim()
+            : undefined;
+      const abi = parseSetupAbi(req.query.abi) || parseSetupAbi(req.body?.abi);
+      const snapshot = await setupManager.deleteRuntime(componentId, abi, mcVersion);
+      broadcastSetupSnapshot(snapshot);
+      res.json(snapshot);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus runtime Java.' });
+    }
+  });
+
   app.post('/api/setup/cancel/:componentId', async (req: Request, res: Response) => {
     const componentId = req.params.componentId;
     if (!isValidSetupComponentId(componentId)) {
       res.status(400).json({ error: `Komponen tidak dikenal: ${componentId}` });
       return;
     }
-    const cancelled = setupManager.cancelComponent(componentId);
-    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
     const abi = parseSetupAbi(req.body?.abi);
+    const cancelled = setupManager.cancelComponent(componentId, abi);
+    const mcVersion = typeof req.body?.mcVersion === 'string' ? req.body.mcVersion.trim() : undefined;
     const snapshot = await setupManager.getSnapshot(mcVersion, abi, false);
     res.json({ cancelled, ...snapshot });
   });

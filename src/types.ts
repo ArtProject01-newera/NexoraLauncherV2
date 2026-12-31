@@ -80,10 +80,53 @@ export interface MojangManifestResponse {
   activeJobsCount?: number;
 }
 
+export interface ValidationStepView {
+  key: string;
+  label: string;
+  status: 'pass' | 'fail' | 'pending' | 'host_only';
+  detail: string;
+}
+
+export interface RuntimeAbiMatrixEntryView {
+  id: 'java8' | 'java17' | 'java21' | 'java25';
+  slotId: 'internal-8' | 'internal-17' | 'internal-21' | 'internal-25';
+  majorVersion: number;
+  abi: 'arm64-v8a' | 'armeabi-v7a';
+  storageDir: string;
+  status: 'missing' | 'downloading' | 'verifying' | 'extracting' | 'installing' | 'installed' | 'failed' | 'update_available';
+  statusLabel: string;
+  version: string;
+  releaseVersion: string | null;
+  downloadSizeBytes: number;
+  downloadedBytes: number;
+  progressPct: number;
+  speedBytesPerSec: number;
+  etaSeconds: number | null;
+  checksumVerified: boolean;
+  elfValid: boolean | null;
+  bionicValid: boolean | null;
+  nativeLibsOk: number;
+  nativeLibsTotal: number;
+  missingNativeLibs: string[];
+  testMode: 'android-jvm' | 'elf-bionic' | null;
+  testPassed: boolean | null;
+  validationSteps: ValidationStepView[];
+  canDelete: boolean;
+  error: string | null;
+  runtimeTestNote: string | null;
+  updatedAt: string | null;
+}
+
 export interface RuntimeResolveResponse {
   minecraftVersion: string;
   recommendedRuntimeId: string;
+  autoRecommendedRuntimeId?: string;
   requiredJavaMajor: number;
+  selectedJavaMajor?: number;
+  recommendedByMetadata?: boolean;
+  manualOverride?: boolean;
+  overrideCompatible?: boolean;
+  overrideWarning?: string | null;
   reason: string;
   deviceAbi: string;
   abiSupported: boolean;

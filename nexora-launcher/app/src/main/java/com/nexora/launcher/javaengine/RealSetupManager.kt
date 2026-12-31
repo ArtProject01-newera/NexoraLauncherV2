@@ -244,6 +244,7 @@ class RealSetupManager(
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Connection", "keep-alive")
                 extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             }
             val code = conn.responseCode
@@ -527,7 +528,7 @@ class RealSetupManager(
                         relativePath = ".downloads/jre$major-$targetSuffix",
                         sizeBytes = info.size,
                         sha256 = info.sha256,
-                        extractTarXzTo = "runtime/internal-$major"
+                        extractTarXzTo = "runtime/java$major/$abi"
                     )
                 )
             } else emptyList()
@@ -664,11 +665,13 @@ class RealSetupManager(
             if (!file.exists() || file.length() <= 0L) return Triple(false, false, 0L)
             val expectedMachine = if (currentAbi == "arm64-v8a") 183 else 40
             if (readElfMachine(file) != expectedMachine) return Triple(false, false, 0L)
-            val runtimeBase = File(runtimeDir, "internal-$major")
+            val runtimeBase = File(runtimeDir, "java$major/$currentAbi").let { perAbi ->
+                if (perAbi.isDirectory) perAbi else File(runtimeDir, "internal-$major")
+            }
             val javaHome = JavaRuntimeManager.findJavaHome(file, runtimeBase)
             val missing = JavaRuntimeManager.REQUIRED_NATIVE_LIBS.filter { libName ->
                 if (libName == "libjvm.so") false
-                else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6) == null
+                else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6)?.let { it.length() > 0L } != true
             }
             if (missing.isNotEmpty()) return Triple(false, false, 0L)
             if (rec.has("testPassed") && !rec.optBoolean("testPassed", false)) return Triple(false, false, 0L)
@@ -946,6 +949,11 @@ class RealSetupManager(
                     javaBin?.parentFile?.listFiles()?.forEach { f ->
                         if (f.isFile) f.setExecutable(true, false)
                     }
+                    stagingDir.walkTopDown().forEach { f ->
+                        if (f.isFile && f.name.contains(".so")) {
+                            f.setExecutable(true, false)
+                        }
+                    }
 
                     // Strict per-runtime native library, ELF ABI, release version & isolated JVM test
                     val javaMajor = javaMajorFromId(componentId)
@@ -1003,6 +1011,7 @@ class RealSetupManager(
                             .put("relativePath", extractedMarker)
                             .put("sizeBytes", fileSize)
                             .put("sha256", sha256)
+                            .put("sourceUrl", artifact.url)
                     )
                 } else {
                     savedFiles.put(
@@ -1011,6 +1020,7 @@ class RealSetupManager(
                             .put("sizeBytes", fileSize)
                             .put("sha256", sha256)
                             .put("sha1", sha1)
+                            .put("sourceUrl", artifact.url)
                     )
                 }
             }
@@ -1079,7 +1089,10 @@ class RealSetupManager(
         val major = javaMajorFromId(componentId)
             ?: throw IllegalArgumentException("Pengujian JVM hanya untuk Java 8, 17, 21, dan 25.")
         val abi = JavaCoreEngine.targetAbi()
-        val destDir = File(runtimeDir, "internal-$major")
+        val destDir = File(runtimeDir, "java$major/$abi").let { perAbi ->
+            if (perAbi.isDirectory && findFileRecursive(perAbi, "libjvm.so", 6) != null) perAbi
+            else File(runtimeDir, "internal-$major")
+        }
         val rec = componentsRecord().optJSONObject(componentId)
         val sha = rec?.optJSONArray("files")?.optJSONObject(0)?.optString("sha256").orEmpty()
         val srcUrl = rec?.optJSONArray("files")?.optJSONObject(0)?.optString("sourceUrl").orEmpty()
@@ -1125,6 +1138,29 @@ class RealSetupManager(
             .put("error", check.error ?: "")
     }
 
+    fun deleteRuntime(componentId: String, mcVersion: String, onUpdate: (RealSetupSnapshot) -> Unit): RealSetupSnapshot {
+        val major = javaMajorFromId(componentId)
+            ?: throw IllegalArgumentException("Penghapusan hanya didukung untuk runtime Java 8, 17, 21, dan 25.")
+        if (cancelFlags.containsKey(componentId)) {
+            throw IllegalStateException("Tidak dapat menghapus Java $major saat proses unduhan/instalasi berjalan.")
+        }
+        val abi = JavaCoreEngine.targetAbi()
+        val perAbiDir = File(runtimeDir, "java$major/$abi")
+        if (perAbiDir.exists()) {
+            perAbiDir.deleteRecursively()
+            perAbiDir.mkdirs()
+        }
+        val suf = if (abi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
+        File(downloadsDir, "jre$major-$suf.part").delete()
+        File(downloadsDir, "jre$major-$suf").delete()
+        componentsRecord().remove(componentId)
+        saveState()
+        liveProgress.remove(componentId)
+        val snap = inspect(mcVersion, false)
+        onUpdate(snap)
+        return snap
+    }
+
     fun retryComponent(
         componentId: String,
         mcVersion: String,
@@ -1133,15 +1169,16 @@ class RealSetupManager(
         liveProgress.remove(componentId)
         val major = javaMajorFromId(componentId)
         if (major != null) {
-            val destDir = File(runtimeDir, "internal-$major")
-            if (destDir.exists()) {
+            val abi = JavaCoreEngine.targetAbi()
+            val destDir = File(runtimeDir, "java$major/$abi")
+            if (destDir.exists() && destDir.listFiles()?.isNotEmpty() == true) {
                 val res = testRuntime(componentId, mcVersion, onUpdate)
                 if (res.optBoolean("ok", false)) {
                     return inspect(mcVersion, false)
                 }
                 destDir.deleteRecursively()
+                destDir.mkdirs()
             }
-            val abi = JavaCoreEngine.targetAbi()
             val suf = if (abi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
             File(downloadsDir, "jre$major-$suf.part").delete()
             File(downloadsDir, "jre$major-$suf").delete()
@@ -1169,67 +1206,85 @@ class RealSetupManager(
         onBytes: (Long, Long, Long, Long?) -> Unit
     ): Long {
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
-        var existingBytes = 0L
-        if (partFile.exists()) {
-            val len = partFile.length()
-            if (len > 0L && (artifact.sizeBytes == 0L || len < artifact.sizeBytes)) {
-                existingBytes = len
-            } else if (artifact.sizeBytes > 0L && len > artifact.sizeBytes) {
-                partFile.delete()
-            }
-        }
+        val maxAttempts = 3
+        var lastErr: Exception? = null
 
-        val headers = if (existingBytes > 0L) mapOf("Range" to "bytes=$existingBytes-") else emptyMap()
-        val (conn, _) = openOfficialConnection(artifact.url, "GET", headers, 20000, 45000)
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299 && code != 206) {
-                throw IllegalStateException("HTTP $code saat mengunduh ${artifact.fileName}")
-            }
-            val resumed = code == 206 && existingBytes > 0L
-            val contentLen = conn.getHeaderFieldLong("Content-Length", 0L)
-            val totalSize = when {
-                resumed && contentLen > 0L -> existingBytes + contentLen
-                contentLen > 0L -> contentLen
-                artifact.sizeBytes > 0L -> artifact.sizeBytes
-                else -> 0L
-            }
-
-            val startMs = System.currentTimeMillis()
-            var downloaded = if (resumed) existingBytes else 0L
-            val startBytes = downloaded
-
-            conn.inputStream.use { input ->
-                FileOutputStream(partFile, resumed).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        if (cancel.get()) throw IllegalStateException("Unduhan dibatalkan.")
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
-                        val speed = ((downloaded - startBytes) / elapsedSec).toLong().coerceAtLeast(0L)
-                        val eta = if (totalSize > downloaded && speed > 0L) (totalSize - downloaded) / speed else null
-                        onBytes(downloaded, totalSize, speed, eta)
+        for (attempt in 1..maxAttempts) {
+            if (cancel.get()) throw IllegalStateException("Unduhan dibatalkan.")
+            try {
+                var existingBytes = 0L
+                if (partFile.exists()) {
+                    val len = partFile.length()
+                    if (len > 0L && (artifact.sizeBytes == 0L || len < artifact.sizeBytes)) {
+                        existingBytes = len
+                    } else if (artifact.sizeBytes > 0L && len > artifact.sizeBytes) {
+                        partFile.delete()
                     }
-                    output.fd.sync()
                 }
-            }
-        } finally {
-            conn.disconnect()
-        }
 
-        if (!partFile.exists() || partFile.length() <= 0L) {
-            partFile.delete()
-            throw IllegalStateException("Hasil unduhan kosong: ${artifact.fileName}")
+                val headers = if (existingBytes > 0L) mapOf("Range" to "bytes=$existingBytes-") else emptyMap()
+                val (conn, _) = openOfficialConnection(artifact.url, "GET", headers, 20000, 45000)
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299 && code != 206) {
+                        throw IllegalStateException("HTTP $code saat mengunduh ${artifact.fileName}")
+                    }
+                    val resumed = code == 206 && existingBytes > 0L
+                    val contentLen = conn.getHeaderFieldLong("Content-Length", 0L)
+                    val totalSize = when {
+                        resumed && contentLen > 0L -> existingBytes + contentLen
+                        contentLen > 0L -> contentLen
+                        artifact.sizeBytes > 0L -> artifact.sizeBytes
+                        else -> 0L
+                    }
+
+                    val startMs = System.currentTimeMillis()
+                    var downloaded = if (resumed) existingBytes else 0L
+                    val startBytes = downloaded
+
+                    BufferedInputStream(conn.inputStream, 64 * 1024).use { input ->
+                        FileOutputStream(partFile, resumed).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                if (cancel.get()) throw IllegalStateException("Unduhan dibatalkan.")
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000.0).coerceAtLeast(0.05)
+                                val speed = ((downloaded - startBytes) / elapsedSec).toLong().coerceAtLeast(0L)
+                                val eta = if (totalSize > downloaded && speed > 0L) (totalSize - downloaded) / speed else null
+                                onBytes(downloaded, totalSize, speed, eta)
+                            }
+                            output.fd.sync()
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+
+                if (!partFile.exists() || partFile.length() <= 0L) {
+                    partFile.delete()
+                    throw IllegalStateException("Hasil unduhan kosong: ${artifact.fileName}")
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = true)
+                    partFile.delete()
+                }
+                return destFile.length()
+            } catch (e: Exception) {
+                lastErr = e
+                if (cancel.get() || attempt >= maxAttempts) break
+                val backoffMs = when (attempt) {
+                    1 -> 500L
+                    2 -> 1500L
+                    else -> 4500L
+                }
+                Thread.sleep(backoffMs)
+            }
         }
-        if (destFile.exists()) destFile.delete()
-        if (!partFile.renameTo(destFile)) {
-            partFile.copyTo(destFile, overwrite = true)
-            partFile.delete()
-        }
-        return destFile.length()
+        throw lastErr ?: IllegalStateException("Gagal mengunduh ${artifact.fileName}")
     }
 
     private fun extractTarXzSafely(archive: File, destDir: File, cancel: AtomicBoolean) {
@@ -1239,7 +1294,7 @@ class RealSetupManager(
                 XZInputStream(bis).use { xzis ->
                     TarArchiveInputStream(xzis).use { tais ->
                         var entry = tais.nextEntry
-                        val buffer = ByteArray(16 * 1024)
+                        val buffer = ByteArray(64 * 1024)
                         while (entry != null) {
                             if (cancel.get()) throw IllegalStateException("Ekstraksi dibatalkan.")
                             val entryName = entry.name
@@ -1306,13 +1361,22 @@ class RealSetupManager(
         sha256: String
     ): RuntimeVerifyResult {
         val libJvm = JavaRuntimeManager.findFileRecursive(runtimeRoot, "libjvm.so", 6)
-            ?: return RuntimeVerifyResult(false, "", "libjvm.so tidak ditemukan untuk Java $expectedMajor.", null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS)
+            ?: return RuntimeVerifyResult(false, "", "libjvm.so not found untuk Java $expectedMajor ($targetAbi).", null, 0, JavaRuntimeManager.REQUIRED_NATIVE_LIBS)
         val expectedMachine = if (targetAbi == "arm64-v8a") 183 else 40
+        val expectedClass = if (targetAbi == "arm64-v8a") 2 else 1
+        val actualClass = readElfClass(libJvm)
+        if (actualClass != expectedClass) {
+            return RuntimeVerifyResult(
+                false, "",
+                "wrong ELF class pada libjvm.so Java $expectedMajor (class=$actualClass, dibutuhkan $expectedClass untuk $targetAbi).",
+                null, 0, emptyList()
+            )
+        }
         val actualMachine = readElfMachine(libJvm)
         if (actualMachine != expectedMachine) {
             return RuntimeVerifyResult(
                 false, "",
-                "Arsitektur libjvm.so tidak cocok dengan $targetAbi (e_machine=$actualMachine, dibutuhkan $expectedMachine).",
+                "ABI mismatch libjvm.so untuk $targetAbi (e_machine=$actualMachine, dibutuhkan $expectedMachine).",
                 null, 0, emptyList()
             )
         }
@@ -1332,7 +1396,7 @@ class RealSetupManager(
         var nativeOk = 0
         for (libName in JavaRuntimeManager.REQUIRED_NATIVE_LIBS) {
             val found = if (libName == "libjvm.so") libJvm else JavaRuntimeManager.findFileRecursive(javaHome, libName, 6)
-            if (found != null && found.length() > 0L && readElfMachine(found) == expectedMachine) {
+            if (found != null && found.length() > 0L && found.canRead() && readElfClass(found) == expectedClass && readElfMachine(found) == expectedMachine) {
                 nativeOk++
             } else {
                 missing.add(libName)
@@ -1341,7 +1405,7 @@ class RealSetupManager(
         if (missing.isNotEmpty()) {
             return RuntimeVerifyResult(
                 false, "",
-                "Native library Java $expectedMajor belum lengkap/tidak cocok ABI: ${missing.joinToString(", ")}.",
+                "library dependency missing / ABI mismatch pada Java $expectedMajor ($targetAbi): ${missing.joinToString(", ")}.",
                 releaseVersion, nativeOk, missing
             )
         }
@@ -1413,7 +1477,7 @@ class RealSetupManager(
         val h1 = MessageDigest.getInstance("SHA-1")
         val h256 = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { fis ->
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(64 * 1024)
             var r = fis.read(buf)
             while (r != -1) {
                 h1.update(buf, 0, r)
@@ -1425,6 +1489,19 @@ class RealSetupManager(
             h1.digest().joinToString("") { "%02x".format(it) },
             h256.digest().joinToString("") { "%02x".format(it) }
         )
+    }
+
+    private fun readElfClass(file: File): Int? {
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val header = ByteArray(6)
+                if (raf.read(header) < 6) return null
+                if (header[0] != 0x7f.toByte() || header[1] != 0x45.toByte() || header[2] != 0x4c.toByte() || header[3] != 0x46.toByte()) {
+                    return null
+                }
+                header[4].toInt() and 0xFF
+            }
+        }.getOrNull()
     }
 
     private fun readElfMachine(file: File): Int? {

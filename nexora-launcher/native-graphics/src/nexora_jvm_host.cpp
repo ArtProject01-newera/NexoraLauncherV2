@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -235,6 +237,91 @@ void apply_launch_env(const OwnedLaunchSpec& spec) {
 }
 
 #ifdef __ANDROID__
+bool validate_elf_for_host(const char* file_path, char* out_err, size_t out_err_size) {
+    if (!file_path || file_path[0] == '\0') {
+        copy_str(out_err, out_err_size, "libjvm.so not found: path is empty");
+        return false;
+    }
+    if (::access(file_path, F_OK) != 0) {
+        std::string msg = std::string("libjvm.so not found: ") + file_path;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    if (::access(file_path, R_OK) != 0) {
+        std::string msg = std::string("Permission denied: cannot read ") + file_path;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    FILE* fp = std::fopen(file_path, "rb");
+    if (!fp) {
+        std::string msg = std::string("Permission denied: fopen failed for ") + file_path;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    unsigned char hdr[20] = {};
+    size_t n = std::fread(hdr, 1, sizeof(hdr), fp);
+    std::fclose(fp);
+    if (n < 20 || hdr[0] != 0x7F || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F') {
+        std::string msg = std::string("wrong ELF class: invalid ELF header in ") + file_path;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    unsigned char elf_class = hdr[4]; // 1 = ELF32, 2 = ELF64
+    bool le = (hdr[5] == 1);
+    uint16_t e_machine = le
+        ? static_cast<uint16_t>(hdr[18] | (hdr[19] << 8))
+        : static_cast<uint16_t>((hdr[18] << 8) | hdr[19]);
+#if defined(__aarch64__)
+    if (elf_class != 2) {
+        copy_str(out_err, out_err_size, "wrong ELF class: expected ELF64 for arm64-v8a");
+        return false;
+    }
+    if (e_machine != 183) {
+        std::string msg = "dlopen failed (ABI mismatch): expected EM_AARCH64 (183), got e_machine=" + std::to_string(e_machine);
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+#elif defined(__arm__)
+    if (elf_class != 1) {
+        copy_str(out_err, out_err_size, "wrong ELF class: expected ELF32 for armeabi-v7a");
+        return false;
+    }
+    if (e_machine != 40) {
+        std::string msg = "dlopen failed (ABI mismatch): expected EM_ARM (40), got e_machine=" + std::to_string(e_machine);
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+#elif defined(__x86_64__)
+    if (elf_class != 2 || e_machine != 62) {
+        copy_str(out_err, out_err_size, "wrong ELF class / ABI mismatch: expected x86_64 ELF64");
+        return false;
+    }
+#elif defined(__i386__)
+    if (elf_class != 1 || e_machine != 3) {
+        copy_str(out_err, out_err_size, "wrong ELF class / ABI mismatch: expected i386 ELF32");
+        return false;
+    }
+#endif
+    return true;
+}
+
+std::string format_dlopen_error(const char* lib_path, const char* raw_err) {
+    std::string err = raw_err ? raw_err : "unknown dlopen error";
+    if (err.find("not found") != std::string::npos || err.find("No such file") != std::string::npos) {
+        return std::string("library dependency missing while loading ") + lib_path + ": " + err;
+    }
+    if (err.find("Permission denied") != std::string::npos) {
+        return std::string("Permission denied while loading ") + lib_path + ": " + err;
+    }
+    if (err.find("wrong ELF class") != std::string::npos || err.find("EM_") != std::string::npos || err.find("has unexpected e_machine") != std::string::npos) {
+        return std::string("wrong ELF class / ABI mismatch loading ") + lib_path + ": " + err;
+    }
+    if (err.find("cannot locate symbol") != std::string::npos) {
+        return std::string("UnsatisfiedLinkError loading ") + lib_path + ": " + err;
+    }
+    return std::string("dlopen failed for ") + lib_path + ": " + err;
+}
+
 void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_path) {
     // Android 10-15 Bionic ignores runtime setenv("LD_LIBRARY_PATH", ...) after process startup.
     // Pre-loading sibling OpenJDK libraries by absolute path guarantees DT_NEEDED resolution
@@ -261,7 +348,10 @@ void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_pa
         }
     }
 
+    // Order satisfies DT_NEEDED chains across OpenJDK 8, 17, 21, and 25 (incl. libc++_shared.so for Java 25)
     const char* order[] = {
+        "libc++_shared.so",
+        "libjsig.so",
         "libjli.so",
         "libverify.so",
         "libjava.so",
@@ -269,7 +359,11 @@ void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_pa
         "libnet.so",
         "libnio.so",
         "libmanagement.so",
-        "libawt.so"
+        "libawt.so",
+        "libawt_headless.so",
+        "libfreetype.so",
+        "libfontmanager.so",
+        "liblcms.so"
     };
     for (const char* libname : order) {
         for (const auto& dir : dirs) {
@@ -455,12 +549,20 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         return;
     }
 
+    char elf_err[512] = {};
+    if (!validate_elf_for_host(spec.libjvm_path.c_str(), elf_err, sizeof(elf_err))) {
+        append_log("NEXORA", elf_err);
+        finish_process(NEXORA_PROC_CRASHED, -9, elf_err);
+        return;
+    }
+
     preload_jvm_sibling_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
 
+    dlerror();
     void* handle = dlopen(spec.libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
-        std::string msg = std::string("dlopen(libjvm.so) failed: ") + (dl_err ? dl_err : "unknown error");
+        std::string msg = format_dlopen_error(spec.libjvm_path.c_str(), dl_err);
         append_log("NEXORA", msg);
         finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
         return;
@@ -630,16 +732,19 @@ extern "C" bool nexora_jvm_host_probe(
     );
     return false;
 #else
+    if (!validate_elf_for_host(libjvm_path, out_result->error, sizeof(out_result->error))) {
+        JVM_LOGE("Pre-flight validation failed for %s: %s", libjvm_path, out_result->error);
+        return false;
+    }
+
     preload_jvm_sibling_libs(ld_library_path, libjvm_path);
 
+    dlerror();
     void* handle = dlopen(libjvm_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
-        copy_str(
-            out_result->error,
-            sizeof(out_result->error),
-            dl_err ? dl_err : "dlopen(libjvm.so) failed"
-        );
+        std::string msg = format_dlopen_error(libjvm_path, dl_err);
+        copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
         JVM_LOGE("dlopen failed for %s: %s", libjvm_path, out_result->error);
         return false;
     }

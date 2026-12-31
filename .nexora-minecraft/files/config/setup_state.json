@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "mcVersion": "1.21.4",
   "abi": "arm64-v8a",
   "components": {
@@ -229,68 +229,12 @@
       "runtimeTestNote": null,
       "installedAt": "2026-12-30T22:37:41.136Z"
     },
-    "java8": {
-      "id": "java8",
-      "version": "OpenJDK 8 (arm64-v8a, 2026-04-04)",
-      "sourceKey": "arm64-v8a:9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d",
-      "abi": "arm64-v8a",
-      "installedDir": "files/runtime/internal-8/",
-      "files": [
-        {
-          "relativePath": "runtime/internal-8/lib/aarch64/server/libjvm.so",
-          "sizeBytes": 12149424,
-          "sha256": "",
-          "sourceUrl": ""
-        }
-      ],
-      "extractedMarkerPath": "runtime/internal-8/lib/aarch64/server/libjvm.so",
-      "checksumVerified": false,
-      "elfValid": true,
-      "bionicValid": true,
-      "releaseVersion": "1.8.0_482",
-      "nativeLibsOk": 7,
-      "nativeLibsTotal": 7,
-      "missingNativeLibs": [],
-      "testMode": "elf-bionic",
-      "testPassed": true,
-      "runtimeConfigPath": "runtime/internal-8/runtime_config.json",
-      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 1.8.0_482 · 7/7 lib native (uji JVM langsung di perangkat Android)",
-      "installedAt": "2026-12-30T22:42:44.470Z"
-    },
-    "java17": {
-      "id": "java17",
-      "version": "OpenJDK 17 (arm64-v8a, 2026-04-04)",
-      "sourceKey": "arm64-v8a:e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091",
-      "abi": "arm64-v8a",
-      "installedDir": "files/runtime/internal-17/",
-      "files": [
-        {
-          "relativePath": "runtime/internal-17/lib/server/libjvm.so",
-          "sizeBytes": 17409080,
-          "sha256": "",
-          "sourceUrl": ""
-        }
-      ],
-      "extractedMarkerPath": "runtime/internal-17/lib/server/libjvm.so",
-      "checksumVerified": false,
-      "elfValid": true,
-      "bionicValid": true,
-      "releaseVersion": "17.0.19",
-      "nativeLibsOk": 7,
-      "nativeLibsTotal": 7,
-      "missingNativeLibs": [],
-      "testMode": "elf-bionic",
-      "testPassed": true,
-      "runtimeConfigPath": "runtime/internal-17/runtime_config.json",
-      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 17.0.19 · 7/7 lib native (uji JVM langsung di perangkat Android)",
-      "installedAt": "2026-12-30T22:42:44.562Z"
-    },
-    "java21": {
+    "java21::arm64-v8a": {
       "id": "java21",
       "version": "OpenJDK 21 (arm64-v8a, 2026-04-04)",
       "sourceKey": "arm64-v8a:8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe",
       "abi": "arm64-v8a",
-      "installedDir": "files/runtime/internal-21/",
+      "installedDir": "files/runtime/java21/arm64-v8a/",
       "files": [
         {
           "relativePath": "runtime/internal-21/lib/server/libjvm.so",
@@ -299,7 +243,7 @@
           "sourceUrl": ""
         }
       ],
-      "extractedMarkerPath": "runtime/internal-21/lib/server/libjvm.so",
+      "extractedMarkerPath": "runtime/java21/arm64-v8a/lib/server/libjvm.so",
       "checksumVerified": false,
       "elfValid": true,
       "bionicValid": true,
@@ -307,40 +251,77 @@
       "nativeLibsOk": 7,
       "nativeLibsTotal": 7,
       "missingNativeLibs": [],
-      "testMode": "elf-bionic",
-      "testPassed": true,
-      "runtimeConfigPath": "runtime/internal-21/runtime_config.json",
-      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 21.0.1 · 7/7 lib native (uji JVM langsung di perangkat Android)",
-      "installedAt": "2026-12-30T22:42:44.672Z"
-    },
-    "java25": {
-      "id": "java25",
-      "version": "OpenJDK 25 (arm64-v8a, 2026-04-04)",
-      "sourceKey": "arm64-v8a:d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37",
-      "abi": "arm64-v8a",
-      "installedDir": "files/runtime/internal-25/",
-      "files": [
+      "dtNeededLibs": [
+        "libm.so",
+        "libdl.so",
+        "libc.so",
+        "libjvm.so",
+        "libz.so",
+        "libjava.so",
+        "libnet.so"
+      ],
+      "validationSteps": [
         {
-          "relativePath": "runtime/internal-25/lib/server/libjvm.so",
-          "sizeBytes": 19387112,
-          "sha256": "",
-          "sourceUrl": ""
+          "key": "archive",
+          "label": "Archive",
+          "status": "host_only",
+          "detail": "Diverifikasi dari direktori terpasang"
+        },
+        {
+          "key": "checksum",
+          "label": "Checksum",
+          "status": "pending",
+          "detail": "Digest upstream belum tersedia / tidak tersimpan"
+        },
+        {
+          "key": "extract",
+          "label": "Ekstrak",
+          "status": "pass",
+          "detail": "runtime/java21/arm64-v8a"
+        },
+        {
+          "key": "libjvm",
+          "label": "libjvm.so",
+          "status": "pass",
+          "detail": "lib/server/libjvm.so"
+        },
+        {
+          "key": "abi",
+          "label": "ABI",
+          "status": "pass",
+          "detail": "arm64-v8a (ELF64, e_machine=183, Bionic)"
+        },
+        {
+          "key": "dependencies",
+          "label": "Dependencies",
+          "status": "pass",
+          "detail": "7/7 lib OK"
+        },
+        {
+          "key": "permissions",
+          "label": "Permissions",
+          "status": "pass",
+          "detail": "Izin baca/eksekusi OK"
+        },
+        {
+          "key": "jvm_test",
+          "label": "JVM Test",
+          "status": "host_only",
+          "detail": "ELF/Bionic valid · uji boot JVM di Android (arm64-v8a)"
+        },
+        {
+          "key": "persisted",
+          "label": "Status",
+          "status": "pass",
+          "detail": "runtime_config.json & state tersimpan"
         }
       ],
-      "extractedMarkerPath": "runtime/internal-25/lib/server/libjvm.so",
-      "checksumVerified": false,
-      "elfValid": true,
-      "bionicValid": true,
-      "releaseVersion": "25.0.5",
-      "nativeLibsOk": 7,
-      "nativeLibsTotal": 7,
-      "missingNativeLibs": [],
       "testMode": "elf-bionic",
       "testPassed": true,
-      "runtimeConfigPath": "runtime/internal-25/runtime_config.json",
-      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 25.0.5 · 7/7 lib native (uji JVM langsung di perangkat Android)",
-      "installedAt": "2026-12-30T22:42:44.827Z"
+      "runtimeConfigPath": "runtime/java21/arm64-v8a/runtime_config.json",
+      "runtimeTestNote": "Android Bionic arm64-v8a OK · Java 21.0.1 · 7/7 lib native (uji eksekusi JVM langsung di perangkat Android)",
+      "installedAt": "2026-12-30T22:42:44.672Z"
     }
   },
-  "updatedAt": "2026-12-30T22:42:44.827Z"
+  "updatedAt": "2026-12-31T09:00:40.044Z"
 }

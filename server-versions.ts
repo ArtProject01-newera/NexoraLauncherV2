@@ -2,6 +2,10 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
+import {
+  DynamicConcurrencyPool,
+  downloadFileOptimized,
+} from './server-downloads';
 
 export const MOJANG_MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 
@@ -151,6 +155,8 @@ export interface VersionDownloadJob {
   failedCount: number;
   speedBytesPerSec: number;
   etaSeconds: number | null;
+  activeConcurrency?: number;
+  retryCount?: number;
   error: string | null;
   startedAt: string;
   updatedAt: string;
@@ -749,7 +755,7 @@ export class WebVersionManager {
     const safeId = assertSafeVersionId(options.versionId);
     const abi: TargetAbi = options.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
     const assetScope: AssetScope = options.assetScope === 'core' ? 'core' : 'full';
-    const concurrency = Math.max(1, Math.min(10, Math.round(options.concurrency || 6)));
+    const concurrency = Math.max(1, Math.min(10, Math.round(options.concurrency || 4)));
 
     // Prevent duplicate active downloads for the same version
     const existingActive = this.listJobs().find(
@@ -829,7 +835,7 @@ export class WebVersionManager {
     return job;
   }
 
-  async resumeJob(jobId: string, concurrency = 6): Promise<VersionDownloadJob> {
+  async resumeJob(jobId: string, concurrency = 4): Promise<VersionDownloadJob> {
     const job = this.jobs.get(jobId);
     if (!job) throw new Error('Job unduhan tidak ditemukan.');
     if (job.state !== 'paused' && job.state !== 'failed') {
@@ -900,126 +906,40 @@ export class WebVersionManager {
   private async downloadFileWithResumeAndSha1(
     task: DownloadTaskItemInternal,
     signal: AbortSignal,
-    onBytes: (delta: number) => void
-  ): Promise<{ bytesDownloaded: number; repaired: boolean }> {
-    const safeUrl = assertAllowedMojangUrl(task.url);
-    fs.mkdirSync(path.dirname(task.destPath), { recursive: true });
-    const partPath = `${task.destPath}.part`;
-
-    // Check if an existing final file exists (could be corrupt)
-    let hadCorruptFile = false;
-    if (fs.existsSync(task.destPath)) {
-      const check = await verifyFileSha1(task.destPath, task.sha1);
-      if (check.ok) {
-        return { bytesDownloaded: 0, repaired: false };
-      }
-      hadCorruptFile = true;
-      try {
-        fs.unlinkSync(task.destPath);
-      } catch {
-        // ignore
-      }
-    }
-
-    let attempt = 0;
-    const maxAttempts = 3;
-    let lastError: Error | null = null;
-
-    while (attempt < maxAttempts) {
-      if (signal.aborted) {
-        throw new Error('ABORTED');
-      }
-      attempt += 1;
-      try {
-        let existingPartSize = 0;
-        if (fs.existsSync(partPath)) {
-          existingPartSize = fs.statSync(partPath).size;
-          if (task.size > 0 && existingPartSize > task.size) {
-            fs.unlinkSync(partPath);
-            existingPartSize = 0;
+    onBytes: (delta: number) => void,
+    onRetry?: (attempt: number, maxRetries: number, reason: string) => void
+  ): Promise<{ bytesDownloaded: number; repaired: boolean; skipped: boolean }> {
+    const hadCorruptFile = fs.existsSync(task.destPath);
+    let lastLoggedBytes = 0;
+    const result = await downloadFileOptimized(
+      {
+        url: task.url,
+        destPath: task.destPath,
+        expectedSize: task.size || 0,
+        expectedSha1: task.sha1 || undefined,
+        signal,
+        allowParallelChunks: (task.size || 0) >= 4 * 1024 * 1024,
+        onProgress: (info) => {
+          if (info.deltaBytes > 0) {
+            lastLoggedBytes += info.deltaBytes;
+            onBytes(info.deltaBytes);
           }
-        }
-
-        const headers: Record<string, string> = {
-          'User-Agent': 'NexoraLauncher/1.0.0',
-        };
-        if (existingPartSize > 0) {
-          headers.Range = `bytes=${existingPartSize}-`;
-        }
-
-        const res = await fetch(safeUrl.toString(), {
-          headers,
-          signal,
-        });
-
-        // Verify redirect target stayed on official Mojang hosts
-        if (res.url) {
-          assertAllowedMojangUrl(res.url);
-        }
-
-        if (res.status === 416) {
-          // Range not satisfiable -> restart cleanly
-          if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-          existingPartSize = 0;
-          continue;
-        }
-
-        if (!res.ok && res.status !== 206) {
-          throw new Error(`HTTP ${res.status} saat mengunduh ${task.label}`);
-        }
-
-        const appendMode = res.status === 206 && existingPartSize > 0;
-        const writeStream = fs.createWriteStream(partPath, { flags: appendMode ? 'a' : 'w' });
-        let bytesWrittenThisAttempt = 0;
-
-        if (!res.body) {
-          writeStream.end();
-          throw new Error(`Respons kosong untuk ${task.label}`);
-        }
-
-        const reader = res.body.getReader();
-        try {
-          while (true) {
-            if (signal.aborted) {
-              throw new Error('ABORTED');
-            }
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0) {
-              await new Promise<void>((resolve, reject) => {
-                writeStream.write(value, (err) => (err ? reject(err) : resolve()));
-              });
-              bytesWrittenThisAttempt += value.byteLength;
-              onBytes(value.byteLength);
-            }
-          }
-        } finally {
-          await new Promise<void>((resolve) => writeStream.end(() => resolve()));
-        }
-
-        // Strict SHA-1 verification before committing final file
-        const check = await verifyFileSha1(partPath, task.sha1);
-        if (!check.ok) {
-          fs.unlinkSync(partPath);
-          throw new Error(
-            `SHA-1 tidak cocok untuk ${task.label} (expected ${task.sha1.slice(0, 10)}, got ${(check.actual || 'null').slice(0, 10)})`
-          );
-        }
-
-        fs.renameSync(partPath, task.destPath);
-        return { bytesDownloaded: bytesWrittenThisAttempt, repaired: hadCorruptFile };
-      } catch (err) {
-        if (signal.aborted || (err instanceof Error && (err.name === 'AbortError' || err.message === 'ABORTED'))) {
-          throw new Error('ABORTED');
-        }
-        lastError = err instanceof Error ? err : new Error(String(err));
-        if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 400 * attempt));
-        }
+        },
+        onRetry,
+      },
+      {
+        allowedHosts: ALLOWED_MOJANG_HOSTS,
+        userAgent: 'NexoraLauncher/2.0.0',
+        maxRetries: 3,
+        timeoutMs: 30_000,
+        chunkConnections: 4,
       }
-    }
-
-    throw lastError || new Error(`Gagal mengunduh ${task.label}`);
+    );
+    return {
+      bytesDownloaded: result.skippedExisting ? 0 : Math.max(lastLoggedBytes, result.sizeBytes),
+      repaired: hadCorruptFile && !result.skippedExisting,
+      skipped: result.skippedExisting,
+    };
   }
 
   private async runJob(
@@ -1228,11 +1148,11 @@ export class WebVersionManager {
           : `Mengunduh lengkap (${tasks.length} file: client JAR, libraries, natives, semua assets)...`;
       this.emitJob(job, true);
 
-      // Step 4: Execute concurrent download queue with SHA-1 check & skip-existing
-      let cursor = 0;
+      // Step 4: Execute dynamic pooled download queue (HTTP Keep-Alive + exponential backoff + SHA-1)
       let bytesCompleted = 0;
       let firstError: Error | null = null;
       const inFlightBytes = new Map<number, number>();
+      const pool = new DynamicConcurrencyPool(concurrency, 1);
 
       const calcCurrentBytesDone = () => {
         let inflight = 0;
@@ -1240,69 +1160,72 @@ export class WebVersionManager {
         return Math.min(totalBytes, bytesCompleted + inflight);
       };
 
-      const worker = async () => {
-        while (true) {
-          if (ctrl.abortController.signal.aborted) return;
-          const idx = cursor++;
-          if (idx >= tasks.length) return;
-          const task = tasks[idx];
+      job.activeConcurrency = pool.limit;
+      job.retryCount = 0;
 
-          job.currentFile = task.label;
+      const executeTask = async (idx: number, task: DownloadTaskItemInternal) => {
+        if (ctrl.abortController.signal.aborted) return;
+        job.currentFile = task.label;
+        job.activeConcurrency = pool.limit;
 
-          // Fast path: already verified on disk
-          if (fs.existsSync(task.destPath)) {
-            const check = await verifyFileSha1(task.destPath, task.sha1);
-            if (check.ok) {
-              bytesCompleted += task.size || 0;
-              job.filesDone += 1;
-              job.skippedVerifiedCount += 1;
-              job.bytesDone = calcCurrentBytesDone();
-              job.progress = job.filesTotal > 0 ? Math.min(98, Math.round((job.bytesDone / Math.max(1, totalBytes)) * 96)) : 0;
-              updateSpeed(job.bytesDone, totalBytes);
-              continue;
-            }
-            // Corrupt file detected!
-            this.pushJobEvent(job, `File rusak terdeteksi & diunduh ulang: ${task.label}`);
-            this.log('warn', `File rusak pada ${entry.id}: ${task.label} — mengunduh ulang.`);
-          }
-
-          inFlightBytes.set(idx, 0);
-          try {
-            const dlRes = await this.downloadFileWithResumeAndSha1(
-              task,
-              ctrl.abortController.signal,
-              (delta) => {
-                liveBytesDownloaded += delta;
-                inFlightBytes.set(idx, (inFlightBytes.get(idx) || 0) + delta);
-                job.bytesDone = calcCurrentBytesDone();
-                job.progress =
-                  totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
-                updateSpeed(job.bytesDone, totalBytes);
-              }
-            );
-            inFlightBytes.delete(idx);
-            bytesCompleted += task.size || dlRes.bytesDownloaded;
+        // Fast path: already verified on disk
+        if (fs.existsSync(task.destPath)) {
+          const check = await verifyFileSha1(task.destPath, task.sha1);
+          if (check.ok) {
+            bytesCompleted += task.size || 0;
             job.filesDone += 1;
-            job.verifiedCount += 1;
-            if (dlRes.repaired) job.repairedCount += 1;
+            job.skippedVerifiedCount += 1;
             job.bytesDone = calcCurrentBytesDone();
-            job.progress =
-              totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
+            job.progress = job.filesTotal > 0 ? Math.min(98, Math.round((job.bytesDone / Math.max(1, totalBytes)) * 96)) : 0;
             updateSpeed(job.bytesDone, totalBytes);
-          } catch (err) {
-            inFlightBytes.delete(idx);
-            if (ctrl.abortController.signal.aborted || (err instanceof Error && err.message === 'ABORTED')) {
-              return;
-            }
-            job.failedCount += 1;
-            if (!firstError) firstError = err instanceof Error ? err : new Error(String(err));
-            this.pushJobEvent(job, `Gagal: ${task.label} (${formatShortError(err)})`);
+            return;
           }
+          this.pushJobEvent(job, `File rusak terdeteksi & diunduh ulang: ${task.label}`);
+          this.log('warn', `File rusak pada ${entry.id}: ${task.label} — mengunduh ulang.`);
+        }
+
+        inFlightBytes.set(idx, 0);
+        try {
+          const dlRes = await this.downloadFileWithResumeAndSha1(
+            task,
+            ctrl.abortController.signal,
+            (delta) => {
+              liveBytesDownloaded += delta;
+              inFlightBytes.set(idx, (inFlightBytes.get(idx) || 0) + delta);
+              job.bytesDone = calcCurrentBytesDone();
+              job.progress =
+                totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
+              updateSpeed(job.bytesDone, totalBytes);
+            },
+            (attempt, maxRetries, reason) => {
+              job.retryCount = (job.retryCount || 0) + 1;
+              this.pushJobEvent(job, `Retry ${attempt}/${maxRetries} ${task.label}: ${reason}`);
+            }
+          );
+          inFlightBytes.delete(idx);
+          bytesCompleted += task.size || dlRes.bytesDownloaded;
+          job.filesDone += 1;
+          if (dlRes.skipped) job.skippedVerifiedCount += 1;
+          else job.verifiedCount += 1;
+          if (dlRes.repaired) job.repairedCount += 1;
+          job.bytesDone = calcCurrentBytesDone();
+          job.activeConcurrency = pool.limit;
+          job.progress =
+            totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
+          updateSpeed(job.bytesDone, totalBytes);
+        } catch (err) {
+          inFlightBytes.delete(idx);
+          if (ctrl.abortController.signal.aborted || (err instanceof Error && err.message === 'ABORTED')) {
+            return;
+          }
+          job.failedCount += 1;
+          job.activeConcurrency = pool.limit;
+          if (!firstError) firstError = err instanceof Error ? err : new Error(String(err));
+          this.pushJobEvent(job, `Gagal: ${task.label} (${formatShortError(err)})`);
         }
       };
 
-      const workerCount = Math.max(1, Math.min(concurrency, tasks.length || 1));
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      await Promise.all(tasks.map((task, idx) => pool.run(() => executeTask(idx, task))));
 
       if (ctrl.paused) {
         this.emitJob(job, true);
