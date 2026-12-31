@@ -3,6 +3,8 @@ package com.nexora.launcher
 import android.app.Application
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.storage.StorageManager
+import java.io.File
+import java.io.FileOutputStream
 
 class NexoraApplication : Application() {
     lateinit var storageManager: StorageManager
@@ -15,11 +17,68 @@ class NexoraApplication : Application() {
         super.onCreate()
         storageManager = StorageManager(this)
         storageManager.ensureLayout()
+        extractBundledAssets()
 
         engineInitResponse = JavaCoreEngine.init(
             base = storageManager.baseDir,
             cache = storageManager.cacheDir
         )
+    }
+
+    /**
+     * Copies genuine ABI-independent launcher-core support libraries (authlib-injector,
+     * caciocavallo, pro-grade, sandbox policy, log4j patches) and default config JSON
+     * from APK assets into app-specific storage if missing. Does NOT overwrite existing
+     * files that were later updated via First Download.
+     */
+    private fun extractBundledAssets() {
+        val filesRoot = File(storageManager.baseDir, "files")
+        copyAssetTreeIfMissing("launcher-core", filesRoot)
+        copyAssetFileIfMissing(
+            "config/launcher_defaults.json",
+            File(storageManager.baseDir, "config/launcher_defaults.json")
+        )
+    }
+
+    private fun copyAssetTreeIfMissing(assetPath: String, destDir: File) {
+        val children = runCatching { assets.list(assetPath) }.getOrNull() ?: return
+        if (children.isEmpty()) {
+            val target = File(destDir.parentFile ?: destDir, File(assetPath).name)
+            copyAssetFileIfMissing(assetPath, target)
+            return
+        }
+        destDir.mkdirs()
+        for (name in children) {
+            val childAsset = "$assetPath/$name"
+            val subChildren = runCatching { assets.list(childAsset) }.getOrNull()
+            if (subChildren != null && subChildren.isNotEmpty()) {
+                copyAssetTreeIfMissing(childAsset, File(destDir, name))
+            } else {
+                copyAssetFileIfMissing(childAsset, File(destDir, name))
+            }
+        }
+    }
+
+    private fun copyAssetFileIfMissing(assetPath: String, target: File) {
+        if (target.exists() && target.length() > 0L) return
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        runCatching {
+            assets.open(assetPath).use { input ->
+                FileOutputStream(tmp).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                    output.fd.sync()
+                }
+            }
+            if (tmp.length() > 0L) {
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+            } else {
+                tmp.delete()
+            }
+        }.onFailure {
+            tmp.delete()
+        }
     }
 
     override fun onTerminate() {

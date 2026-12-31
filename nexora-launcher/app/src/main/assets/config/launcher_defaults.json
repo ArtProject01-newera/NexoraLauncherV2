@@ -1,0 +1,28 @@
+{
+  "applicationId": "com.nexora.launcher",
+  "engineType": "pure-java-engine",
+  "fullFeatureApk": true,
+  "firstDownloadOnly": true,
+  "orientationLock": "landscape",
+  "nativeBridgeLibrary": "libnexora_renderer.so",
+  "jvmHostLibrary": "merged-into-libnexora_renderer.so",
+  "bundledRuntimeIncluded": false,
+  "runtimeAcquisitionPolicy": "first-download-per-abi",
+  "defaultRendererId": "gl4es",
+  "defaultResolutionWidth": 1280,
+  "defaultResolutionHeight": 720,
+  "defaultLanguage": "id",
+  "bundledLauncherCore": [
+    "libraries/authlib-injector/authlib-injector-1.2.8.jar",
+    "libraries/caciocavallo/ResConfHack.jar",
+    "libraries/caciocavallo/cacio-androidnw-1.10-SNAPSHOT.jar",
+    "libraries/caciocavallo/cacio-shared-1.10-SNAPSHOT.jar",
+    "libraries/caciocavallo17/cacio-shared-1.18-SNAPSHOT.jar",
+    "libraries/caciocavallo17/cacio-tta-1.18-SNAPSHOT.jar",
+    "libraries/launcher-core/java_sandbox.policy",
+    "libraries/launcher-core/log4j-rce-patch-1.7.xml",
+    "libraries/launcher-core/log4j-rce-patch-1.12.xml",
+    "libraries/launcher-core/log4j-rce-patch-1.21.2.xml",
+    "libraries/launcher-core/pro-grade.jar"
+  ]
+}

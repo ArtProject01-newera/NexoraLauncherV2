@@ -31,7 +31,7 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.xora.launcher"
+        applicationId = "com.nexora.launcher"
         minSdk = 24
         targetSdk = 35
         versionCode = 100
@@ -146,6 +146,7 @@ android {
 
     sourceSets {
         getByName("main") {
+            assets.srcDirs("src/main/assets")
             jniLibs.srcDirs("src/main/jniLibs")
         }
     }

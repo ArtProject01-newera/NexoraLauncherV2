@@ -127,8 +127,8 @@ jobs:
             exit 1
           fi
           mkdir -p release-artifacts
-          bash scripts/verify-abi.sh app/build/outputs/apk/debug "release-artifacts/SHA256SUMS-debug-${{ matrix.abi }}.txt"
-          bash scripts/verify-abi.sh app/build/outputs/apk/release "release-artifacts/SHA256SUMS-release-${{ matrix.abi }}.txt"
+          bash scripts/verify-abi.sh app/build/outputs/apk/debug "release-artifacts/SHA256SUMS-debug-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-debug-${{ matrix.abi }}.txt"
+          bash scripts/verify-abi.sh app/build/outputs/apk/release "release-artifacts/SHA256SUMS-release-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-release-${{ matrix.abi }}.txt"
           cp "$DEBUG_APK" release-artifacts/
           cp "$RELEASE_APK" release-artifacts/
           ls -lh release-artifacts/
