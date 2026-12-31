@@ -196,7 +196,7 @@ class JavaInstanceManager(private val instancesRoot: File) {
         return JavaInstance(
             id = id,
             name = o.optString("name", id),
-            versionId = o.optString("versionId", "1.21.4"),
+            versionId = o.optString("versionId", ""),
             modLoader = normalizeLoader(o.optString("modLoader", "vanilla")),
             modLoaderVersion = if (o.isNull("modLoaderVersion")) null else o.optString("modLoaderVersion"),
             runtimeId = o.optString("runtimeId", "auto"),

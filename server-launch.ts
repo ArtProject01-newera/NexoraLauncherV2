@@ -358,7 +358,6 @@ export class WebInstanceStore {
     this.rootDir = rootDir;
     this.indexPath = path.join(rootDir, 'instances.json');
     fs.mkdirSync(rootDir, { recursive: true });
-    this.ensureDefaultInstance();
   }
 
   private readAll(): GameInstanceRecord[] {
@@ -407,20 +406,6 @@ export class WebInstanceStore {
     return dirs;
   }
 
-  private ensureDefaultInstance(): void {
-    if (this.readAll().length > 0) return;
-    this.create({
-      name: 'Vanilla 1.21.4 (Isolated)',
-      versionId: '1.21.4',
-      runtimeId: 'auto',
-      rendererId: 'auto',
-      maxMemoryMb: 2048,
-      width: 1280,
-      height: 720,
-      extraJvmArgs: '',
-    });
-  }
-
   list(): GameInstanceRecord[] {
     return this.readAll();
   }
@@ -444,9 +429,9 @@ export class WebInstanceStore {
     if (name.length < 2 || name.length > 48) {
       return { ok: false, status: 400, error: 'Nama instance harus 2–48 karakter.' };
     }
-    const versionId = typeof input.versionId === 'string' ? input.versionId.trim() : '1.21.4';
-    if (!VALID_VERSION_RE.test(versionId)) {
-      return { ok: false, status: 400, error: 'Format versi Minecraft tidak valid.' };
+    const versionId = typeof input.versionId === 'string' ? input.versionId.trim() : '';
+    if (!versionId || !VALID_VERSION_RE.test(versionId)) {
+      return { ok: false, status: 400, error: 'Pilih versi Minecraft yang valid terlebih dahulu.' };
     }
     const allowedRuntimes = new Set(['auto', 'internal-8', 'internal-17', 'internal-21', 'internal-25']);
     const runtimeId = input.runtimeId && allowedRuntimes.has(input.runtimeId) ? input.runtimeId : 'auto';

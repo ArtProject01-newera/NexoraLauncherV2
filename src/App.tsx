@@ -85,7 +85,7 @@ export default function App() {
     'app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt'
   );
 
-  const [installerVersionId, setInstallerVersionId] = useState<string>('1.21.4');
+  const [installerVersionId, setInstallerVersionId] = useState<string>('');
   const [fmPath, setFmPath] = useState<string>('');
   const [fmScope, setFmScope] = useState<'minecraft' | 'instance'>('minecraft');
   const [vlDirs, setVlDirs] = useState<string[]>(() => {

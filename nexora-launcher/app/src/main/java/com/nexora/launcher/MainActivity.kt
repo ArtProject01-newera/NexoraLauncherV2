@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
     private var stageState: StageState = StageState.HOME
     private var accSubView: AccSubView = AccSubView.MENU
     private var activeTab: DashTab = DashTab.DASHBOARD
-    private var selectedVersionId: String = "1.21.4"
+    private var selectedVersionId: String = ""
     private var installedInstances: List<JavaInstance> = emptyList()
     private var selectedInstance: JavaInstance? = null
     private var mojangReleases: List<MojangReleaseItem> = emptyList()
@@ -825,7 +825,7 @@ class MainActivity : AppCompatActivity() {
         currentRamMb = prefs.getInt(KEY_RAM_MB, defaultRam)
         currentResolutionW = prefs.getInt(KEY_RES_W, 1280)
         currentResolutionH = prefs.getInt(KEY_RES_H, 720)
-        selectedVersionId = prefs.getString(KEY_SELECTED_VERSION, "1.21.4") ?: "1.21.4"
+        selectedVersionId = prefs.getString(KEY_SELECTED_VERSION, "") ?: ""
 
         val savedRuntime = prefs.getString(KEY_RUNTIME_ID, defaultRuntime) ?: defaultRuntime
         viewModel.selectRuntime(savedRuntime)
@@ -1930,25 +1930,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateCapsuleTexts() {
+        val hasVersion = selectedVersionId.isNotBlank()
         val inst = selectedInstance
-        val matched = inst != null && inst.versionId == selectedVersionId
+        val matched = hasVersion && inst != null && inst.versionId == selectedVersionId
         val dl = lastDownloadState
-        val isDownloadingThis = dl.active && dl.versionId == selectedVersionId
-        binding.tvCapsuleVersionTitle.text = if (matched) inst!!.name else "Java $selectedVersionId"
-        binding.tvCapsuleVersionSub.text = "Ukuran ± ${estimateSizeMb(selectedVersionId)} MB"
-        binding.tagMcVersion.text = "Minecraft $selectedVersionId"
-        binding.tvPlayBtnLabel.text = getString(R.string.mc_play)
+        val isDownloadingThis = hasVersion && dl.active && dl.versionId == selectedVersionId
+        binding.tvCapsuleVersionTitle.text = when {
+            matched -> inst!!.name
+            hasVersion -> "Java $selectedVersionId"
+            else -> "Belum ada versi"
+        }
+        binding.tvCapsuleVersionSub.text = when {
+            hasVersion -> "Ukuran ± ${estimateSizeMb(selectedVersionId)} MB"
+            else -> "Pilih & unduh versi Minecraft"
+        }
+        binding.tagMcVersion.text = if (hasVersion) "Minecraft $selectedVersionId" else "Belum ada versi"
+        binding.tvPlayBtnLabel.text = if (hasVersion) getString(R.string.mc_play) else "Pilih Versi"
         binding.tvPanelPlayLabel.text = when {
             isDownloadingThis -> "Mengunduh ${dl.progress}%"
             matched -> "Main ${inst!!.versionId}"
-            else -> "Pasang $selectedVersionId"
+            hasVersion -> "Pasang $selectedVersionId"
+            else -> "Pilih Versi"
         }
         when {
             isDownloadingThis -> {
                 binding.tvCapsuleDlLabel.text = dl.label.ifBlank { "Mengunduh ${dl.progress}%" }
                 binding.pbCapsuleDl.progress = dl.progress.coerceIn(0, 100)
             }
-            dl.failed && dl.versionId == selectedVersionId -> {
+            hasVersion && dl.failed && dl.versionId == selectedVersionId -> {
                 binding.tvCapsuleDlLabel.text = dl.label.ifBlank { "Gagal mengunduh" }
                 binding.pbCapsuleDl.progress = dl.progress.coerceIn(0, 100)
             }
@@ -1963,6 +1972,13 @@ class MainActivity : AppCompatActivity() {
         val dl = lastDownloadState
         if (dl.active) {
             showToast("Masih mengunduh, tunggu dulu")
+            return
+        }
+        if (selectedVersionId.isBlank()) {
+            showToast("Pilih dan unduh versi Minecraft terlebih dahulu")
+            populateVersionPicker()
+            if (mojangReleases.isEmpty()) loadMojangReleasesInBackground(activeVersionFilter)
+            setStageState(StageState.VER)
             return
         }
         val inst = selectedInstance

@@ -127,8 +127,6 @@ class RealSetupManager(
     private val filesRoot = File(baseStorageDir, "files")
     private val runtimeDir = runtimeRootDir
     private val runtimeParentDir = runtimeDir.parentFile ?: runtimeDir
-    private val minecraftRoot = File(baseStorageDir, "minecraft")
-    private val minecraftCacheDir = File(context.cacheDir, "minecraft_dl")
     private val librariesDir = File(filesRoot, "libraries")
     private val assetsDir = File(filesRoot, "assets")
     private val versionsDir = File(filesRoot, "versions")
@@ -141,7 +139,6 @@ class RealSetupManager(
     private val liveProgress = ConcurrentHashMap<String, LiveProgress>()
     private val installAllCancel = AtomicBoolean(false)
     private val installAllRunning = AtomicBoolean(false)
-    @Volatile private var activeMcEngine: MinecraftDownloadEngine? = null
     @Volatile private var queueOrderOverride: List<String> = emptyList()
     @Volatile private var queueActiveFlag: Boolean = false
     @Volatile private var queuePausedOfflineFlag: Boolean = false
@@ -220,7 +217,11 @@ class RealSetupManager(
             if (stateFile.exists()) {
                 val parsed = JSONObject(stateFile.readText(Charsets.UTF_8))
                 if (parsed.has("components")) {
+                    val comps = parsed.optJSONObject("components")
+                    val removedStale = comps != null && comps.has("minecraft-core")
+                    comps?.remove("minecraft-core")
                     stateJson = parsed
+                    if (removedStale) saveState()
                     return
                 }
             }
@@ -365,12 +366,12 @@ class RealSetupManager(
         val errors = mutableListOf<String>()
         val targetSuffix = if (abi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
 
-        // 1. Live Android OpenJDK builds from AngelAuraMC/openjdk-build-multiarch
+        // 1. Live Android OpenJDK builds from AngelAuraMC/angelauramc-openjdk-build
         data class JreMeta(val version: String, val tag: String, val url: String, val size: Long, val sha256: String?, val error: String?)
         val jreMap = mutableMapOf<Int, JreMeta>()
         runCatching {
             val body = fetchText(
-                "https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30",
+                OPENJDK_RELEASES_API_URL,
                 "application/vnd.github+json"
             )
             val releases = JSONArray(body)
@@ -404,17 +405,28 @@ class RealSetupManager(
                     }
                     if (found != null) break
                 }
-                jreMap[major] = found ?: JreMeta(
-                    "Java $major ($abi)",
-                    "missing-$major-$abi",
-                    "",
-                    0L,
-                    null,
-                    "Aset Android $assetName tidak tersedia untuk arsitektur $abi pada rilis resmi."
-                )
+                if (found != null) {
+                    jreMap[major] = found
+                }
             }
         }.onFailure { err ->
-            errors.add("OpenJDK: ${err.message}")
+            errors.add("OpenJDK API: ${err.message}")
+        }
+        // Always fall back to canonical direct GitHub release URLs when API is unavailable or rate-limited
+        for (major in listOf(8, 17, 21, 25)) {
+            if (!jreMap.containsKey(major)) {
+                val assetName = "jre$major-$targetSuffix"
+                val tag = "download_jre$major"
+                val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
+                jreMap[major] = JreMeta(
+                    version = "OpenJDK $major ($abi)",
+                    tag = tag,
+                    url = directUrl,
+                    size = probeContentLength(directUrl),
+                    sha256 = null,
+                    error = null
+                )
+            }
         }
 
         // 2. Mojang official version manifest for version-specific LWJGL/JNA/Java requirement
@@ -700,19 +712,6 @@ class RealSetupManager(
             artifacts = emptyList(),
             totalBytes = 0L
         )
-        entries["minecraft-core"] = CatalogEntry(
-            id = "minecraft-core",
-            name = "Minecraft $cleanMc",
-            description = "Version JSON, Client JAR, Library, Asset Index & Assets",
-            version = "Mojang Official ($cleanMc)",
-            sourceKey = "mc-core:$cleanMc:$abi",
-            sourceLabel = "Mojang Official",
-            required = true,
-            compatible = true,
-            incompatibilityReason = null,
-            artifacts = emptyList(),
-            totalBytes = 0L
-        )
 
         val result = CachedCatalog(
             fetchedAtMs = System.currentTimeMillis(),
@@ -722,7 +721,9 @@ class RealSetupManager(
             entries = entries,
             error = if (errors.isNotEmpty()) errors.joinToString(" | ") else null
         )
-        cachedCatalog = result
+        if (errors.isEmpty()) {
+            cachedCatalog = result
+        }
         return result
     }
 
@@ -800,26 +801,6 @@ class RealSetupManager(
 
     private fun checkDiskIntegrity(id: String, entry: CatalogEntry): Triple<Boolean, Boolean, Long> {
         val rec = componentsRecord().optJSONObject(id) ?: return Triple(false, false, 0L)
-        if (id == "minecraft-core") {
-            val mcId = entry.sourceKey.split(":").getOrNull(1)?.takeIf { it.isNotBlank() } ?: return Triple(false, false, 0L)
-            val versionDir = File(minecraftRoot, "versions/$mcId")
-            val installManifestFile = File(versionDir, "install-manifest.json")
-            val versionJson = File(versionDir, "$mcId.json")
-            val clientJar = File(versionDir, "$mcId.jar")
-            if (!installManifestFile.isFile || !versionJson.isFile || !clientJar.isFile || clientJar.length() <= 1024L) {
-                return Triple(false, false, 0L)
-            }
-            val manifest = runCatching { JSONObject(installManifestFile.readText(Charsets.UTF_8)) }.getOrNull()
-                ?: return Triple(false, false, 0L)
-            if (!manifest.optBoolean("readyToLaunch", false)) return Triple(false, false, rec.optLong("totalBytes", 0L))
-            if (manifest.optString("integrityStatus") != "installed") return Triple(false, false, rec.optLong("totalBytes", 0L))
-            val savedKey = rec.optString("sourceKey")
-            val outdated = savedKey.isNotBlank() && savedKey != entry.sourceKey
-            val estBytes = rec.optLong("totalBytes", 0L)
-                .takeIf { it > 0L }
-                ?: (manifest.optLong("clientJarSize", 0L) + manifest.optLong("librariesBytes", 0L) + manifest.optLong("assetsBytes", 0L))
-            return Triple(true, outdated, estBytes)
-        }
         if (id == "renderer-deps") {
             val currentAbi = JavaCoreEngine.targetAbi()
             val savedAbi = rec.optString("abi")
@@ -1294,97 +1275,6 @@ class RealSetupManager(
             val snap = inspect(mcVersion, false)
             onUpdate(snap)
             return snap
-        }
-        if (componentId == "minecraft-core") {
-            val cancel = AtomicBoolean(false)
-            cancelFlags[componentId] = cancel
-            val engine = MinecraftDownloadEngine(minecraftRoot, minecraftCacheDir)
-            activeMcEngine = engine
-            val dlStatus = if (attempt > 1) RealSetupStatus.RETRYING else RealSetupStatus.DOWNLOADING
-            var lastEmit = 0L
-            try {
-                liveProgress[componentId] = LiveProgress(
-                    dlStatus, 0L, 0L, 0L, null, null, attempt, maxAttempts, true,
-                    "Mengambil metadata resmi Mojang ($mcVersion)"
-                )
-                onUpdate(inspect(mcVersion, false))
-
-                val result = engine.installVersion(
-                    versionId = mcVersion,
-                    abi = catalog.abi,
-                    assetScope = "full"
-                ) { p ->
-                    val mapped = when {
-                        p.state == "installing" -> RealSetupStatus.EXTRACTING
-                        p.state == "completed" -> RealSetupStatus.VERIFYING
-                        attempt > 1 -> RealSetupStatus.RETRYING
-                        else -> RealSetupStatus.DOWNLOADING
-                    }
-                    liveProgress[componentId] = LiveProgress(
-                        status = mapped,
-                        downloadedBytes = p.bytesDone,
-                        totalBytes = p.bytesTotal,
-                        speedBytesPerSec = p.speedBytesPerSec,
-                        etaSeconds = p.etaSeconds,
-                        error = p.error,
-                        attempt = attempt,
-                        maxAttempts = maxAttempts,
-                        retryable = true,
-                        phaseNote = "${p.phase} (${p.filesDone}/${p.filesTotal})"
-                    )
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmit >= 200L || p.state != "downloading") {
-                        lastEmit = now
-                        onUpdate(inspect(mcVersion, false))
-                    }
-                }
-                if (!result.optBoolean("ok", false)) {
-                    val err = result.optString("error").ifBlank { "Gagal mengunduh file inti Minecraft $mcVersion." }
-                    throw IllegalStateException(err)
-                }
-                liveProgress[componentId] = LiveProgress(
-                    RealSetupStatus.VERIFYING, 0L, 0L, 0L, null, null, attempt, maxAttempts, true, "Memvalidasi integritas Minecraft $mcVersion"
-                )
-                onUpdate(inspect(mcVersion, false))
-                val verify = engine.verifyVersion(mcVersion, catalog.abi)
-                if (!verify.optBoolean("readyToLaunch", false)) {
-                    val missingCount = verify.optInt("missingFiles", 0)
-                    val corruptLen = verify.optJSONArray("corruptedFiles")?.length() ?: 0
-                    throw IllegalStateException("Validasi Minecraft $mcVersion belum lengkap ($missingCount hilang, $corruptLen tidak cocok).")
-                }
-                val manifestFile = File(minecraftRoot, "versions/$mcVersion/install-manifest.json")
-                val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
-                val totalMcBytes = (manifest?.optLong("clientJarSize", 0L) ?: 0L) +
-                    (manifest?.optLong("librariesBytes", 0L) ?: 0L) +
-                    (manifest?.optLong("assetsBytes", 0L) ?: 0L)
-                val libCount = manifest?.optInt("librariesCount", 0) ?: 0
-                val assetCount = manifest?.optInt("assetsDownloaded", 0) ?: 0
-                val rec = JSONObject()
-                    .put("id", componentId)
-                    .put("version", entry.version)
-                    .put("sourceKey", entry.sourceKey)
-                    .put("totalBytes", totalMcBytes)
-                    .put("checksumVerified", true)
-                    .put("runtimeTestNote", "SHA-1 OK · $libCount library · $assetCount aset")
-                    .put("installedAt", System.currentTimeMillis())
-                componentsRecord().put(componentId, rec)
-                saveState()
-                liveProgress.remove(componentId)
-                val snap = inspect(mcVersion, false)
-                onUpdate(snap)
-                return snap
-            } catch (err: Exception) {
-                val msg = err.message ?: "Gagal memasang Minecraft $mcVersion."
-                val retryable = isTransientError(err)
-                liveProgress[componentId] = LiveProgress(
-                    RealSetupStatus.FAILED, 0L, 0L, 0L, null, msg, attempt, maxAttempts, retryable
-                )
-                onUpdate(inspect(mcVersion, false))
-                throw err
-            } finally {
-                if (activeMcEngine === engine) activeMcEngine = null
-                cancelFlags.remove(componentId)
-            }
         }
         if (!entry.compatible || entry.artifacts.isEmpty()) {
             val reason = entry.incompatibilityReason ?: "Komponen tidak kompatibel dengan perangkat ini."
@@ -1959,15 +1849,11 @@ class RealSetupManager(
 
     fun cancelComponent(componentId: String) {
         cancelFlags[componentId]?.set(true)
-        if (componentId == "minecraft-core") {
-            activeMcEngine?.cancelActiveDownload()
-        }
     }
 
     fun cancelAll() {
         installAllCancel.set(true)
         cancelFlags.values.forEach { it.set(true) }
-        activeMcEngine?.cancelActiveDownload()
     }
 
     fun isTransientError(err: Throwable?): Boolean {
@@ -2059,7 +1945,8 @@ class RealSetupManager(
                     }
                 }
 
-                val headers = if (existingBytes > 0L) mapOf("Range" to "bytes=$existingBytes-") else emptyMap()
+                val headers = mutableMapOf("Accept-Encoding" to "identity")
+                if (existingBytes > 0L) headers["Range"] = "bytes=$existingBytes-"
                 val (conn, _) = openOfficialConnection(artifact.url, "GET", headers, 20000, 45000)
                 try {
                     val code = conn.responseCode
@@ -2309,6 +2196,10 @@ class RealSetupManager(
         private const val USER_AGENT = "XoraLauncher-Android/1.0"
         private const val MAX_REDIRECTS = 8
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val OPENJDK_RELEASES_API_URL =
+            "https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases?per_page=30"
+        private const val OPENJDK_RELEASES_DOWNLOAD_BASE =
+            "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download"
         private const val POJAV_BASE =
             "https://raw.githubusercontent.com/PojavLauncherTeam/PojavLauncher/v3_openjdk/app_pojavlauncher/src/main/assets/components"
 

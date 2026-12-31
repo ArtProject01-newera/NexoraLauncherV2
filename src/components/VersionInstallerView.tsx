@@ -27,7 +27,7 @@ const LOADERS: Array<{ id: LoaderId; label: string }> = [
 ];
 
 export function VersionInstallerView({
-  initialVersionId = '1.21.4',
+  initialVersionId = '',
   deviceAbi,
   defaultRendererId,
   defaultRamMb,
@@ -40,7 +40,7 @@ export function VersionInstallerView({
   const [loader, setLoader] = useState<LoaderId>('fabric');
   const [loaderVersions, setLoaderVersions] = useState<string[]>([]);
   const [selectedLoaderVersion, setSelectedLoaderVersion] = useState('');
-  const [instanceName, setInstanceName] = useState(`Nexora ${initialVersionId}`);
+  const [instanceName, setInstanceName] = useState(initialVersionId ? `Nexora ${initialVersionId}` : '');
 
   const [detail, setDetail] = useState<MojangVersionDetailResponse | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeResolveResponse | null>(null);
@@ -51,7 +51,7 @@ export function VersionInstallerView({
 
   useEffect(() => {
     setMcVersion(initialVersionId);
-    setInstanceName(`Nexora ${initialVersionId}`);
+    setInstanceName(initialVersionId ? `Nexora ${initialVersionId}` : '');
   }, [initialVersionId]);
 
   useEffect(() => {
@@ -110,6 +110,10 @@ export function VersionInstallerView({
   }, [loadMetadata]);
 
   const handleInstall = async () => {
+    if (!mcVersion.trim()) {
+      setErrorMessage('Pilih versi Minecraft terlebih dahulu.');
+      return;
+    }
     const cleanName = instanceName.trim();
     if (cleanName.length < 2) {
       setErrorMessage('Nama instance minimal 2 karakter.');
@@ -238,18 +242,21 @@ export function VersionInstallerView({
                 onChange={(e) => {
                   const next = e.target.value;
                   setMcVersion(next);
-                  setInstanceName(`Nexora ${next} ${loader}`);
+                  setInstanceName(next ? `Nexora ${next} ${loader}` : '');
                 }}
                 className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/10 text-sm text-white tabular-nums"
               >
                 {versions.length === 0 ? (
-                  <option value={mcVersion}>{mcVersion} (memuat...)</option>
+                  <option value={mcVersion}>{mcVersion ? `${mcVersion} (memuat...)` : 'Memuat daftar versi...'}</option>
                 ) : (
-                  versions.map((ver) => (
-                    <option key={ver} value={ver}>
-                      {ver}
-                    </option>
-                  ))
+                  <>
+                    <option value="">Pilih versi Minecraft...</option>
+                    {versions.map((ver) => (
+                      <option key={ver} value={ver}>
+                        {ver}
+                      </option>
+                    ))}
+                  </>
                 )}
               </select>
             </div>
@@ -267,7 +274,7 @@ export function VersionInstallerView({
                     type="button"
                     onClick={() => {
                       setLoader(item.id);
-                      setInstanceName(`Nexora ${mcVersion} ${item.label}`);
+                      setInstanceName(mcVersion ? `Nexora ${mcVersion} ${item.label}` : '');
                     }}
                     className={`h-10 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                       active

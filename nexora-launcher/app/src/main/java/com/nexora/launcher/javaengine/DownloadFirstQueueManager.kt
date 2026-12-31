@@ -98,13 +98,14 @@ class DownloadFirstQueueManager private constructor(
                 val arr = obj.optJSONArray("queueOrder") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val id = arr.optString(i)
-                    if (id.isNotBlank()) queueOrder.add(id)
+                    if (id.isNotBlank() && id != "minecraft-core") queueOrder.add(id)
                 }
                 failedItems.clear()
                 val fails = obj.optJSONObject("failedItems") ?: JSONObject()
                 val keys = fails.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
+                    if (k == "minecraft-core") continue
                     fails.optJSONObject(k)?.let { failedItems[k] = it }
                 }
             }

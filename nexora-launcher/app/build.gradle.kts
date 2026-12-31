@@ -83,7 +83,7 @@ android {
             val abiFilter = output.getFilter(com.android.build.OutputFile.ABI)
             if (abiFilter != null) {
                 val shortAbi = abiShortNames[abiFilter] ?: abiFilter
-                output.outputFileName = "Nexora-${shortAbi}-${variant.buildType.name}.apk"
+                output.outputFileName = "Xora-Launcher-${shortAbi}-${variant.buildType.name}.apk"
             }
         }
     }

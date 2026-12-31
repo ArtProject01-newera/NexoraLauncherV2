@@ -195,8 +195,8 @@ jobs:
         run: |
           SHORT="${{ matrix.short }}"
           TARGET_ABI="${{ matrix.abi }}"
-          DEBUG_APK="app/build/outputs/apk/debug/Nexora-${SHORT}-debug.apk"
-          RELEASE_APK="app/build/outputs/apk/release/Nexora-${SHORT}-release.apk"
+          DEBUG_APK="app/build/outputs/apk/debug/Xora-Launcher-${SHORT}-debug.apk"
+          RELEASE_APK="app/build/outputs/apk/release/Xora-Launcher-${SHORT}-release.apk"
 
           if [ ! -s "$DEBUG_APK" ]; then
             echo "ERROR: Missing or empty Debug APK: $DEBUG_APK" >&2
@@ -233,8 +233,8 @@ jobs:
             --require-signed \
             --require-tools
 
-          cp "$DEBUG_APK" "release-artifacts/Nexora-${SHORT}-debug.apk"
-          cp "$RELEASE_APK" "release-artifacts/Nexora-${SHORT}-release.apk"
+          cp "$DEBUG_APK" "release-artifacts/Xora-Launcher-${SHORT}-debug.apk"
+          cp "$RELEASE_APK" "release-artifacts/Xora-Launcher-${SHORT}-release.apk"
 
           {
             echo "BUILD_ABI            : ${TARGET_ABI}"
@@ -251,25 +251,25 @@ jobs:
 
           # Package standalone CRC32-verified & round-trip extraction-tested ZIP archives ONLY after verification succeeds
           python3 scripts/package-verified-zip.py \
-            "release-artifacts/Nexora-${SHORT}-debug.zip" \
-            "release-artifacts/Nexora-${SHORT}-debug.apk" \
+            "release-artifacts/Xora-Launcher-${SHORT}-debug.zip" \
+            "release-artifacts/Xora-Launcher-${SHORT}-debug.apk" \
             "release-artifacts/SHA256SUMS.txt" \
             "release-artifacts/APK-AUDIT.txt"
 
           python3 scripts/package-verified-zip.py \
-            "release-artifacts/Nexora-${SHORT}-release.zip" \
-            "release-artifacts/Nexora-${SHORT}-release.apk" \
+            "release-artifacts/Xora-Launcher-${SHORT}-release.zip" \
+            "release-artifacts/Xora-Launcher-${SHORT}-release.apk" \
             "release-artifacts/SHA256SUMS.txt" \
             "release-artifacts/APK-AUDIT.txt"
 
           # Append ZIP SHA-256 checksums to master SHA256SUMS.txt
-          sha256sum "release-artifacts/Nexora-${SHORT}-debug.zip" "release-artifacts/Nexora-${SHORT}-release.zip" | sed 's|release-artifacts/||g' >> "release-artifacts/SHA256SUMS.txt"
+          sha256sum "release-artifacts/Xora-Launcher-${SHORT}-debug.zip" "release-artifacts/Xora-Launcher-${SHORT}-release.zip" | sed 's|release-artifacts/||g' >> "release-artifacts/SHA256SUMS.txt"
 
           echo "=== Verified release-artifacts/ ==="
           ls -lh release-artifacts/
           cat release-artifacts/SHA256SUMS.txt
           {
-            echo "### Nexora ${{ matrix.short }} (${{ matrix.abi }}) APK Audit"
+            echo "### Xora Launcher ${{ matrix.short }} (${{ matrix.abi }}) APK Audit"
             echo '```'
             cat release-artifacts/APK-AUDIT.txt
             echo '```'
@@ -278,12 +278,12 @@ jobs:
       - name: Upload verified ${{ matrix.short }} artifacts (uncompressed wrapper)
         uses: actions/upload-artifact@v4
         with:
-          name: Nexora-${{ matrix.short }}
+          name: Xora-Launcher-${{ matrix.short }}
           path: |
-            nexora-launcher/release-artifacts/Nexora-${{ matrix.short }}-debug.apk
-            nexora-launcher/release-artifacts/Nexora-${{ matrix.short }}-release.apk
-            nexora-launcher/release-artifacts/Nexora-${{ matrix.short }}-debug.zip
-            nexora-launcher/release-artifacts/Nexora-${{ matrix.short }}-release.zip
+            nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.apk
+            nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-release.apk
+            nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.zip
+            nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-release.zip
             nexora-launcher/release-artifacts/SHA256SUMS.txt
             nexora-launcher/release-artifacts/APK-AUDIT.txt
           compression-level: 0
@@ -305,13 +305,13 @@ jobs:
       - name: Download ARMv7 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Nexora-armv7
+          name: Xora-Launcher-armv7
           path: dist-release/armv7
 
       - name: Download ARM64 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Nexora-arm64
+          name: Xora-Launcher-arm64
           path: dist-release/arm64
 
       - name: Combine SHA256SUMS.txt & verify contents

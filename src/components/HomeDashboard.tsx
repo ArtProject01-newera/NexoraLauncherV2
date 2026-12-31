@@ -565,7 +565,7 @@ export function HomeDashboard({
   const [overlaySubPage, setOverlaySubPage] = useState<NexoraPageId | null>(null);
   const [confirmDeleteUuid, setConfirmDeleteUuid] = useState<string | null>(null);
 
-  const [previewVersion, setPreviewVersion] = useState<string>('1.21.4');
+  const [previewVersion, setPreviewVersion] = useState<string>('');
   const [ramDraft, setRamDraft] = useState(settings.defaultRamMb);
   const [jvmArgsDraft, setJvmArgsDraft] = useState(settings.extraJvmArgs || '');
   const [toast, setToast] = useState<string | null>(null);
@@ -872,10 +872,16 @@ export function HomeDashboard({
 
   const activeVersionLabel = previewMatchesInstalled
     ? previewMatchesInstalled.name
-    : `Java ${previewVersion}`;
+    : previewVersion
+      ? `Java ${previewVersion}`
+      : 'Belum ada versi';
 
   const activeVersionSubtitle = (() => {
-    if (!previewMatchesInstalled) return `Ukuran ± ${estimateSizeMb(previewVersion)} MB`;
+    if (!previewMatchesInstalled) {
+      return previewVersion
+        ? `Ukuran ± ${estimateSizeMb(previewVersion)} MB`
+        : 'Pilih & unduh versi Minecraft';
+    }
     const l = previewMatchesInstalled.modLoader;
     const lLabel =
       l === 'optifine'
@@ -1010,6 +1016,11 @@ export function HomeDashboard({
     if (previewMatchesInstalled) {
       showToast(`Memulai ${previewMatchesInstalled.name} (MC ${previewMatchesInstalled.versionId})`);
       await onPlayInstance(previewMatchesInstalled.id);
+      return;
+    }
+    if (!previewVersion) {
+      setViewState('ver');
+      showToast('Pilih dan unduh versi Minecraft terlebih dahulu');
       return;
     }
     if (onOpenInstaller) {
@@ -1526,7 +1537,7 @@ export function HomeDashboard({
           <span>Nexora V3</span>
         </div>
         <div className="xora-tag xora-tag-right xora-morph tabular-nums">
-          MC {previewVersion} · {settings.defaultRuntimeId.replace('internal-', 'J')} · {settings.defaultRendererId}
+          {previewVersion ? `MC ${previewVersion}` : 'Belum ada versi'} · {settings.defaultRuntimeId.replace('internal-', 'J')} · {settings.defaultRendererId}
         </div>
 
         {/* Floating Frosted Glass Capsule (Play + Version Selector + Progress) */}
@@ -1572,7 +1583,13 @@ export function HomeDashboard({
             className="xora-play-btn cursor-pointer"
             onClick={handlePlay}
             disabled={launching}
-            aria-label={previewMatchesInstalled ? `Mainkan ${activeVersionLabel}` : `Pasang ${activeVersionLabel}`}
+            aria-label={
+              previewMatchesInstalled
+                ? `Mainkan ${activeVersionLabel}`
+                : previewVersion
+                  ? `Pasang ${activeVersionLabel}`
+                  : 'Pilih versi Minecraft'
+            }
           >
             {launching ? (
               <RefreshCw className="w-5 h-5 animate-spin shrink-0" aria-hidden="true" />
@@ -1581,7 +1598,7 @@ export function HomeDashboard({
             )}
             {!isExpandedCapsule && (
               <span className="whitespace-nowrap">
-                {launching ? 'Membuka...' : 'Play'}
+                {launching ? 'Membuka...' : previewMatchesInstalled ? 'Play' : previewVersion ? 'Pasang' : 'Pilih Versi'}
               </span>
             )}
           </button>

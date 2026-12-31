@@ -100,15 +100,22 @@ class SetupDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun promoteToForeground(notification: Notification) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val typed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
-            } else {
+            }
+        } else {
+            null
+        }
+        if (typed == null || typed.isFailure) {
+            runCatching {
                 startForeground(NOTIFICATION_ID, notification)
+            }.onFailure { err ->
+                android.util.Log.w("SetupDownloadService", "startForeground failed", err)
             }
         }
     }
@@ -264,12 +271,37 @@ class SetupDownloadService : Service() {
         const val EXTRA_COMPONENT_ID = "extra_component_id"
 
         private fun dispatch(context: Context, intent: Intent) {
-            runCatching {
+            val started = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent.action != ACTION_CANCEL) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+            }
+            if (started.isFailure) {
+                android.util.Log.w(
+                    "SetupDownloadService",
+                    "Service dispatch failed for ${intent.action}; using in-process queue fallback",
+                    started.exceptionOrNull()
+                )
+                runInProcessFallback(context.applicationContext, intent)
+            }
+        }
+
+        private fun runInProcessFallback(appContext: Context, intent: Intent) {
+            val qm = DownloadFirstQueueManager.getInstance(appContext)
+            val mcVersion = intent.getStringExtra(EXTRA_MC_VERSION).orEmpty()
+                .ifBlank { qm.persistedMcVersion() }
+            when (intent.action) {
+                ACTION_CANCEL -> qm.cancelQueue()
+                ACTION_INSTALL_ALL -> qm.enqueueAllRequired(mcVersion)
+                ACTION_INSTALL_SINGLE, ACTION_RETRY_COMPONENT -> {
+                    val compId = intent.getStringExtra(EXTRA_COMPONENT_ID).orEmpty()
+                    if (compId.isNotBlank()) {
+                        qm.enqueueSingle(compId, mcVersion, isRetry = intent.action == ACTION_RETRY_COMPONENT)
+                    }
+                }
+                ACTION_RESUME_PENDING -> qm.resumePendingQueueIfAny()
             }
         }
 

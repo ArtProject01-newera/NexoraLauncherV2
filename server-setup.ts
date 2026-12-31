@@ -1110,7 +1110,7 @@ export class XoraSetupManager {
     let internetConnected = false;
     const internetErrors: string[] = [];
 
-    // 1. Fetch Android OpenJDK builds from AngelAuraMC/openjdk-build-multiarch
+    // 1. Fetch Android OpenJDK builds from AngelAuraMC/angelauramc-openjdk-build
     const jreMap = new Map<
       number,
       {
@@ -1125,7 +1125,7 @@ export class XoraSetupManager {
     const targetSuffix = abi === 'arm64-v8a' ? 'android-arm64.tar.xz' : 'android-arm.tar.xz';
     try {
       const { response } = await fetchWithAllowlist(
-        'https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30',
+        'https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases?per_page=30',
         { headers: { Accept: 'application/vnd.github+json' } },
         15000
       );

@@ -184,9 +184,11 @@ class RuntimeManager {
         val expectedAssetName = "jre$major-$targetSuffix"
         val preferredTag = "download_jre$major"
 
-        val endpoint = URL("https://api.github.com/repos/AngelAuraMC/openjdk-build-multiarch/releases?per_page=30")
+        val fallbackUrl = "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/$preferredTag/$expectedAssetName"
+        val endpoint = URL("https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases?per_page=30")
         val conn = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/vnd.github+json")
@@ -194,7 +196,14 @@ class RuntimeManager {
         }
 
         return try {
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode !in 200..299) {
+                return RuntimeAssetMatch(
+                    releaseTag = preferredTag,
+                    assetName = expectedAssetName,
+                    downloadUrl = fallbackUrl,
+                    sizeBytes = 0L
+                )
+            }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val releases = JSONArray(body)
             val orderedIndices = (0 until releases.length()).sortedByDescending { idx ->
@@ -216,7 +225,19 @@ class RuntimeManager {
                     }
                 }
             }
-            null
+            RuntimeAssetMatch(
+                releaseTag = preferredTag,
+                assetName = expectedAssetName,
+                downloadUrl = fallbackUrl,
+                sizeBytes = 0L
+            )
+        } catch (_: Exception) {
+            RuntimeAssetMatch(
+                releaseTag = preferredTag,
+                assetName = expectedAssetName,
+                downloadUrl = fallbackUrl,
+                sizeBytes = 0L
+            )
         } finally {
             conn.disconnect()
         }
