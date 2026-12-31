@@ -226,7 +226,9 @@ class JvmProbeService : Service() {
             if (arch.isEmpty()) return false
             return when (expectedAbi) {
                 "arm64-v8a" -> arch == "aarch64" || arch == "arm64" || arch == "arm64-v8a"
-                "armeabi-v7a" -> arch == "arm" || arch == "armv7l" || arch == "armv7" || arch == "armeabi-v7a" || arch == "arm32"
+                // OpenJDK 8 AArch32 builds legitimately report OS_ARCH="aarch32" in their release metadata.
+                // Actual binary architecture is still strictly verified against ELF32 EM_ARM (40).
+                "armeabi-v7a" -> arch == "arm" || arch == "armv7l" || arch == "armv7" || arch == "aarch32" || arch == "armeabi-v7a" || arch == "arm32"
                 else -> false
             }
         }

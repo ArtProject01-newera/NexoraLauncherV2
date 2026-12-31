@@ -65,6 +65,7 @@ object JavaCoreEngine {
 
     @Volatile private var baseDir: File? = null
     @Volatile private var cacheDir: File? = null
+    @Volatile private var internalRuntimeRootDir: File? = null
 
     fun targetAbi(): String {
         val supported = Build.SUPPORTED_ABIS.toList()
@@ -88,11 +89,16 @@ object JavaCoreEngine {
     fun requireCacheDir(): File = cacheDir
         ?: throw IllegalStateException("JavaCoreEngine cacheDir not initialized yet.")
 
-    fun runtimeRootDir(): File = JavaRuntimeManager.resolveRuntimeRoot(requireBaseDir())
+    fun runtimeRootDir(): File = internalRuntimeRootDir ?: JavaRuntimeManager.resolveRuntimeRoot(requireBaseDir())
 
-    fun init(base: File, cache: File): String {
+    fun init(
+        base: File,
+        cache: File,
+        runtimeRoot: File = JavaRuntimeManager.resolveRuntimeRoot(base)
+    ): String {
         baseDir = base
         cacheDir = cache
+        internalRuntimeRootDir = runtimeRoot
         listOf(
             "runtime",
             "instances",
@@ -111,22 +117,23 @@ object JavaCoreEngine {
             "accounts",
             "controls",
             "renderers",
-            "files/runtime",
             "files/libraries",
             "files/assets",
             "files/versions",
             "files/natives",
             "files/config"
         ).forEach { File(base, it).mkdirs() }
-        // Canonical per-version, per-ABI isolated runtime directories (shared with RealSetupManager & JavaRuntimeManager)
+        // Canonical per-version, per-ABI isolated runtime directories inside internal app storage
+        // so Bionic dlopen() is never blocked by Android 10+ external-storage noexec/linker namespaces.
+        runtimeRoot.mkdirs()
         for (major in listOf(8, 17, 21, 25)) {
             for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
-                File(base, "files/runtime/java$major/$abi").mkdirs()
+                File(runtimeRoot, "java$major/$abi").mkdirs()
             }
         }
         File(cache, "downloads").mkdirs()
         initialized.set(true)
-        appendLog("[JAVA-ENGINE] Initialized XORA $ENGINE_VERSION (abi=${targetAbi()}, sdk=${Build.VERSION.SDK_INT})")
+        appendLog("[JAVA-ENGINE] Initialized XORA $ENGINE_VERSION (abi=${targetAbi()}, sdk=${Build.VERSION.SDK_INT}, runtimeRoot=${runtimeRoot.absolutePath})")
         return JSONObject()
             .put("ok", true)
             .put("engine", "java-native")
@@ -134,6 +141,7 @@ object JavaCoreEngine {
             .put("abi", targetAbi())
             .put("baseDir", base.absolutePath)
             .put("cacheDir", cache.absolutePath)
+            .put("runtimeRoot", runtimeRoot.absolutePath)
             .toString()
     }
 
@@ -302,7 +310,7 @@ object JavaCoreEngine {
 
     fun scanContent(category: String): String {
         if (category.equals("runtimes", ignoreCase = true)) {
-            val rtManager = JavaRuntimeManager.forBaseDir(requireBaseDir())
+            val rtManager = JavaRuntimeManager.forRuntimeRoot(runtimeRootDir())
             val dir = rtManager.canonicalRuntimeRoot()
             val items = JSONArray()
             rtManager.detectAvailableRuntimes(includeUnverified = true).forEach { spec ->

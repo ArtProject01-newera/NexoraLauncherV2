@@ -21,7 +21,8 @@ class NexoraApplication : Application() {
 
         engineInitResponse = JavaCoreEngine.init(
             base = storageManager.baseDir,
-            cache = storageManager.cacheDir
+            cache = storageManager.cacheDir,
+            runtimeRoot = storageManager.runtimeRootDir
         )
     }
 

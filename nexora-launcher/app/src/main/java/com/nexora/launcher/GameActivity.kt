@@ -117,7 +117,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val baseDir = app.storageManager.baseDir
         launchManager = JavaGameLaunchManager(
             minecraftRoot = File(baseDir, "minecraft"),
-            runtimeManager = JavaRuntimeManager.forBaseDir(baseDir),
+            runtimeManager = JavaRuntimeManager.forRuntimeRoot(app.storageManager.runtimeRootDir),
             instanceManager = JavaInstanceManager(File(baseDir, "instances"))
         )
 

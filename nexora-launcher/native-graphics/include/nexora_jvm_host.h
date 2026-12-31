@@ -25,7 +25,7 @@ typedef struct NexoraJvmBootResult {
     char vm_name[128];
     char os_arch[64];
     int64_t max_memory_bytes;
-    char error[512];
+    char error[1024];
 } NexoraJvmBootResult;
 
 typedef struct NexoraEnvPair {
@@ -68,8 +68,8 @@ typedef struct NexoraProcessSnapshot {
     char instance_id[128];
     char version_id[64];
     char main_class[256];
-    char crash_reason[512];
-    char last_error[512];
+    char crash_reason[1024];
+    char last_error[1024];
 } NexoraProcessSnapshot;
 
 typedef enum NexoraInputEventType {

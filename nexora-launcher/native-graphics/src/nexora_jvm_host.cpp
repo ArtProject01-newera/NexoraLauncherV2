@@ -464,19 +464,35 @@ bool validate_elf_for_host(const char* file_path, char* out_err, size_t out_err_
 
 std::string format_dlopen_error(const char* lib_path, const char* raw_err) {
     std::string err = raw_err ? raw_err : "unknown dlopen error";
+    std::string path_str = lib_path ? lib_path : "";
+    bool on_external = path_str.find("/storage/emulated/") != std::string::npos ||
+        path_str.find("/Android/data/") != std::string::npos ||
+        err.find("/storage/emulated/") != std::string::npos ||
+        err.find("/Android/data/") != std::string::npos;
+    if (on_external && (err.find("noexec") != std::string::npos ||
+                        err.find("couldn't map") != std::string::npos ||
+                        err.find("is not accessible for the namespace") != std::string::npos ||
+                        err.find("Permission denied") != std::string::npos)) {
+        return std::string("dlopen blocked on Android external storage (noexec / linker namespace) for ") +
+            path_str + ": " + err + " — reinstall runtime ke penyimpanan internal aplikasi.";
+    }
     if (err.find("not found") != std::string::npos || err.find("No such file") != std::string::npos) {
-        return std::string("library dependency missing while loading ") + lib_path + ": " + err;
+        return std::string("library dependency missing while loading ") + path_str + ": " + err;
     }
     if (err.find("Permission denied") != std::string::npos) {
-        return std::string("Permission denied while loading ") + lib_path + ": " + err;
+        return std::string("Permission denied while loading ") + path_str + ": " + err;
     }
     if (err.find("wrong ELF class") != std::string::npos || err.find("EM_") != std::string::npos || err.find("has unexpected e_machine") != std::string::npos) {
-        return std::string("wrong ELF class / ABI mismatch loading ") + lib_path + ": " + err;
+        return std::string("wrong ELF class / ABI mismatch loading ") + path_str + ": " + err;
     }
     if (err.find("cannot locate symbol") != std::string::npos) {
-        return std::string("UnsatisfiedLinkError loading ") + lib_path + ": " + err;
+        return std::string("UnsatisfiedLinkError loading ") + path_str + ": " + err;
     }
-    return std::string("dlopen failed for ") + lib_path + ": " + err;
+    if (on_external) {
+        return std::string("dlopen failed on external storage for ") + path_str + ": " + err +
+            " — pindahkan runtime ke penyimpanan internal aplikasi.";
+    }
+    return std::string("dlopen failed for ") + path_str + ": " + err;
 }
 
 const char* jni_rc_name(jint rc) {
@@ -510,10 +526,7 @@ bool validate_java_home_dir(const char* java_home, char* out_err, size_t out_err
     return true;
 }
 
-std::string preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_path) {
-    // Android 8-15 Bionic ignores runtime setenv("LD_LIBRARY_PATH", ...) after process startup.
-    // Pre-loading sibling OpenJDK libraries by absolute path guarantees DT_NEEDED resolution
-    // across Java 8, 17, 21, and 25 on both ARMv7 and ARM64.
+std::vector<std::string> collect_jvm_search_dirs(const char* ld_library_path, const char* libjvm_path) {
     std::vector<std::string> dirs;
     if (libjvm_path && libjvm_path[0] != '\0') {
         std::string jpath(libjvm_path);
@@ -535,32 +548,24 @@ std::string preload_jvm_sibling_libs(const char* ld_library_path, const char* li
             start = colon + 1;
         }
     }
+    return dirs;
+}
 
-    // Order satisfies DT_NEEDED chains across OpenJDK 8, 17, 21, and 25 (incl. libc++_shared.so for Java 25)
-    const char* order[] = {
-        "libc++_shared.so",
-        "libjsig.so",
-        "libjli.so",
-        "libverify.so",
-        "libjava.so",
-        "libzip.so",
-        "libnet.so",
-        "libnio.so",
-        "libmanagement.so",
-        "libawt.so",
-        "libawt_headless.so",
-        "libfreetype.so",
-        "libfontmanager.so",
-        "liblcms.so"
-    };
-    const char* critical[] = {
-        "libc++_shared.so",
-        "libjli.so",
-        "libverify.so",
-        "libjava.so"
-    };
+std::string preload_lib_group(
+    const std::vector<std::string>& dirs,
+    const std::vector<const char*>& order,
+    const std::vector<const char*>& critical,
+    bool skip_libcpp_if_loaded
+) {
     std::string preload_errors;
     for (const char* libname : order) {
+        if (skip_libcpp_if_loaded && std::strcmp(libname, "libc++_shared.so") == 0) {
+            dlerror();
+            if (dlopen("libc++_shared.so", RTLD_NOLOAD) != nullptr) {
+                JVM_LOGI("Skipping runtime libc++_shared.so because host libc++_shared.so is already loaded");
+                continue;
+            }
+        }
         for (const auto& dir : dirs) {
             std::string candidate = dir + "/" + libname;
             if (::access(candidate.c_str(), R_OK) == 0) {
@@ -589,6 +594,42 @@ std::string preload_jvm_sibling_libs(const char* ld_library_path, const char* li
         }
     }
     return preload_errors;
+}
+
+std::string preload_pre_jvm_libs(const char* ld_library_path, const char* libjvm_path) {
+    // Load only libraries that libjvm.so itself may depend on before dlopen(libjvm.so).
+    // Avoid colliding with the APK's NDK libc++_shared.so if it is already mapped.
+    auto dirs = collect_jvm_search_dirs(ld_library_path, libjvm_path);
+    return preload_lib_group(
+        dirs,
+        {"libc++_shared.so", "libjsig.so", "libjli.so"},
+        {"libjli.so"},
+        true
+    );
+}
+
+std::string preload_post_jvm_libs(const char* ld_library_path, const char* libjvm_path) {
+    // Load OpenJDK companion libraries AFTER libjvm.so is globally mapped so DT_NEEDED: libjvm.so
+    // resolves cleanly on Android 8-15 (both ARMv7 and ARM64) without Bionic LD_LIBRARY_PATH hacks.
+    auto dirs = collect_jvm_search_dirs(ld_library_path, libjvm_path);
+    return preload_lib_group(
+        dirs,
+        {
+            "libverify.so",
+            "libjava.so",
+            "libzip.so",
+            "libnet.so",
+            "libnio.so",
+            "libmanagement.so",
+            "libawt.so",
+            "libawt_headless.so",
+            "libfreetype.so",
+            "libfontmanager.so",
+            "liblcms.so"
+        },
+        {"libverify.so", "libjava.so"},
+        false
+    );
 }
 #endif
 
@@ -786,7 +827,7 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         return;
     }
 
-    char elf_err[512] = {};
+    char elf_err[1024] = {};
     if (!validate_java_home_dir(spec.java_home.c_str(), elf_err, sizeof(elf_err))) {
         append_log("NEXORA", elf_err);
         restore_stdio_pipes();
@@ -800,17 +841,27 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         return;
     }
 
-    std::string preload_errors = preload_jvm_sibling_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
+    std::string pre_errors = preload_pre_jvm_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
 
     dlerror();
     void* handle = dlopen(spec.libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
         std::string msg = format_dlopen_error(spec.libjvm_path.c_str(), dl_err);
-        if (!preload_errors.empty()) {
-            msg += " [preload errors: " + preload_errors + "]";
+        if (!pre_errors.empty()) {
+            msg += " [pre-jvm errors: " + pre_errors + "]";
         }
         append_log("NEXORA", msg);
+        restore_stdio_pipes();
+        finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
+        return;
+    }
+
+    std::string post_errors = preload_post_jvm_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
+    if (!post_errors.empty()) {
+        std::string msg = "Critical OpenJDK companion library preload failed: " + post_errors;
+        append_log("NEXORA", msg);
+        dlclose(handle);
         restore_stdio_pipes();
         finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
         return;
@@ -1079,18 +1130,27 @@ extern "C" bool nexora_jvm_host_probe(
         return false;
     }
 
-    std::string preload_errors = preload_jvm_sibling_libs(ld_library_path, libjvm_path);
+    std::string pre_errors = preload_pre_jvm_libs(ld_library_path, libjvm_path);
 
     dlerror();
     void* handle = dlopen(libjvm_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
         std::string msg = format_dlopen_error(libjvm_path, dl_err);
-        if (!preload_errors.empty()) {
-            msg += " [preload errors: " + preload_errors + "]";
+        if (!pre_errors.empty()) {
+            msg += " [pre-jvm errors: " + pre_errors + "]";
         }
         copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
         JVM_LOGE("dlopen failed for %s: %s", libjvm_path, out_result->error);
+        return false;
+    }
+
+    std::string post_errors = preload_post_jvm_libs(ld_library_path, libjvm_path);
+    if (!post_errors.empty()) {
+        std::string msg = "Critical OpenJDK companion library preload failed: " + post_errors;
+        copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
+        JVM_LOGE("%s", out_result->error);
+        dlclose(handle);
         return false;
     }
 

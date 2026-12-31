@@ -18,7 +18,7 @@ class GameLaunchManager {
             val base = JavaCoreEngine.requireBaseDir()
             return JavaGameLaunchManager(
                 minecraftRoot = File(base, "minecraft"),
-                runtimeManager = JavaRuntimeManager.forBaseDir(base),
+                runtimeManager = JavaRuntimeManager.forRuntimeRoot(JavaCoreEngine.runtimeRootDir()),
                 instanceManager = JavaInstanceManager(File(base, "instances"))
             )
         }

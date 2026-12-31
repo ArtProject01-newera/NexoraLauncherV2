@@ -25,7 +25,7 @@ data class RuntimeAssetMatch(
 class RuntimeManager {
 
     private val engine: JavaRuntimeManager
-        get() = JavaRuntimeManager.forBaseDir(JavaCoreEngine.requireBaseDir())
+        get() = JavaRuntimeManager.forRuntimeRoot(JavaCoreEngine.runtimeRootDir())
 
     val primaryDeviceAbi: String
         get() = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"

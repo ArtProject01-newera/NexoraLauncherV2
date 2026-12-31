@@ -1340,10 +1340,12 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         )
 
         /**
-         * Returns the canonical runtime root directory (`<baseDir>/files/runtime`) shared with
-         * RealSetupManager and the backend workbench.
+         * Returns the canonical internal runtime root directory (`<filesDir>/runtime`) when called
+         * via [forRuntimeRoot], or falls back to `<baseDir>/files/runtime` for legacy callers.
          */
         fun resolveRuntimeRoot(baseDir: File): File = File(baseDir, "files/runtime")
+
+        fun forRuntimeRoot(runtimeRoot: File): JavaRuntimeManager = JavaRuntimeManager(runtimeRoot)
 
         fun forBaseDir(baseDir: File): JavaRuntimeManager = JavaRuntimeManager(resolveRuntimeRoot(baseDir))
 
@@ -1405,6 +1407,10 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
                 "lib/aarch64/server",
                 "lib/aarch64/client",
                 "lib/aarch64/jli",
+                "lib/aarch32",
+                "lib/aarch32/server",
+                "lib/aarch32/client",
+                "lib/aarch32/jli",
                 "lib/arm",
                 "lib/arm/server",
                 "lib/arm/client",
@@ -1429,6 +1435,10 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
                 "lib/aarch64/server",
                 "lib/aarch64/client",
                 "lib/aarch64/jli",
+                "lib/aarch32",
+                "lib/aarch32/server",
+                "lib/aarch32/client",
+                "lib/aarch32/jli",
                 "lib/arm",
                 "lib/arm/server",
                 "lib/arm/client",

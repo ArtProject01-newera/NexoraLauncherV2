@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
 
         val app = application as NexoraApplication
         viewModel.bootstrap(app.engineInitResponse)
-        realSetupManager = RealSetupManager(this, app.storageManager.baseDir)
+        realSetupManager = RealSetupManager(this, app.storageManager.baseDir, app.storageManager.runtimeRootDir)
 
         setupBannerClippingAndBlur()
         loadLocalPreferences()
@@ -305,7 +305,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.setupOverlay.btnSetupInstallRequired.text = if (snapshot.isInstallingAny) "Batalkan" else "Instal semua"
-        binding.setupOverlay.btnSetupInstallRequired.isEnabled = snapshot.isInstallingAny || (!snapshot.allRequiredInstalled && compat.internetConnected)
+        binding.setupOverlay.btnSetupInstallRequired.isEnabled = snapshot.isInstallingAny || !snapshot.allRequiredInstalled
 
         binding.setupOverlay.btnSetupInstallAll.isEnabled = snapshot.allRequiredInstalled && !snapshot.isInstallingAny
         binding.setupOverlay.btnSetupInstallAll.alpha = if (snapshot.allRequiredInstalled && !snapshot.isInstallingAny) 1f else 0.45f
@@ -376,7 +376,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val reqTag = if (comp.required && comp.id != "java21") " · WAJIB" else ""
+        val reqTag = if (comp.required) " · WAJIB" else " · OPSIONAL"
         val title = TextView(this).apply {
             text = "${comp.name}${if (isOk) " ✓" else ""}"
             setTextColor(Color.WHITE)
@@ -478,7 +478,7 @@ class MainActivity : AppCompatActivity() {
                 text = comp.error
                 setTextColor(Color.parseColor("#FFB4B4"))
                 textSize = 9f
-                maxLines = 2
+                maxLines = 5
             }
             body.addView(errTv)
         } else if (isOk && !comp.runtimeTestNote.isNullOrBlank()) {
@@ -486,7 +486,7 @@ class MainActivity : AppCompatActivity() {
                 text = comp.runtimeTestNote
                 setTextColor(Color.parseColor("#99FFFFFF"))
                 textSize = 8.5f
-                maxLines = 1
+                maxLines = 2
             }
             body.addView(noteTv)
         }
@@ -562,6 +562,9 @@ class MainActivity : AppCompatActivity() {
         if (snap != null && snap.isInstallingAny) {
             realSetupManager.cancelAll()
             return
+        }
+        if (snap != null && !snap.compatibility.internetConnected) {
+            showToast("Koneksi belum tervalidasi — mencoba mengunduh ulang...")
         }
         lifecycleScope.launch(Dispatchers.IO) {
             realSetupManager.installAllRequired(selectedVersionId) { updated ->

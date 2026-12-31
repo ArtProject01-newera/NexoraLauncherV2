@@ -101,10 +101,12 @@ data class RealSetupSnapshot(
  */
 class RealSetupManager(
     private val context: Context,
-    baseStorageDir: File
+    baseStorageDir: File,
+    runtimeRootDir: File = File(context.filesDir, "runtime")
 ) {
     private val filesRoot = File(baseStorageDir, "files")
-    private val runtimeDir = File(filesRoot, "runtime")
+    private val runtimeDir = runtimeRootDir
+    private val runtimeParentDir = runtimeDir.parentFile ?: runtimeDir
     private val librariesDir = File(filesRoot, "libraries")
     private val assetsDir = File(filesRoot, "assets")
     private val versionsDir = File(filesRoot, "versions")
@@ -164,7 +166,19 @@ class RealSetupManager(
             configDir,
             downloadsDir
         ).forEach { it.mkdirs() }
+        cleanupLegacyExternalRuntimeDirs()
         loadState()
+    }
+
+    private fun cleanupLegacyExternalRuntimeDirs() {
+        runCatching {
+            val legacyExternal = File(filesRoot, "runtime")
+            val legacyCanonical = legacyExternal.canonicalFile
+            val internalCanonical = runtimeDir.canonicalFile
+            if (legacyCanonical.path != internalCanonical.path && legacyExternal.exists()) {
+                legacyExternal.deleteRecursively()
+            }
+        }
     }
 
     private fun loadState() {
@@ -197,7 +211,8 @@ class RealSetupManager(
 
     fun detectDeviceCompatibility(mcVersion: String, requiredJavaMajor: Int, requiredBytes: Long, catalogError: String?): DeviceCompatibility {
         val abi = JavaCoreEngine.targetAbi()
-        val statFs = runCatching { StatFs(filesRoot.absolutePath) }.getOrNull()
+        val statFs = runCatching { StatFs(runtimeDir.absolutePath) }.getOrNull()
+            ?: runCatching { StatFs(filesRoot.absolutePath) }.getOrNull()
         val freeBytes = statFs?.availableBytes ?: 0L
         val totalBytes = statFs?.totalBytes ?: 0L
         val online = isInternetAvailable()
@@ -229,8 +244,7 @@ class RealSetupManager(
                 ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }.getOrDefault(false)
     }
 
@@ -658,6 +672,15 @@ class RealSetupManager(
         return target
     }
 
+    private fun safeRuntimeChild(relativePath: String): File {
+        val baseCanonical = runtimeParentDir.canonicalFile
+        val target = File(runtimeParentDir, relativePath).canonicalFile
+        require(target.path == baseCanonical.path || target.path.startsWith(baseCanonical.path + File.separator)) {
+            "Akses path runtime di luar direktori internal aplikasi ditolak: $relativePath"
+        }
+        return target
+    }
+
     private fun checkDiskIntegrity(id: String, entry: CatalogEntry): Triple<Boolean, Boolean, Long> {
         val rec = componentsRecord().optJSONObject(id) ?: return Triple(false, false, 0L)
         val major = javaMajorFromId(id)
@@ -669,7 +692,9 @@ class RealSetupManager(
             if (!JavaRuntimeManager.isValidAbi(currentAbi)) return Triple(false, false, 0L)
             if (savedAbi.isNotBlank() && savedAbi != currentAbi) return Triple(false, false, 0L)
             if (marker == null) return Triple(false, false, 0L)
-            val file = safeChild(marker)
+            val file = runCatching { safeRuntimeChild(marker) }.getOrNull() ?: return Triple(false, false, 0L)
+            val runtimeCanonical = runtimeDir.canonicalFile
+            if (!file.path.startsWith(runtimeCanonical.path + File.separator)) return Triple(false, false, 0L)
             if (!file.isFile || file.length() <= 1024L || !file.canRead()) return Triple(false, false, 0L)
             val expectedClass = if (currentAbi == "arm64-v8a") 2 else 1
             val expectedMachine = if (currentAbi == "arm64-v8a") 183 else 40
@@ -708,7 +733,7 @@ class RealSetupManager(
             if (cfgJvmPath.isBlank()) return Triple(false, false, 0L)
             val cfgJvmFile = runCatching {
                 val raw = File(cfgJvmPath)
-                if (raw.isAbsolute) raw.canonicalFile else safeChild(cfgJvmPath)
+                if (raw.isAbsolute) raw.canonicalFile else safeRuntimeChild(cfgJvmPath)
             }.getOrNull() ?: return Triple(false, false, 0L)
             if (cfgJvmFile.path != file.canonicalFile.path) return Triple(false, false, 0L)
             val jvmVerified = cfg.optBoolean("jvmVerified", false) && cfg.optBoolean("testPassed", false)
@@ -974,7 +999,8 @@ class RealSetupManager(
                 if (artifact.extractTarXzTo != null) {
                     liveProgress[componentId] = LiveProgress(RealSetupStatus.EXTRACTING, baseBytes, totalExpected, 0L, null, null)
                     emit(true)
-                    val destDir = safeChild(artifact.extractTarXzTo)
+                    val destDir = safeRuntimeChild(artifact.extractTarXzTo)
+                    destDir.parentFile?.mkdirs()
                     val stagingDir = File(destDir.parentFile, "${destDir.name}.staging")
                     if (stagingDir.exists()) stagingDir.deleteRecursively()
                     stagingDir.mkdirs()
@@ -997,13 +1023,23 @@ class RealSetupManager(
                         throw IllegalStateException("Arsitektur biner runtime tidak cocok dengan ${catalog.abi} (machine=$actualMachine).")
                     }
 
+                    stagingDir.walkTopDown().forEach { f ->
+                        if (f.isDirectory) {
+                            f.setReadable(true, false)
+                            f.setExecutable(true, false)
+                        } else if (f.isFile) {
+                            f.setReadable(true, false)
+                            if (f.name.contains(".so")) {
+                                f.setExecutable(true, false)
+                            }
+                        }
+                    }
                     val javaBin = findFileRecursive(stagingDir, "java", 6)
+                    javaBin?.setReadable(true, false)
                     javaBin?.setExecutable(true, false)
                     javaBin?.parentFile?.listFiles()?.forEach { f ->
-                        if (f.isFile) f.setExecutable(true, false)
-                    }
-                    stagingDir.walkTopDown().forEach { f ->
-                        if (f.isFile && f.name.contains(".so")) {
+                        if (f.isFile) {
+                            f.setReadable(true, false)
                             f.setExecutable(true, false)
                         }
                     }
@@ -1041,7 +1077,7 @@ class RealSetupManager(
                         ?: throw IllegalStateException("libjvm.so hilang setelah pemasangan.")
                     val finalHome = JavaRuntimeManager.findJavaHome(finalJvm, destDir)
                     val finalBin = JavaRuntimeManager.findFileRecursive(finalHome, "java", 4)
-                    val finalRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(finalHome, finalJvm, filesRoot)
+                    val finalRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(finalHome, finalJvm, runtimeParentDir)
                     writeRuntimeConfig(
                         destDir = destDir,
                         componentId = componentId,
@@ -1065,7 +1101,7 @@ class RealSetupManager(
                         summary = check.summary,
                         error = null
                     )
-                    extractedMarker = finalJvm.relativeTo(filesRoot).path
+                    extractedMarker = finalJvm.relativeTo(runtimeParentDir).path
                     savedFiles.put(
                         JSONObject()
                             .put("relativePath", extractedMarker)
@@ -1166,7 +1202,7 @@ class RealSetupManager(
         if (check.ok && libJvm != null) {
             val home = JavaRuntimeManager.findJavaHome(libJvm, destDir)
             val bin = JavaRuntimeManager.findFileRecursive(home, "java", 4)
-            val relLd = JavaRuntimeManager.buildRelativeLdLibraryPath(home, libJvm, filesRoot)
+            val relLd = JavaRuntimeManager.buildRelativeLdLibraryPath(home, libJvm, runtimeParentDir)
             writeRuntimeConfig(
                 destDir = destDir,
                 componentId = componentId,
@@ -1193,10 +1229,10 @@ class RealSetupManager(
             val updatedRec = rec ?: JSONObject()
                 .put("id", componentId)
                 .put("version", "OpenJDK $major ($abi)")
-                .put("files", JSONArray().put(JSONObject().put("relativePath", libJvm.relativeTo(filesRoot).path).put("sizeBytes", libJvm.length())))
+                .put("files", JSONArray().put(JSONObject().put("relativePath", libJvm.relativeTo(runtimeParentDir).path).put("sizeBytes", libJvm.length())))
             updatedRec
                 .put("abi", abi)
-                .put("extractedMarkerPath", libJvm.relativeTo(filesRoot).path)
+                .put("extractedMarkerPath", libJvm.relativeTo(runtimeParentDir).path)
                 .put("testPassed", true)
                 .put("jvmVerified", check.jvmVerified)
                 .put("runtimeTestNote", check.summary)
@@ -1208,7 +1244,7 @@ class RealSetupManager(
             if (libJvm != null && destDir.isDirectory) {
                 val home = JavaRuntimeManager.findJavaHome(libJvm, destDir)
                 val bin = JavaRuntimeManager.findFileRecursive(home, "java", 4)
-                val relLd = JavaRuntimeManager.buildRelativeLdLibraryPath(home, libJvm, filesRoot)
+                val relLd = JavaRuntimeManager.buildRelativeLdLibraryPath(home, libJvm, runtimeParentDir)
                 writeRuntimeConfig(
                     destDir = destDir,
                     componentId = componentId,
@@ -1298,6 +1334,10 @@ class RealSetupManager(
         if (major != null) {
             val abi = JavaCoreEngine.targetAbi()
             val destDir = File(runtimeDir, "java$major/$abi")
+            val stagingDir = File(destDir.parentFile, "${destDir.name}.staging")
+            val backupDir = File(destDir.parentFile, "${destDir.name}.prev")
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            if (backupDir.exists()) backupDir.deleteRecursively()
             if (destDir.exists() && destDir.listFiles()?.isNotEmpty() == true) {
                 val res = testRuntime(componentId, mcVersion, onUpdate)
                 if (res.optBoolean("ok", false)) {
@@ -1435,10 +1475,14 @@ class RealSetupManager(
                             if (entry.isDirectory) {
                                 target.mkdirs()
                             } else if (entry.isSymbolicLink) {
-                                val linkDest = File(target.parentFile, entry.linkName).canonicalFile
-                                if (linkDest.path == destCanonical.path || linkDest.path.startsWith(destCanonical.path + File.separator)) {
-                                    runCatching {
-                                        android.system.Os.symlink(entry.linkName, target.absolutePath)
+                                if (!entry.linkName.startsWith("/") && target.path != destCanonical.path) {
+                                    val linkDest = File(target.parentFile, entry.linkName).canonicalFile
+                                    if (linkDest.path == destCanonical.path || linkDest.path.startsWith(destCanonical.path + File.separator)) {
+                                        target.parentFile?.mkdirs()
+                                        if (target.exists()) target.delete()
+                                        runCatching {
+                                            android.system.Os.symlink(entry.linkName, target.absolutePath)
+                                        }
                                     }
                                 }
                             } else if (entry.isFile) {
@@ -1450,6 +1494,7 @@ class RealSetupManager(
                                         len = tais.read(buffer)
                                     }
                                 }
+                                target.setReadable(true, false)
                                 if ((entry.mode and 0b001_000_000) != 0) {
                                     target.setExecutable(true, false)
                                 }
@@ -1639,9 +1684,9 @@ class RealSetupManager(
         error: String?
     ) {
         runCatching {
-            val relHome = runCatching { javaHome.relativeTo(filesRoot).path }.getOrDefault("runtime/java$major/$abi")
-            val relJvm = runCatching { libJvm.relativeTo(filesRoot).path }.getOrDefault("")
-            val relBin = javaBin?.let { runCatching { it.relativeTo(filesRoot).path }.getOrNull() }
+            val relHome = runCatching { javaHome.relativeTo(runtimeParentDir).path }.getOrDefault("runtime/java$major/$abi")
+            val relJvm = runCatching { libJvm.relativeTo(runtimeParentDir).path }.getOrDefault("")
+            val relBin = javaBin?.let { runCatching { it.relativeTo(runtimeParentDir).path }.getOrNull() }
             val json = JSONObject()
                 .put("schemaVersion", 2)
                 .put("runtimeId", "internal-$major")
@@ -1649,6 +1694,7 @@ class RealSetupManager(
                 .put("majorVersion", major)
                 .put("abi", abi)
                 .put("storageDir", "runtime/java$major/$abi")
+                .put("storageLocation", "internal-filesDir")
                 .put("installed", libJvm.isFile && libJvm.length() > 1024L)
                 .put("elfClass", when (elfClass) { 2 -> 64; 1 -> 32; else -> JSONObject.NULL })
                 .put("elfMachine", elfMachine ?: JSONObject.NULL)
@@ -1678,7 +1724,7 @@ class RealSetupManager(
     }
 
     private fun findJavaHome(libJvm: File): File =
-        JavaRuntimeManager.findJavaHome(libJvm, filesRoot)
+        JavaRuntimeManager.findJavaHome(libJvm, runtimeParentDir)
 
     private fun buildLdPath(libJvm: File, javaHome: File): String =
         JavaRuntimeManager.buildLdLibraryPath(javaHome, libJvm)

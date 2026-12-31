@@ -30,12 +30,19 @@ class StorageManager(private val context: Context) {
     val baseDir: File
         get() = context.getExternalFilesDir(null) ?: context.filesDir
 
+    /**
+     * Internal app-private directory for executable OpenJDK runtimes (`/data/user/0/<pkg>/files/runtime`).
+     * External storage (`/storage/emulated/0/Android/data/...`) is mounted `noexec` and blocked from
+     * `dlopen()` by Bionic's linker namespace on Android 10+ (API 29+).
+     */
+    val runtimeRootDir: File
+        get() = File(context.filesDir, "runtime")
+
     val cacheDir: File
         get() = context.externalCacheDir ?: context.cacheDir
 
     fun ensureLayout() {
         listOf(
-            "runtime",
             "minecraft/versions",
             "minecraft/libraries",
             "minecraft/assets",
@@ -49,6 +56,12 @@ class StorageManager(private val context: Context) {
             "controls"
         ).forEach { relative ->
             File(baseDir, relative).mkdirs()
+        }
+        runtimeRootDir.mkdirs()
+        for (major in listOf(8, 17, 21, 25)) {
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                File(runtimeRootDir, "java$major/$abi").mkdirs()
+            }
         }
         File(cacheDir, "downloads").mkdirs()
     }
