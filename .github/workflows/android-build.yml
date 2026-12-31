@@ -98,10 +98,15 @@ jobs:
         run: |
           if [ -n "${NEXORA_KEYSTORE_BASE64:-}" ]; then
             echo "$NEXORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nexora-release.jks"
-            echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
-            echo "Release keystore loaded from secrets."
+            if [ -s "$RUNNER_TEMP/nexora-release.jks" ]; then
+              echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
+              echo "Release keystore loaded from GitHub Secrets."
+            else
+              echo "ERROR: Decoded keystore file is empty." >&2
+              exit 1
+            fi
           else
-            echo "WARNING: NEXORA_KEYSTORE_BASE64 is not set; release APK will be unsigned unless signed manually."
+            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be UNSIGNED."
           fi
 
       - name: Build Debug & Release APKs for ${{ matrix.abi }}
@@ -110,11 +115,11 @@ jobs:
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
+          rm -rf release-artifacts
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
-          ./gradlew assembleDebug -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
-          ./gradlew assembleRelease -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug :app:assembleRelease -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
 
-      - name: Verify generated APKs, strict ABI isolation, and SHA-256 checksums
+      - name: Verify generated APKs, strict ABI isolation, signing, and SHA-256 checksums
         run: |
           DEBUG_APK="app/build/outputs/apk/debug/Nexora-debug-${{ matrix.abi }}.apk"
           RELEASE_APK="app/build/outputs/apk/release/Nexora-${{ matrix.abi }}.apk"
@@ -129,6 +134,10 @@ jobs:
           mkdir -p release-artifacts
           bash scripts/verify-abi.sh app/build/outputs/apk/debug "release-artifacts/SHA256SUMS-debug-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-debug-${{ matrix.abi }}.txt"
           bash scripts/verify-abi.sh app/build/outputs/apk/release "release-artifacts/SHA256SUMS-release-${{ matrix.abi }}.txt" "release-artifacts/APK-AUDIT-release-${{ matrix.abi }}.txt"
+          if [ -n "${NEXORA_KEYSTORE_PATH:-}" ] && grep -q "UNSIGNED" "release-artifacts/APK-AUDIT-release-${{ matrix.abi }}.txt"; then
+            echo "ERROR: Keystore secret was provided, but release APK is still UNSIGNED." >&2
+            exit 1
+          fi
           cp "$DEBUG_APK" release-artifacts/
           cp "$RELEASE_APK" release-artifacts/
           ls -lh release-artifacts/

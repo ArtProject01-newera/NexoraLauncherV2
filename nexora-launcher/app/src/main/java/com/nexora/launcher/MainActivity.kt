@@ -278,7 +278,7 @@ class MainActivity : AppCompatActivity() {
             showToast("Antrean sedang berjalan; menunggu selesai sebelum periksa ulang penuh.")
             lifecycleScope.launch {
                 val snap = withContext(Dispatchers.IO) {
-                    queueManager.refreshSnapshot(selectedVersionId, false)
+                    queueManager.refreshSnapshot(mcVersion = selectedVersionId, forceRefreshCatalog = false)
                 }
                 binding.setupOverlay.btnSetupRecheck.isEnabled = true
                 renderSetupSnapshot(snap)
@@ -290,7 +290,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val snap = runCatching {
                 withContext(Dispatchers.IO) {
-                    queueManager.refreshSnapshot(selectedVersionId, forceRefresh)
+                    queueManager.refreshSnapshot(mcVersion = selectedVersionId, forceRefreshCatalog = forceRefresh)
                 }
             }.getOrNull()
             binding.setupOverlay.btnSetupRecheck.isEnabled = true
@@ -943,7 +943,7 @@ class MainActivity : AppCompatActivity() {
 
             val setupSnapshot = runCatching {
                 withContext(Dispatchers.IO) {
-                    queueManager.refreshSnapshot(selectedVersionId, forceRefresh = false)
+                    queueManager.refreshSnapshot(mcVersion = selectedVersionId, forceRefreshCatalog = false)
                 }
             }.getOrNull()
 

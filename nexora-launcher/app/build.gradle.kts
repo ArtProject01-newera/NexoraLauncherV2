@@ -89,7 +89,9 @@ android {
         val ksPass = System.getenv("NEXORA_KEYSTORE_PASSWORD")
         val keyAliasEnv = System.getenv("NEXORA_KEY_ALIAS")
         val keyPass = System.getenv("NEXORA_KEY_PASSWORD")
-        if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+        if (!ksPath.isNullOrBlank() && file(ksPath).isFile &&
+            !ksPass.isNullOrBlank() && !keyAliasEnv.isNullOrBlank() && !keyPass.isNullOrBlank()
+        ) {
             create("release") {
                 storeFile = file(ksPath)
                 storePassword = ksPass
@@ -99,6 +101,8 @@ android {
                 enableV2Signing = true
                 enableV3Signing = true
             }
+        } else if (!ksPath.isNullOrBlank() && !file(ksPath).isFile) {
+            logger.warn("NEXORA: NEXORA_KEYSTORE_PATH is set but file does not exist ($ksPath); release APK will remain UNSIGNED.")
         }
     }
 
