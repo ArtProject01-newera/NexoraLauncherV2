@@ -38,6 +38,14 @@ class StorageManager(private val context: Context) {
     val runtimeRootDir: File
         get() = File(context.filesDir, "runtime")
 
+    /**
+     * Internal app-private executable tmp directory (`/data/user/0/<pkg>/files/tmp`).
+     * Used for `java.io.tmpdir`, LWJGL/Netty native extraction, and voice chat mod native libraries
+     * (Opus, RNNoise, Speex) which fail to `dlopen()` from external `noexec` storage on Android 10+.
+     */
+    val nativeTmpDir: File
+        get() = File(context.filesDir, "tmp")
+
     val cacheDir: File
         get() = context.externalCacheDir ?: context.cacheDir
 
@@ -58,6 +66,7 @@ class StorageManager(private val context: Context) {
             File(baseDir, relative).mkdirs()
         }
         runtimeRootDir.mkdirs()
+        nativeTmpDir.mkdirs()
         for (major in listOf(8, 17, 21, 25)) {
             for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
                 File(runtimeRootDir, "java$major/$abi").mkdirs()

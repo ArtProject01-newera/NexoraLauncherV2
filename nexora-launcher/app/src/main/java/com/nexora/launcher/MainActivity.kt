@@ -29,6 +29,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +46,7 @@ import com.nexora.launcher.javaengine.RealSetupSnapshot
 import com.nexora.launcher.javaengine.RealSetupStatus
 import com.nexora.launcher.javaengine.SetupComponentState
 import com.nexora.launcher.javaengine.SetupDownloadService
+import com.nexora.launcher.permissions.LauncherPermissions
 import com.nexora.launcher.ui.LauncherSection
 import com.nexora.launcher.ui.LauncherViewModel
 import com.nexora.launcher.ui.VersionDownloadState
@@ -117,9 +119,35 @@ class MainActivity : AppCompatActivity() {
     private var setupReady = false
     private var pendingExternalProvider: String = "Microsoft"
 
+    private var pendingAllFilesPromptAfterRuntimePerms = false
+
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Optional notification permission; foreground download continues either way */ }
+
+    private val allFilesAccessLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        updatePermissionsSummaryUi()
+        val ok = LauncherPermissions.hasStoragePermission(this)
+        showToast(
+            if (ok) "Izin penyimpanan aktif"
+            else "Izin penyimpanan belum diaktifkan"
+        )
+    }
+
+    private val corePermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        updatePermissionsSummaryUi()
+        val shouldAskAllFiles = pendingAllFilesPromptAfterRuntimePerms
+        pendingAllFilesPromptAfterRuntimePerms = false
+        if (shouldAskAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LauncherPermissions.hasAllFilesAccess()) {
+            showAllFilesAccessDialog()
+        } else if (LauncherPermissions.hasAllCorePermissions(this)) {
+            showToast("Izin mikrofon & penyimpanan aktif")
+        }
+    }
 
     private val openDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -195,6 +223,7 @@ class MainActivity : AppCompatActivity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
         enableImmersiveFullscreen()
+        updatePermissionsSummaryUi()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -715,8 +744,63 @@ class MainActivity : AppCompatActivity() {
                 binding.setupOverlay.root.scaleY = 1f
                 binding.setupOverlay.root.alpha = 1f
                 playHomeIntroAnimation()
+                maybePromptInitialPermissions()
             }
             .start()
+    }
+
+    private fun updatePermissionsSummaryUi() {
+        binding.dashContent.tvPermissionsSummary.text = LauncherPermissions.statusSummary(this)
+    }
+
+    private fun maybePromptInitialPermissions() {
+        if (prefs.getBoolean(KEY_PERMS_PROMPTED, false)) return
+        if (LauncherPermissions.hasAllCorePermissions(this)) {
+            prefs.edit().putBoolean(KEY_PERMS_PROMPTED, true).apply()
+            return
+        }
+        prefs.edit().putBoolean(KEY_PERMS_PROMPTED, true).apply()
+        requestStorageAndMicPermissions(forceAllFilesPrompt = true)
+    }
+
+    private fun requestStorageAndMicPermissions(forceAllFilesPrompt: Boolean) {
+        val needed = LauncherPermissions.runtimePermissionsToRequest(this, includeNotifications = true)
+        val needAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LauncherPermissions.hasAllFilesAccess()
+        if (needed.isNotEmpty()) {
+            pendingAllFilesPromptAfterRuntimePerms = forceAllFilesPrompt && needAllFiles
+            runCatching { corePermissionsLauncher.launch(needed) }
+                .onFailure {
+                    if (needAllFiles) showAllFilesAccessDialog()
+                }
+        } else if (needAllFiles) {
+            showAllFilesAccessDialog()
+        } else {
+            updatePermissionsSummaryUi()
+            showToast("Semua izin mikrofon & penyimpanan sudah aktif")
+        }
+    }
+
+    private fun showAllFilesAccessDialog() {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Izin Akses Penyimpanan")
+            .setMessage(
+                "Xora Launcher memerlukan izin akses penyimpanan agar dapat membaca/menyimpan mod, " +
+                    "world, config, shaderpack, serta file mod voice chat dengan lancar."
+            )
+            .setPositiveButton("Izinkan") { _, _ ->
+                runCatching {
+                    allFilesAccessLauncher.launch(LauncherPermissions.buildAllFilesAccessIntent(this))
+                }.recoverCatching {
+                    allFilesAccessLauncher.launch(LauncherPermissions.buildAllFilesAccessFallbackIntent())
+                }.onFailure {
+                    runCatching {
+                        startActivity(LauncherPermissions.buildAppDetailsIntent(this))
+                    }
+                }
+            }
+            .setNegativeButton("Nanti", null)
+            .show()
     }
 
     private fun isReducedMotion(): Boolean {
@@ -854,6 +938,7 @@ class MainActivity : AppCompatActivity() {
         val savedChipName = prefs.getString(KEY_CHIP_USERNAME, "Player") ?: "Player"
         updateChipUsername(savedChipName)
         refreshStorageSummary()
+        updatePermissionsSummaryUi()
     }
 
     private fun refreshStorageSummary() {
@@ -974,6 +1059,7 @@ class MainActivity : AppCompatActivity() {
                     binding.welcomeOverlay.root.visibility = View.VISIBLE
                     binding.welcomeOverlay.root.animate().alpha(1f).setDuration(240).start()
                 }
+                maybePromptInitialPermissions()
             }
 
             binding.loadingOverlay.root.animate()
@@ -1369,6 +1455,9 @@ class MainActivity : AppCompatActivity() {
                 refreshStorageSummary()
                 showToast("Cache dibersihkan (${formatBytesCompact(clearedBytes)})")
             }
+        }
+        binding.dashContent.btnRequestPermissions.setOnClickListener {
+            requestStorageAndMicPermissions(forceAllFilesPrompt = true)
         }
         binding.dashContent.btnOpenSetupCheck.setOnClickListener {
             binding.setupOverlay.root.alpha = 0f
@@ -2487,5 +2576,6 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_FULLSCREEN = "fullscreen_on_launch"
         private const val KEY_JVM_ARGS = "extra_jvm_args"
         private const val KEY_LANGUAGE = "ui_language"
+        private const val KEY_PERMS_PROMPTED = "core_permissions_prompted_v1"
     }
 }

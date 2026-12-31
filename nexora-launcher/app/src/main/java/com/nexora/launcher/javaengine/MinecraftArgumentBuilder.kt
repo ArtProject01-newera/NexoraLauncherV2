@@ -74,7 +74,8 @@ data class LaunchArgInput(
     val loaderGameArgs: List<String> = emptyList(),
     val isDemoUser: Boolean = false,
     val launcherName: String = "NEXORA Launcher",
-    val launcherVersion: String = "2.0"
+    val launcherVersion: String = "2.0",
+    val nativeTmpDir: File? = null
 )
 
 /**
@@ -247,6 +248,11 @@ object MinecraftArgumentBuilder {
         combinedJvm.add("-Dorg.lwjgl.librarypath=${input.nativesDir.absolutePath}")
         combinedJvm.add("-Djava.awt.headless=false")
         combinedJvm.add("-Dorg.lwjgl.system.allocator=system")
+        val effectiveTmpDir = (input.nativeTmpDir ?: File(input.gameDir, "tmp")).apply { mkdirs() }
+        combinedJvm.add("-Djava.io.tmpdir=${effectiveTmpDir.absolutePath}")
+        combinedJvm.add("-Dorg.lwjgl.system.SharedLibraryExtractPath=${effectiveTmpDir.absolutePath}")
+        combinedJvm.add("-Dio.netty.native.workdir=${effectiveTmpDir.absolutePath}")
+        combinedJvm.add("-Djava.net.preferIPv4Stack=true")
         combinedJvm.add("-Dminecraft.launcher.brand=${input.launcherName}")
         combinedJvm.add("-Dminecraft.launcher.version=${input.launcherVersion}")
         if (input.javaMajor >= 17) {
@@ -310,16 +316,19 @@ object MinecraftArgumentBuilder {
             warnings = warnings
         )
 
-        // 8. Build environment variables required on Android OpenJDK / LWJGL / OpenAL
-        val tmpDir = File(input.gameDir, "tmp").apply { mkdirs() }
+        // 8. Build environment variables required on Android OpenJDK / LWJGL / OpenAL / Voice Chat mods
+        val alsoftConf = writeOpenAlVoiceConfig(effectiveTmpDir)
         val envVars = linkedMapOf(
             "HOME" to input.gameDir.absolutePath,
-            "TMPDIR" to tmpDir.absolutePath,
+            "TMPDIR" to effectiveTmpDir.absolutePath,
+            "NEXORA_VOICE_TMPDIR" to effectiveTmpDir.absolutePath,
             "USER" to safeUsername,
             "JAVA_HOME" to input.javaHome.absolutePath,
             "LD_LIBRARY_PATH" to input.ldLibraryPath,
             "NEXORA_GAME_DIR" to input.gameDir.absolutePath,
-            "ALSOFT_DRIVERS" to "opensl",
+            "ALSOFT_DRIVERS" to "opensl,null",
+            "ALSOFT_CONF" to alsoftConf.absolutePath,
+            "ALSOFT_LOGLEVEL" to "2",
             "LC_ALL" to "C.UTF-8"
         )
         if (input.rendererId.equals("gl4es", ignoreCase = true)) {
@@ -638,6 +647,10 @@ object MinecraftArgumentBuilder {
             "-Djava.class.path=",
             "-Dlog4j.configurationFile=",
             "-Djava.awt.headless=",
+            "-Djava.io.tmpdir=",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=",
+            "-Dio.netty.native.workdir=",
+            "-Djava.net.preferIPv4Stack=",
             "-Dminecraft.launcher.brand=",
             "-Dminecraft.launcher.version="
         )
@@ -805,6 +818,23 @@ object MinecraftArgumentBuilder {
         envVars.mapValues { (k, v) ->
             if (SENSITIVE_ENV_KEY_REGEX.containsMatchIn(k)) REDACTED else redactText(v)
         }
+
+    private fun writeOpenAlVoiceConfig(tmpDir: File): File {
+        val confFile = File(tmpDir, "alsoft.conf")
+        val content = """
+            [general]
+            drivers = opensl,null
+            frequency = 48000
+            sample-type = int16
+            allow-moves = true
+            hrtf = false
+            periods = 3
+        """.trimIndent() + "\n"
+        runCatching {
+            confFile.writeText(content, StandardCharsets.UTF_8)
+        }
+        return confFile
+    }
 
     private fun shellQuote(token: String): String {
         if (token.isEmpty()) return "''"

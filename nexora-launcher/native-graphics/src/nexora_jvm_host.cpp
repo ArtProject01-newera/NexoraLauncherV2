@@ -314,7 +314,7 @@ void apply_launch_env(const OwnedLaunchSpec& spec) {
         setenv("NEXORA_LWJGL_LIB", spec.lwjgl_libname.c_str(), 1);
     }
     if (!spec.openal_libname.empty()) {
-        setenv("ALSOFT_DRIVERS", "opensl", 0);
+        setenv("ALSOFT_DRIVERS", "opensl,null", 0);
         setenv("NEXORA_OPENAL_LIB", spec.openal_libname.c_str(), 1);
     }
     NexoraRendererStatus ren{};

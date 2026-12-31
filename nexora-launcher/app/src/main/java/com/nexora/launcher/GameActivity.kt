@@ -5,12 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.widget.Button
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -22,6 +24,7 @@ import com.nexora.launcher.input.InputBridge
 import com.nexora.launcher.javaengine.JavaGameLaunchManager
 import com.nexora.launcher.javaengine.JavaInstanceManager
 import com.nexora.launcher.javaengine.JavaRuntimeManager
+import com.nexora.launcher.permissions.LauncherPermissions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -108,9 +111,26 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         "[ ] 9. Activate touch controls"
     )
 
+    private var pendingLaunchAfterAudioPerms = false
+
+    private val audioPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micGranted = LauncherPermissions.hasMicrophonePermission(this)
+        appendLogLine(
+            if (micGranted) "[AUDIO] Izin mikrofon aktif (mod voice chat siap)."
+            else "[AUDIO] Izin mikrofon belum diberikan ($results); game tetap dijalankan tanpa voice chat."
+        )
+        if (pendingLaunchAfterAudioPerms) {
+            pendingLaunchAfterAudioPerms = false
+            startNineStepLaunch()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableImmersiveFullscreen()
 
         val app = application as NexoraApplication
@@ -118,7 +138,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         launchManager = JavaGameLaunchManager(
             minecraftRoot = File(baseDir, "minecraft"),
             runtimeManager = JavaRuntimeManager.forRuntimeRoot(app.storageManager.runtimeRootDir),
-            instanceManager = JavaInstanceManager(File(baseDir, "instances"))
+            instanceManager = JavaInstanceManager(File(baseDir, "instances")),
+            nativeTmpDir = app.storageManager.nativeTmpDir
         )
 
         binding = ActivityGameBinding.inflate(layoutInflater)
@@ -130,7 +151,16 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         restoreControlPositions()
         setupSurfaceAndControls()
-        startNineStepLaunch()
+
+        val missingAudioPerms = LauncherPermissions.gameAudioPermissionsToRequest(this)
+        if (missingAudioPerms.isNotEmpty()) {
+            pendingLaunchAfterAudioPerms = true
+            updateLoadingStatus("Meminta izin mikrofon untuk voice chat mods...")
+            audioPermissionsLauncher.launch(missingAudioPerms)
+        } else {
+            appendLogLine("[AUDIO] Izin mikrofon aktif (mod voice chat siap).")
+            startNineStepLaunch()
+        }
     }
 
     override fun onResume() {

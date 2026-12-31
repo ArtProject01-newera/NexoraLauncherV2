@@ -18,7 +18,8 @@ import java.io.File
 class JavaGameLaunchManager(
     private val minecraftRoot: File,
     private val runtimeManager: JavaRuntimeManager,
-    private val instanceManager: JavaInstanceManager
+    private val instanceManager: JavaInstanceManager,
+    private val nativeTmpDir: File? = null
 ) {
     companion object {
         private const val TAG = "NexoraLaunchArgs"
@@ -408,7 +409,8 @@ class JavaGameLaunchManager(
                 rendererId = chosenRenderer,
                 extraJvmArgsRaw = combinedExtraArgs,
                 loaderJvmArgs = loaderProfile.extraJvmArgs,
-                loaderGameArgs = loaderProfile.extraGameArgs
+                loaderGameArgs = loaderProfile.extraGameArgs,
+                nativeTmpDir = nativeTmpDir
             )
         )
 
