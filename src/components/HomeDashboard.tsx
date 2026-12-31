@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   AccountView,
+  AppearancePrefs,
   DownloadTaskItem,
   GameInstanceRecord,
   LauncherSettings,
@@ -29,6 +30,7 @@ import type {
   NexoraPageId,
   RenderersSnapshotResponse,
 } from '../types';
+import { getBannerUrl } from './NexoraUI';
 import { XoraSetupOverlay } from './XoraSetupOverlay';
 
 export interface PlaySessionRecord {
@@ -349,6 +351,7 @@ function drawSkinFromDataUrl(canvas: HTMLCanvasElement, dataUrl: string, onError
 
 interface HomeDashboardProps {
   settings: LauncherSettings;
+  appearance: AppearancePrefs;
   activeAccount: AccountView | null;
   instances: GameInstanceRecord[];
   selectedInstanceId: string;
@@ -364,6 +367,7 @@ interface HomeDashboardProps {
 
 export function HomeDashboard({
   settings,
+  appearance,
   activeAccount,
   instances,
   selectedInstanceId,
@@ -872,21 +876,21 @@ export function HomeDashboard({
         className={`xora-stage ${isIntro ? 'is-intro' : ''}`}
         data-state={viewState}
         data-anim={shouldAnimatePanel || viewState === 'set' || viewState === 'ver' || viewState === 'dash' ? 'true' : 'false'}
-        aria-label="Xora Launcher Dashboard"
+        aria-label="Nexora Launcher V3 Dashboard"
       >
         {/* Full-bleed Blurred Backdrop */}
         <div className="xora-blur-bg" aria-hidden="true" />
 
-        {/* Banner Layer with Real Xora Artwork & Wordmark */}
+        {/* Banner Layer with Dynamic Appearance Artwork & Nexora Wordmark */}
         <div className="xora-banner xora-morph" aria-hidden={viewState === 'dash'}>
           <img
-            src="/src/assets/images/xora_banner.jpg"
-            alt="Latar Xora Launcher"
+            src={getBannerUrl(appearance.bannerId)}
+            alt="Latar Nexora Launcher"
             className="w-full h-full object-cover"
           />
           <div className="xora-brand-header">
-            <img src="/src/assets/images/xora_logo.png" alt="Logo Xora" />
-            <div className="xora-brand-title">XORA</div>
+            <img src="/src/assets/images/xora_logo.png" alt="Logo Nexora" />
+            <div className="xora-brand-title">NEXORA</div>
             <div className="xora-brand-sub">Launcher</div>
           </div>
         </div>
@@ -905,7 +909,7 @@ export function HomeDashboard({
         </button>
 
         {/* Slide-in Account & Character Drawer */}
-        <aside className="xora-acc-drawer xora-morph" aria-label="Panel akun Xora">
+        <aside className="xora-acc-drawer xora-morph" aria-label="Panel akun Nexora">
           <div className="xora-acc-item flex items-center justify-between font-bold text-white px-1">
             <span className="text-sm">
               {accView === 'menu' ? 'Akun' : accView === 'char' ? 'Karakter' : 'Menu tugas'}
@@ -924,20 +928,50 @@ export function HomeDashboard({
           </div>
 
           {accView === 'menu' && (
-            <div className="flex flex-col gap-2.5 flex-1">
+            <div className="flex flex-col gap-2 flex-1">
               <button
                 type="button"
                 onClick={() => setAccView('char')}
-                className="xora-acc-item xora-btn flex-none py-5 text-sm"
+                className="xora-acc-item xora-btn flex-none py-4 text-sm"
               >
                 Karakter
               </button>
               <button
                 type="button"
                 onClick={() => setAccView('task')}
-                className="xora-acc-item xora-btn flex-none py-5 text-sm"
+                className="xora-acc-item xora-btn flex-none py-4 text-sm"
               >
-                Menu tugas
+                Menu tugas{visibleTasks.length > 0 ? ` (${visibleTasks.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewState('');
+                  onNavigate('mc-files');
+                }}
+                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+              >
+                File Manager
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewState('');
+                  onNavigate('multiplayer');
+                }}
+                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+              >
+                Multiplayer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewState('');
+                  onNavigate('versions');
+                }}
+                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+              >
+                Daftar Versi
               </button>
               <button
                 type="button"
@@ -945,7 +979,7 @@ export function HomeDashboard({
                   setViewState('');
                   onNavigate('login');
                 }}
-                className="xora-acc-item xora-btn flex-none py-3.5 text-xs text-amber-200 mt-auto"
+                className="xora-acc-item xora-btn flex-none py-3 text-xs text-amber-200 mt-auto"
               >
                 Kelola Akun Resmi →
               </button>
@@ -1049,10 +1083,10 @@ export function HomeDashboard({
         {/* Bottom Home Tags */}
         <div className="xora-tag xora-tag-left xora-morph">
           <img src="/src/assets/images/xora_logo.png" alt="" />
-          <span>Xora v1.0</span>
+          <span>Nexora V3</span>
         </div>
         <div className="xora-tag xora-tag-right xora-morph tabular-nums">
-          Minecraft {previewVersion}
+          MC {previewVersion} · {settings.defaultRuntimeId.replace('internal-', 'J')} · {settings.defaultRendererId}
         </div>
 
         {/* Floating Frosted Glass Capsule (Play + Version Selector + Progress) */}
@@ -1263,10 +1297,40 @@ export function HomeDashboard({
                 })}
 
                 <div className="mt-auto pt-3 border-t border-white/20 space-y-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('mc-files')}
+                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      File Manager
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('multiplayer')}
+                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      Multiplayer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('statistics')}
+                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      Statistik
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('about')}
+                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      Tentang
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => handlePlay()}
-                    className="w-full h-11 rounded-2xl bg-[#e85d00] hover:bg-[#ff6e0d] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full h-11 rounded-2xl bg-[var(--nx-accent)] hover:brightness-110 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                     {previewMatchesInstalled ? `Main ${previewMatchesInstalled.versionId}` : `Pasang ${previewVersion}`}
@@ -1277,7 +1341,7 @@ export function HomeDashboard({
                     className="w-full h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Library className="w-3.5 h-3.5" aria-hidden="true" />
-                    Semua Versi Mojang
+                    Semua 16 Menu &amp; Versi
                   </button>
                 </div>
               </>
@@ -1892,20 +1956,24 @@ export function HomeDashboard({
                   onClick={() => setSetupHidden(false)}
                   className="sm:col-span-2 h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
                 >
-                  <span>Kelola &amp; Periksa Komponen (Siapkan Xora)</span>
+                  <span>Kelola &amp; Periksa Komponen (Siapkan Nexora)</span>
                   <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="p-4 rounded-2xl bg-black/25 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
+              <button
+                type="button"
+                onClick={() => onNavigate('about')}
+                className="w-full p-4 rounded-2xl bg-black/25 hover:bg-black/35 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80 cursor-pointer text-left"
+              >
                 <div>
-                  <div className="font-bold text-white">Tentang Nexora Launcher</div>
+                  <div className="font-bold text-white">Tentang Nexora Launcher V3</div>
                   <div className="text-[11px] text-white/70 mt-0.5">
-                    Xora UI v2 · Java Native Core Engine · com.nexora.launcher
+                    Java Native Core Engine · com.nexora.launcher
                   </div>
                 </div>
                 <span className="font-mono text-[11px] text-[#ffd27a]">{settings.deviceAbi}</span>
-              </div>
+              </button>
             </div>
           )}
         </section>
@@ -1994,7 +2062,7 @@ export function HomeDashboard({
                 <>
                   <b className="text-base text-white">Autentikasi {externalProvider}</b>
                   <p className="text-xs leading-relaxed text-white/85">
-                    Di Xora Launcher, autentikasi dilakukan melalui halaman resmi {externalProvider} agar kredensial tetap aman.
+                    Di Nexora Launcher, autentikasi dilakukan melalui halaman resmi {externalProvider} agar kredensial tetap aman.
                   </p>
                   <button
                     type="button"

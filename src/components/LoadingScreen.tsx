@@ -23,7 +23,7 @@ interface LoadingScreenProps {
 
 export function LoadingScreen({ onComplete }: LoadingScreenProps) {
   const [progress, setProgress] = useState(8);
-  const [statusText, setStatusText] = useState('Menghubungkan ke Xora Launcher core...');
+  const [statusText, setStatusText] = useState('Menghubungkan ke Nexora Launcher core...');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,7 +97,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         }, 280);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Gagal memuat layanan backend Xora.');
+        setError(err instanceof Error ? err.message : 'Gagal memuat layanan backend Nexora.');
         window.setTimeout(() => {
           if (!cancelled) onComplete(payload);
         }, 900);
@@ -114,7 +114,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
     <div className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden bg-[#131318] px-6">
       <div
         className="absolute inset-0 bg-cover bg-center opacity-45 blur-xl scale-105 pointer-events-none"
-        style={{ backgroundImage: "url('/src/assets/images/xora_banner.jpg')" }}
+        style={{ backgroundImage: 'var(--nx-wallpaper-url)' }}
         aria-hidden="true"
       />
       <div
@@ -126,16 +126,16 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         <div className="p-4 rounded-3xl xora-glass mb-5">
           <img
             src="/src/assets/images/xora_logo.png"
-            alt="Logo Xora Launcher"
+            alt="Logo Nexora Launcher"
             className="w-16 h-16 object-contain"
           />
         </div>
 
         <h1 className="font-display text-3xl sm:text-4xl font-black tracking-[0.14em] text-white drop-shadow">
-          XORA
+          NEXORA
         </h1>
         <p className="mt-1 text-xs font-bold tracking-[0.36em] text-white/85 uppercase">
-          Launcher
+          Launcher V3
         </p>
 
         <div className="w-full mt-8 space-y-2.5">

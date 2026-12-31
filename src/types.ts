@@ -1012,15 +1012,76 @@ export type NexoraPageId =
   | 'shaders'
   | 'modpacks'
   | 'instances'
+  | 'mc-files'
+  | 'multiplayer'
   | 'controls'
   | 'downloads'
-  | 'settings'
   | 'logs'
+  | 'statistics'
+  | 'settings'
+  | 'about'
   | 'launch'
   | 'launch-console'
   | 'files'
   | 'architecture'
   | 'verification';
+
+export interface McFileEntry {
+  name: string;
+  relPath: string;
+  isDir: boolean;
+  sizeBytes: number;
+  updatedAt: string;
+  extension: string;
+}
+
+export interface StorageBreakdownItem {
+  id: string;
+  label: string;
+  pathLabel: string;
+  sizeBytes: number;
+  fileCount: number;
+}
+
+export interface StorageInfoResponse {
+  totalUsedBytes: number;
+  freeDiskBytes: number | null;
+  totalDiskBytes: number | null;
+  cacheBytes: number;
+  breakdown: StorageBreakdownItem[];
+  updatedAt: string;
+}
+
+export interface MultiplayerServer {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  lastConnectedAt?: string | null;
+  status?: 'online' | 'offline' | 'unknown';
+  latencyMs?: number | null;
+  statusNote?: string | null;
+  checkedAt?: string | null;
+}
+
+export type AppearanceBannerId = 'landscape' | 'hero' | 'launch' | 'crest';
+export type AppearanceAnimSpeed = 'normal' | 'fast' | 'calm' | 'off';
+
+export interface AppearancePrefs {
+  bannerId: AppearanceBannerId;
+  accentColor: string;
+  uiScale: number;
+  blurPx: number;
+  animSpeed: AppearanceAnimSpeed;
+}
+
+export interface PlaySessionRecord {
+  id: string;
+  instanceId: string;
+  versionId: string;
+  startedAt: string;
+  durationSec: number;
+}
 
 
 

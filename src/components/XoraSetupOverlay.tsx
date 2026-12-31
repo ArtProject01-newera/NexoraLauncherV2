@@ -334,7 +334,7 @@ export function XoraSetupOverlay({
     <div
       className={`xora-setup ${closing ? 'is-done' : ''}`}
       role="dialog"
-      aria-label="Siapkan Xora"
+      aria-label="Siapkan Nexora"
     >
       {/* Left: 2-column 10-card component list */}
       <section className="xora-glass rounded-[24px] p-3.5 overflow-y-auto flex flex-col gap-2.5">
@@ -529,16 +529,16 @@ export function XoraSetupOverlay({
         </div>
       </section>
 
-      {/* Right: Siapkan Xora summary & primary controls */}
+      {/* Right: Siapkan Nexora summary & primary controls */}
       <aside className="xora-glass rounded-[24px] p-5 flex flex-col gap-3 text-center overflow-y-auto">
         <img
           src="/src/assets/images/xora_logo.png"
-          alt="Logo Xora"
+          alt="Logo Nexora"
           className="w-[64px] h-auto self-center"
         />
         <div>
           <h2 className="font-display text-2xl font-bold text-white leading-tight">
-            Siapkan Xora
+            Siapkan Nexora
           </h2>
           <p className="text-[12px] leading-relaxed text-white/85 mt-1">
             Semua runtime Java dan library diunduh langsung dari sumber resmi dan diverifikasi checksum sebelum digunakan.
@@ -675,7 +675,7 @@ export function XoraSetupOverlay({
           onClick={handleEnterClick}
           className="py-3 px-4 rounded-[30px] bg-[#e85d00] hover:bg-[#ff6e0d] disabled:bg-white/15 disabled:text-white/45 disabled:cursor-not-allowed font-extrabold text-[15px] text-white cursor-pointer transition-colors"
         >
-          Masuk ke Xora
+          Masuk ke Nexora
         </button>
       </aside>
     </div>

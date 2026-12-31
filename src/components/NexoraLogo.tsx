@@ -7,7 +7,7 @@ export function NexoraLogo({ size = 32, className = '' }: NexoraLogoProps) {
   return (
     <img
       src="/src/assets/images/xora_logo.png"
-      alt="Xora Launcher"
+      alt="Nexora Launcher"
       width={size}
       height={size}
       referrerPolicy="no-referrer"

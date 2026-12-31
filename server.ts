@@ -67,6 +67,22 @@ import { WebControlsStore } from './server-controls';
 import { WebLauncherUiStore, type DownloadTaskStatus } from './server-launcher-ui';
 import { WebVersionManager, type TargetAbi, type AssetScope } from './server-versions';
 import { XoraSetupManager, isValidSetupComponentId, type SetupAbi, type SetupSnapshot } from './server-setup';
+import {
+  clearSafeCacheFiles,
+  computeStorageInfo,
+  copyOrMoveMcItem,
+  createMcFile,
+  createMcFolder,
+  deleteMcItem,
+  ensureStandardMinecraftDirs,
+  importMcFileBuffer,
+  listMcDirectory,
+  pingMinecraftServer,
+  readMcTextFile,
+  renameMcItem,
+  resolveSafeSubpath,
+  saveMcTextFile,
+} from './server-mc-files';
 
 const execFileAsync = promisify(execFile);
 const PORT = 3000;
@@ -2308,6 +2324,204 @@ async function startServer() {
     req.on('close', () => {
       setupSseClients.delete(res);
     });
+  });
+
+  // =========================================================================
+  // Nexora V3: Internal Minecraft File Manager, Storage Info, & Server Ping
+  // =========================================================================
+  const resolveMcBaseDir = (scopeRaw: unknown, instanceIdRaw: unknown): { baseDir: string; scopeLabel: string } => {
+    const scope = typeof scopeRaw === 'string' && scopeRaw === 'instance' ? 'instance' : 'minecraft';
+    if (scope === 'instance' && typeof instanceIdRaw === 'string' && instanceIdRaw.trim()) {
+      const inst = resolveInstanceOrThrow(instanceStore, instanceIdRaw.trim());
+      if (inst.gameDir) {
+        const resolvedInstDir = path.resolve(inst.gameDir);
+        const instRoot = path.resolve(INSTANCES_DIR);
+        if (resolvedInstDir === instRoot || resolvedInstDir.startsWith(instRoot + path.sep)) {
+          ensureStandardMinecraftDirs(resolvedInstDir);
+          return { baseDir: resolvedInstDir, scopeLabel: `Instance: ${inst.name}` };
+        }
+      }
+      const fallbackDir = path.resolve(INSTANCES_DIR, inst.id);
+      if (!fallbackDir.startsWith(path.resolve(INSTANCES_DIR) + path.sep)) {
+        throw new Error('ID instance tidak valid.');
+      }
+      ensureStandardMinecraftDirs(fallbackDir);
+      return { baseDir: fallbackDir, scopeLabel: `Instance: ${inst.name}` };
+    }
+    ensureStandardMinecraftDirs(MINECRAFT_DIR);
+    return { baseDir: MINECRAFT_DIR, scopeLabel: '.minecraft' };
+  };
+
+  app.get('/api/mc-files/list', (req: Request, res: Response) => {
+    try {
+      const { baseDir, scopeLabel } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const sortDir = req.query.sort === 'desc' ? 'desc' : 'asc';
+      const result = listMcDirectory(baseDir, relPath, q, sortDir);
+      res.json({ scopeLabel, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membaca direktori.' });
+    }
+  });
+
+  app.post('/api/mc-files/mkdir', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const entry = createMcFolder(baseDir, req.body?.path, String(req.body?.name || ''));
+      res.status(201).json({ entry });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuat folder.' });
+    }
+  });
+
+  app.post('/api/mc-files/create-file', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      const entry = createMcFile(baseDir, req.body?.path, String(req.body?.name || ''), content);
+      res.status(201).json({ entry });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuat file.' });
+    }
+  });
+
+  app.get('/api/mc-files/read', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
+      res.json(readMcTextFile(baseDir, relPath));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuka file.' });
+    }
+  });
+
+  app.put('/api/mc-files/save', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      const saved = saveMcTextFile(baseDir, String(req.body?.path || ''), content);
+      res.json({ ok: true, ...saved });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan file.' });
+    }
+  });
+
+  app.post('/api/mc-files/rename', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const result = renameMcItem(baseDir, String(req.body?.path || ''), String(req.body?.newName || ''));
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengganti nama.' });
+    }
+  });
+
+  app.post('/api/mc-files/copy', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const result = copyOrMoveMcItem(baseDir, String(req.body?.sourcePath || ''), String(req.body?.targetDir || ''), 'copy');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyalin item.' });
+    }
+  });
+
+  app.post('/api/mc-files/move', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.body?.scope, req.body?.instanceId);
+      const result = copyOrMoveMcItem(baseDir, String(req.body?.sourcePath || ''), String(req.body?.targetDir || ''), 'move');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memindahkan item.' });
+    }
+  });
+
+  app.delete('/api/mc-files/item', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
+      deleteMcItem(baseDir, relPath);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus item.' });
+    }
+  });
+
+  app.post(
+    '/api/mc-files/import',
+    express.raw({ type: '*/*', limit: '64mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
+        const targetDir = typeof req.query.path === 'string' ? req.query.path : '';
+        const rawName = String(req.headers['x-file-name'] || req.query.name || 'imported.bin');
+        const decodedName = decodeURIComponent(rawName);
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+        const entry = importMcFileBuffer(baseDir, targetDir, decodedName, buf);
+        res.status(201).json({ entry });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengimpor file.' });
+      }
+    }
+  );
+
+  app.get('/api/mc-files/export', (req: Request, res: Response) => {
+    try {
+      const { baseDir } = resolveMcBaseDir(req.query.scope, req.query.instanceId);
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
+      const { absPath, relPath: safeRel } = resolveSafeSubpath(baseDir, relPath);
+      if (!safeRel || !fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
+        res.status(404).json({ error: 'File tidak ditemukan.' });
+        return;
+      }
+      res.download(absPath, path.basename(absPath));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengekspor file.' });
+    }
+  });
+
+  app.get('/api/storage-info', (_req: Request, res: Response) => {
+    try {
+      const info = computeStorageInfo([
+        { id: 'minecraft', label: 'Core .minecraft (Assets, Libraries, Versions)', pathLabel: '.nexora-minecraft', dir: MINECRAFT_DIR },
+        { id: 'instances', label: 'Instance, Mod, Pack & Saves', pathLabel: '.nexora-instances', dir: INSTANCES_DIR },
+        { id: 'renderers', label: 'Data & Konfigurasi Renderer', pathLabel: '.nexora-renderers', dir: RENDERERS_DIR },
+        { id: 'controls', label: 'Preset Kontrol & Gamepad', pathLabel: '.nexora-controls', dir: CONTROLS_DIR },
+        { id: 'accounts', label: 'Data Akun & Profil', pathLabel: '.nexora-accounts', dir: ACCOUNTS_DIR },
+        { id: 'settings', label: 'Pengaturan, Unduhan & Log', pathLabel: '.nexora-settings', dir: SETTINGS_DIR },
+      ]);
+      res.json(info);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menghitung penyimpanan.' });
+    }
+  });
+
+  app.post('/api/storage-clear-cache', (_req: Request, res: Response) => {
+    try {
+      const result = clearSafeCacheFiles([MINECRAFT_DIR, INSTANCES_DIR]);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal membersihkan cache.' });
+    }
+  });
+
+  app.get('/api/multiplayer/ping', async (req: Request, res: Response) => {
+    try {
+      const host = typeof req.query.host === 'string' ? req.query.host : '';
+      const port = Number(req.query.port || 25565);
+      const result = await pingMinecraftServer(host, port);
+      res.json(result);
+    } catch {
+      res.json({
+        host: String(req.query.host || ''),
+        port: Number(req.query.port || 25565),
+        status: 'unknown',
+        latencyMs: null,
+        reason: 'Pemeriksaan status server tidak tersedia.',
+        checkedAt: new Date().toISOString(),
+      });
+    }
   });
 
   if (process.env.NODE_ENV === 'production') {
