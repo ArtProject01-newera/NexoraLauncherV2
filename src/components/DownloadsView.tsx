@@ -213,7 +213,7 @@ export function DownloadsView({ downloads, onRefresh }: DownloadsViewProps) {
       )}
 
       {/* General Download Task History */}
-      <section className="rounded-2xl bg-black/25 border border-white/10 overflow-hidden">
+      <section className="nx-card overflow-hidden">
         {filteredTasks.length === 0 ? (
           <div className="py-14 px-6 text-center space-y-2">
             <Download className="w-6 h-6 text-white/35 mx-auto" aria-hidden="true" />

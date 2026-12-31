@@ -385,19 +385,19 @@ export function MinecraftFileManagerView({
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-red-950/40 border border-red-400/35 text-xs text-red-200">
+        <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/35 text-xs text-red-200">
           {error}
         </div>
       )}
       {notice && (
-        <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-400/35 text-xs text-emerald-200">
+        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200">
           {notice}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-4">
         {/* Quick folder shortcuts */}
-        <aside className="rounded-2xl bg-black/25 border border-white/10 p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
+        <aside className="nx-card p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
           {SHORTCUTS.map((sc) => {
             const active = currentPath === sc.path;
             return (
@@ -419,7 +419,7 @@ export function MinecraftFileManagerView({
         </aside>
 
         {/* Main browser */}
-        <section className="rounded-2xl bg-black/25 border border-white/10 flex flex-col min-h-[420px] overflow-hidden">
+        <section className="nx-card flex flex-col min-h-[420px] overflow-hidden">
           {/* Toolbar */}
           <div className="p-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -761,7 +761,7 @@ export function MinecraftFileManagerView({
           value={editorFile?.content || ''}
           onChange={(e) => setEditorFile((prev) => (prev ? { ...prev, content: e.target.value } : null))}
           readOnly={Boolean(editorFile?.truncated)}
-          className="w-full p-3 rounded-xl border border-white/15 bg-black/50 text-xs font-mono text-zinc-100 leading-relaxed resize-y"
+          className="w-full p-3 rounded-xl border border-white/15 bg-black/50 text-xs font-mono text-white leading-relaxed resize-y"
         />
         <div className="flex justify-end gap-2">
           <button

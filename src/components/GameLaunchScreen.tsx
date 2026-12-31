@@ -165,7 +165,7 @@ export function GameLaunchScreen({
       : 'Java Runtime Error');
 
   return (
-    <div ref={surfaceRef} className="fixed inset-0 z-50 bg-[#050507] overflow-hidden select-none text-zinc-100">
+    <div ref={surfaceRef} className="fixed inset-0 z-50 bg-[#050507] overflow-hidden select-none text-white">
       {/* Real native framebuffer surface area — NO static Minecraft background screenshot */}
       <div
         className="absolute inset-0 bg-[#050507]"
@@ -178,13 +178,13 @@ export function GameLaunchScreen({
           <button
             type="button"
             onClick={onReturnToLauncher}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-100 hover:text-orange-300 cursor-pointer whitespace-nowrap px-1.5 py-1"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-1.5 py-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             Launcher
           </button>
           <span className="h-4 w-px bg-white/15" aria-hidden="true" />
-          <span className="text-xs text-zinc-200 font-medium truncate max-w-[220px]">
+          <span className="text-xs text-white font-medium truncate max-w-[220px]">
             {instance ? `${instance.name} · MC ${instance.versionId}` : 'Game Launch Engine'}
           </span>
         </div>
@@ -196,7 +196,7 @@ export function GameLaunchScreen({
                 type="button"
                 onClick={() => setEditLayout((v) => !v)}
                 className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap px-2 py-1 rounded-lg ${
-                  editLayout ? 'bg-orange-600/30 text-orange-200 border border-orange-500/40' : 'text-zinc-200 hover:text-orange-300'
+                  editLayout ? 'bg-[var(--nx-accent)]/25 text-[#FFD27A] border border-[var(--nx-accent)]/40' : 'text-white hover:text-[#FFB000]'
                 }`}
               >
                 <Move className="w-3.5 h-3.5" aria-hidden="true" />
@@ -205,9 +205,9 @@ export function GameLaunchScreen({
               <button
                 type="button"
                 onClick={() => setShowOverlay((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-100 hover:text-orange-300 cursor-pointer whitespace-nowrap px-2 py-1"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-2 py-1"
               >
-                {showOverlay ? <Eye className="w-3.5 h-3.5 text-orange-400" /> : <EyeOff className="w-3.5 h-3.5 text-zinc-400" />}
+                {showOverlay ? <Eye className="w-3.5 h-3.5 text-[#FFB000]" /> : <EyeOff className="w-3.5 h-3.5 text-[#A5A5AE]" />}
                 {showOverlay ? 'Sembunyikan' : 'Tampilkan'}
               </button>
               {showOverlay && (
@@ -218,7 +218,7 @@ export function GameLaunchScreen({
                   step={0.05}
                   value={overlayOpacity}
                   onChange={(e) => setOverlayOpacity(Number(e.target.value))}
-                  className="w-20 accent-orange-500 hidden sm:block cursor-pointer"
+                  className="w-20 accent-[var(--nx-accent)] hidden sm:block cursor-pointer"
                   aria-label="Transparansi overlay kontrol"
                 />
               )}
@@ -228,7 +228,7 @@ export function GameLaunchScreen({
           <button
             type="button"
             onClick={() => setShowLogPanel((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-orange-300 cursor-pointer whitespace-nowrap px-2 py-1"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-2 py-1"
           >
             <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
             View Log
@@ -238,7 +238,7 @@ export function GameLaunchScreen({
             <button
               type="button"
               onClick={() => onStop(false)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-100 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white cursor-pointer whitespace-nowrap"
             >
               <Square className="w-3 h-3" aria-hidden="true" />
               Stop
@@ -285,12 +285,12 @@ export function GameLaunchScreen({
                   isCircle ? 'rounded-full' : 'rounded-xl'
                 } ${
                   editLayout
-                    ? 'bg-orange-950/55 border-dashed border-orange-400 text-orange-100 cursor-move'
+                    ? 'bg-[var(--nx-accent)]/22 border-dashed border-[var(--nx-accent)] text-[#FFD27A] cursor-move'
                     : isPressed
-                    ? 'bg-orange-600/65 border-orange-300 text-white scale-95'
+                    ? 'bg-[var(--nx-accent)]/65 border-[#FFB000] text-white scale-95'
                     : btn.kind === 'touchpad'
-                    ? 'bg-white/[0.04] border-dashed border-white/25 text-zinc-300/70'
-                    : 'bg-black/45 border-white/20 text-zinc-100 hover:border-orange-400/60'
+                    ? 'bg-white/[0.04] border-dashed border-white/25 text-white/85/70'
+                    : 'bg-black/45 border-white/20 text-white hover:border-[var(--nx-accent)]/60'
                 }`}
               >
                 {btn.label}
@@ -302,7 +302,7 @@ export function GameLaunchScreen({
 
       {isGameRunning && virtualMouseOn && (
         <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none text-orange-400"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none text-[#FFB000]"
           aria-hidden="true"
         >
           <MousePointer2 className="w-5 h-5 drop-shadow-[0_0_8px_rgba(225,29,72,0.85)]" />
@@ -310,23 +310,23 @@ export function GameLaunchScreen({
       )}
 
       {isGameRunning && (
-        <div className="absolute bottom-3 left-3 z-40 pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-xl border border-white/10 text-[11px] text-zinc-300">
+        <div className="absolute bottom-3 left-3 z-40 pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-xl border border-white/10 text-[11px] text-white/85">
           <Gamepad2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
           <span>JVM Aktif</span>
-          <span className="text-zinc-600">·</span>
-          <span className="font-mono text-zinc-400">{lastInput}</span>
+          <span className="text-white/40">·</span>
+          <span className="font-mono text-[#A5A5AE]">{lastInput}</span>
         </div>
       )}
 
       {/* Honest Launch Pipeline & Categorized Error View (when NOT running) */}
       {!isGameRunning && (
         <div className="relative z-10 w-full h-full flex items-center justify-center p-4 pt-16 pb-6 overflow-y-auto">
-          <div className="w-full max-w-4xl nx-glass-elevated rounded-2xl border border-white/10 p-6 space-y-5 my-auto">
+          <div className="w-full max-w-4xl nx-card rounded-2xl border border-white/10 p-6 space-y-5 my-auto">
             {/* Header Status */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-white/10 pb-4">
               <div className="flex items-start gap-3">
                 {launching ? (
-                  <Loader2 className="w-6 h-6 text-orange-400 animate-spin shrink-0 mt-0.5" aria-hidden="true" />
+                  <Loader2 className="w-6 h-6 text-[#FFB000] animate-spin shrink-0 mt-0.5" aria-hidden="true" />
                 ) : (
                   <ShieldAlert className="w-6 h-6 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
@@ -334,7 +334,7 @@ export function GameLaunchScreen({
                   <h1 className="font-display text-lg font-semibold text-white">
                     {launching ? 'Memeriksa Prasyarat & Menyiapkan JVM...' : errorTitle}
                   </h1>
-                  <p className="text-xs text-zinc-300 leading-relaxed max-w-2xl">
+                  <p className="text-xs text-white/85 leading-relaxed max-w-2xl">
                     {launching
                       ? 'Menjalankan alur peluncuran 9-tahap menuju GameLaunchManager & Minecraft Main Class.'
                       : launchStatus?.message ||
@@ -343,7 +343,7 @@ export function GameLaunchScreen({
                 </div>
               </div>
               {launchStatus?.exitCode !== undefined && launchStatus?.exitCode !== null && (
-                <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-black/50 border border-white/10 text-zinc-400 shrink-0">
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-black/50 border border-white/10 text-[#A5A5AE] shrink-0">
                   exit={launchStatus.exitCode}
                 </span>
               )}
@@ -351,7 +351,7 @@ export function GameLaunchScreen({
 
             {/* Blocking Reasons (if any) */}
             {!launching && launchStatus?.blockingReasons && launchStatus.blockingReasons.length > 0 && (
-              <div className="rounded-xl border border-red-500/35 bg-red-950/25 p-3.5 space-y-1.5">
+              <div className="rounded-xl border border-red-500/35 bg-red-500/12 p-3.5 space-y-1.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-red-300">
                   Alasan Pemblokiran / Error Asli
                 </div>
@@ -367,8 +367,8 @@ export function GameLaunchScreen({
 
             {/* 9-Step START Pipeline */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span className="font-medium text-zinc-200">Alur Peluncuran 9-Tahap</span>
+              <div className="flex items-center justify-between text-xs text-[#A5A5AE]">
+                <span className="font-medium text-white">Alur Peluncuran 9-Tahap</span>
                 <span className="font-mono text-[11px]">Kontrol sentuh disembunyikan hingga proses aktif</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -377,11 +377,11 @@ export function GameLaunchScreen({
                     key={step.id}
                     className={`rounded-xl border p-3 space-y-1 ${
                       step.status === 'pass'
-                        ? 'border-emerald-500/30 bg-emerald-950/15'
+                        ? 'border-emerald-500/30 bg-emerald-500/10'
                         : step.status === 'fail'
-                        ? 'border-red-500/35 bg-red-950/20'
+                        ? 'border-red-500/35 bg-red-500/10'
                         : step.status === 'blocked'
-                        ? 'border-amber-500/30 bg-amber-950/15'
+                        ? 'border-amber-500/30 bg-amber-500/10'
                         : 'border-white/10 bg-black/35'
                     }`}
                   >
@@ -396,16 +396,16 @@ export function GameLaunchScreen({
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
                       )}
                       {step.status === 'running' && (
-                        <Loader2 className="w-4 h-4 text-orange-400 animate-spin shrink-0" aria-hidden="true" />
+                        <Loader2 className="w-4 h-4 text-[#FFB000] animate-spin shrink-0" aria-hidden="true" />
                       )}
                       {step.status === 'pending' && (
-                        <span className="w-4 h-4 rounded-full border border-zinc-600 shrink-0" aria-hidden="true" />
+                        <span className="w-4 h-4 rounded-full border border-white/25 shrink-0" aria-hidden="true" />
                       )}
-                      <span className="text-xs font-medium text-zinc-100 leading-tight">
+                      <span className="text-xs font-medium text-white leading-tight">
                         {step.id}. {step.title}
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-400 leading-snug">{step.detail}</p>
+                    <p className="text-[11px] text-[#A5A5AE] leading-snug">{step.detail}</p>
                   </div>
                 ))}
               </div>
@@ -426,7 +426,7 @@ export function GameLaunchScreen({
                 <button
                   type="button"
                   onClick={() => setShowLogPanel(true)}
-                  className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                   View Log
@@ -435,7 +435,7 @@ export function GameLaunchScreen({
                   <button
                     type="button"
                     onClick={onOpenVersions}
-                    className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-white inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     Version Manager
@@ -447,14 +447,14 @@ export function GameLaunchScreen({
                 <button
                   type="button"
                   onClick={onOpenLogs}
-                  className="px-3 py-2 rounded-xl text-xs text-zinc-300 hover:text-white cursor-pointer"
+                  className="px-3 py-2 rounded-xl text-xs text-white/85 hover:text-white cursor-pointer"
                 >
                   Halaman Logs &amp; Crashes
                 </button>
                 <button
                   type="button"
                   onClick={onReturnToLauncher}
-                  className="px-3.5 py-2 rounded-xl text-xs font-medium bg-black/50 hover:bg-black/75 border border-white/10 text-zinc-200 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium bg-black/50 hover:bg-black/75 border border-white/10 text-white cursor-pointer"
                 >
                   Kembali
                 </button>
@@ -466,7 +466,7 @@ export function GameLaunchScreen({
 
       {/* Live Process / Preflight Log Drawer */}
       {showLogPanel && (
-        <div className="absolute right-3 top-16 bottom-3 z-50 w-[min(460px,calc(100vw-1.5rem))] nx-glass-elevated rounded-2xl border border-white/15 p-4 flex flex-col gap-3">
+        <div className="absolute right-3 top-16 bottom-3 z-50 w-[min(460px,calc(100vw-1.5rem))] nx-card rounded-2xl border border-white/15 p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-sm font-semibold text-white">Real Launch &amp; Process Logs</h2>
             <div className="flex items-center gap-2">
@@ -474,7 +474,7 @@ export function GameLaunchScreen({
                 <button
                   type="button"
                   onClick={() => onStop(true)}
-                  className="px-2.5 py-1 rounded-lg bg-orange-950/70 border border-orange-500/40 text-[11px] text-orange-200 inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--nx-accent)]/25 border border-[var(--nx-accent)]/40 text-[11px] text-[#FFD27A] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <OctagonX className="w-3 h-3" aria-hidden="true" />
                   Force Stop
@@ -483,13 +483,13 @@ export function GameLaunchScreen({
               <button
                 type="button"
                 onClick={() => setShowLogPanel(false)}
-                className="text-xs text-zinc-400 hover:text-white cursor-pointer px-1.5 py-1"
+                className="text-xs text-[#A5A5AE] hover:text-white cursor-pointer px-1.5 py-1"
               >
                 Tutup
               </button>
             </div>
           </div>
-          <pre className="flex-1 overflow-auto rounded-xl bg-black/70 border border-white/10 p-3 text-[11px] font-mono text-zinc-300 whitespace-pre-wrap break-all">
+          <pre className="flex-1 overflow-auto rounded-xl bg-black/70 border border-white/10 p-3 text-[11px] font-mono text-white/85 whitespace-pre-wrap break-all">
             {logs.length > 0
               ? logs.join('\n')
               : launchStatus?.blockingReasons?.join('\n') || 'Belum ada output stdout/stderr dari proses JVM.'}

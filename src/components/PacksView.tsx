@@ -589,20 +589,20 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         }}
       />
 
-      {/* Unified Xora Header Toolbar */}
-      <header className="rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5 space-y-4">
+      {/* Unified Nexora V3 Page Header */}
+      <section className="nx-card p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="font-display text-xl font-bold text-white tracking-tight">
                 {subTab === 'resourcepacks' ? 'Resource Packs' : 'Shader Packs'}
               </h1>
-              <span className="text-xs text-zinc-500">·</span>
-              <span className="text-xs text-zinc-400">
+              <span className="text-xs text-[#A5A5AE]">·</span>
+              <span className="text-xs text-[#A5A5AE]">
                 {activeInstance ? `Minecraft ${activeInstance.versionId}` : 'Visual Instance'}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-zinc-400">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-[#A5A5AE]">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate max-w-full">
                 <FolderOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
                 <span className="truncate">
@@ -611,19 +611,19 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                     : shaderConfig?.irisPropertiesPath || `${activeInstance?.gameDir || ''}/config/iris.properties`}
                 </span>
               </span>
-              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+              <span className="text-white/40 hidden sm:inline" aria-hidden="true">·</span>
               <button
                 type="button"
                 onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
-                className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                className="text-[#A5A5AE] hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
               >
                 JavaContentManager.kt
               </button>
-              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+              <span className="text-white/40 hidden sm:inline" aria-hidden="true">·</span>
               <button
                 type="button"
                 onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/packs/PackShaderBridge.kt')}
-                className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                className="text-[#A5A5AE] hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
               >
                 PackShaderBridge.kt
               </button>
@@ -634,7 +634,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
             <select
               value={selectedInstanceId}
               onChange={(e) => setSelectedInstanceId(e.target.value)}
-              className="h-9 px-3 text-xs font-medium bg-black/40 border border-white/12 rounded-xl text-zinc-100 max-w-[240px] truncate cursor-pointer"
+              className="h-9 px-3 text-xs font-medium bg-black/40 border border-white/12 rounded-xl text-white max-w-[240px] truncate cursor-pointer"
               aria-label="Pilih instance game"
             >
               {instances.map((inst) => (
@@ -655,8 +655,8 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                 }}
                 className={`h-7 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
                   subTab === 'resourcepacks'
-                    ? 'bg-[#e85d00] text-white'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                    ? 'bg-[var(--nx-accent)] text-white'
+                    : 'text-white/85 hover:text-white hover:bg-white/[0.07]'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -672,8 +672,8 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                 }}
                 className={`h-7 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
                   subTab === 'shaders'
-                    ? 'bg-[#e85d00] text-white'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                    ? 'bg-[var(--nx-accent)] text-white'
+                    : 'text-white/85 hover:text-white hover:bg-white/[0.07]'
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -685,7 +685,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
               type="button"
               disabled={loadingData || !activeInstance}
               onClick={() => activeInstance && void reloadAll(activeInstance.id)}
-              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
               title="Muat ulang data"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin text-amber-300' : ''}`} aria-hidden="true" />
@@ -698,54 +698,54 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         {subTab === 'resourcepacks' ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3 -mx-1">
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Pack Terpasang</div>
+              <div className="text-[11px] text-[#A5A5AE]">Pack Terpasang</div>
               <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{packs.length}</div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Sedang Aktif</div>
+              <div className="text-[11px] text-[#A5A5AE]">Sedang Aktif</div>
               <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-emerald-300">
                 {activePacksCount}
-                <span className="text-zinc-500 font-normal"> / {packs.length}</span>
+                <span className="text-[#A5A5AE] font-normal"> / {packs.length}</span>
               </div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Loader Instance</div>
+              <div className="text-[11px] text-[#A5A5AE]">Loader Instance</div>
               <div className="mt-0.5 text-sm font-semibold text-amber-200 capitalize truncate">
                 {activeInstance?.modLoader || 'vanilla'}
               </div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Riwayat Backup</div>
+              <div className="text-[11px] text-[#A5A5AE]">Riwayat Backup</div>
               <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{packBackups.length}</div>
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3 -mx-1">
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Shader Terpasang</div>
+              <div className="text-[11px] text-[#A5A5AE]">Shader Terpasang</div>
               <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">{shaders.length}</div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Shader Aktif</div>
+              <div className="text-[11px] text-[#A5A5AE]">Shader Aktif</div>
               <div className="mt-0.5 text-sm font-semibold text-amber-200 truncate">
                 {activeShaderObj ? activeShaderObj.canonicalName : 'Tidak ada'}
               </div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Status GPU/Renderer</div>
-              <div className={`mt-0.5 text-sm font-semibold ${baselineMeta?.textClass || 'text-zinc-300'}`}>
+              <div className="text-[11px] text-[#A5A5AE]">Status GPU/Renderer</div>
+              <div className={`mt-0.5 text-sm font-semibold ${baselineMeta?.textClass || 'text-white/85'}`}>
                 {baselineMeta?.label || 'Memeriksa…'}
               </div>
             </div>
             <div className="px-3 py-1">
-              <div className="text-[11px] text-zinc-400">Renderer</div>
+              <div className="text-[11px] text-[#A5A5AE]">Renderer</div>
               <div className="mt-0.5 text-sm font-semibold text-white truncate">
                 {RENDERER_CHOICES.find((r) => r.id === rendererId)?.label || rendererId}
               </div>
             </div>
           </div>
         )}
-      </header>
+      </section>
 
       {/* Dismissible Notification Banner */}
       {banner && (
@@ -755,7 +755,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
               ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
               : banner.kind === 'error'
                 ? 'bg-red-500/10 border-red-500/35 text-red-200'
-                : 'bg-white/[0.05] border-white/15 text-zinc-200'
+                : 'bg-white/[0.05] border-white/15 text-white'
           }`}
         >
           <span className="leading-relaxed">{banner.text}</span>
@@ -775,12 +775,12 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* Left: Installed Resource Packs */}
           <div className="xl:col-span-7 space-y-5">
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+            <section className="nx-card overflow-hidden">
               <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-white">Resource Packs Terpasang</h2>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Urutan pack aktif ditulis langsung ke <span className="font-mono text-zinc-300">options.txt</span>.
+                  <p className="text-[11px] text-[#A5A5AE] mt-0.5">
+                    Urutan pack aktif ditulis langsung ke <span className="font-mono text-white/85">options.txt</span>.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -797,7 +797,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => void handleBackupPacks()}
-                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
                     <Archive className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Backup</span>
@@ -807,13 +807,13 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
               {packs.length === 0 ? (
                 <div className="px-6 py-12 text-center space-y-3">
-                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400">
+                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-[#A5A5AE]">
                     <Layers className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm font-medium text-zinc-200">Belum ada resource pack</p>
-                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-                      Import file <span className="font-mono text-zinc-200">.zip</span> lokal atau cari pack resmi di panel kanan.
+                    <p className="text-sm font-medium text-white">Belum ada resource pack</p>
+                    <p className="text-xs text-[#A5A5AE] max-w-sm mx-auto">
+                      Import file <span className="font-mono text-white">.zip</span> lokal atau cari pack resmi di panel kanan.
                     </p>
                   </div>
                   <button
@@ -844,7 +844,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             onError={() => setBrokenIcons((prev) => ({ ...prev, [pack.fileName]: true }))}
                           />
                         ) : (
-                          <ImageIcon className="w-5 h-5 text-zinc-500" aria-hidden="true" />
+                          <ImageIcon className="w-5 h-5 text-[#A5A5AE]" aria-hidden="true" />
                         )}
                       </div>
 
@@ -852,14 +852,14 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                           <span className="text-sm font-semibold text-white truncate">{pack.canonicalName}</span>
                           {renderCompatInline(pack.compatibility.status)}
-                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
+                          <span className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                             fmt {pack.packFormat ?? '—'} · {formatBytes(pack.sizeBytes)}
                           </span>
                         </div>
-                        <p className="text-xs text-zinc-300/85 line-clamp-2 leading-relaxed">
+                        <p className="text-xs text-white/85/85 line-clamp-2 leading-relaxed">
                           {pack.description || 'Tidak ada deskripsi di pack.mcmeta.'}
                         </p>
-                        <p className="text-[11px] text-zinc-500">{pack.compatibility.message}</p>
+                        <p className="text-[11px] text-[#A5A5AE]">{pack.compatibility.message}</p>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -871,7 +871,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                               onClick={() => void handleMovePack(pack.canonicalName, -1)}
                               title="Naikkan prioritas"
                               aria-label={`Naikkan prioritas ${pack.canonicalName}`}
-                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
+                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-white/85 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
                             >
                               <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -881,7 +881,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                               onClick={() => void handleMovePack(pack.canonicalName, 1)}
                               title="Turunkan prioritas"
                               aria-label={`Turunkan prioritas ${pack.canonicalName}`}
-                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
+                              className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/12 bg-white/[0.04] text-white/85 hover:text-white hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer transition-colors"
                             >
                               <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -894,7 +894,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                           className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
                             pack.enabled
                               ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20'
-                              : 'bg-white/[0.04] border-white/12 text-zinc-300 hover:text-white hover:bg-white/[0.1]'
+                              : 'bg-white/[0.04] border-white/12 text-white/85 hover:text-white hover:bg-white/[0.1]'
                           }`}
                         >
                           <Power className="w-3 h-3" aria-hidden="true" />
@@ -906,7 +906,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                           onClick={() => void handleDeletePack(pack)}
                           title="Hapus resource pack"
                           aria-label={`Hapus ${pack.canonicalName}`}
-                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-zinc-400 hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-[#A5A5AE] hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -918,7 +918,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
               {packBackups.length > 0 && (
                 <div className="border-t border-white/[0.08] bg-black/20">
-                  <div className="px-5 py-2.5 text-[11px] font-semibold text-zinc-400 border-b border-white/[0.06]">
+                  <div className="px-5 py-2.5 text-[11px] font-semibold text-[#A5A5AE] border-b border-white/[0.06]">
                     Riwayat Backup Resource Pack ({packBackups.length})
                   </div>
                   <div className="divide-y divide-white/[0.06]">
@@ -928,8 +928,8 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                         className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.02]"
                       >
                         <div className="min-w-0">
-                          <div className="font-mono text-zinc-200 truncate">{bk.fileName}</div>
-                          <div className="text-[11px] font-mono tabular-nums text-zinc-500">
+                          <div className="font-mono text-white truncate">{bk.fileName}</div>
+                          <div className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                             {bk.itemCount} pack · {formatBytes(bk.sizeBytes)}
                           </div>
                         </div>
@@ -937,7 +937,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleRestorePackBackup(bk.fileName)}
-                          className="h-7 px-2.5 rounded-lg border border-white/12 bg-white/[0.05] hover:bg-orange-500/20 hover:border-orange-500/40 text-xs text-zinc-200 hover:text-amber-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                          className="h-7 px-2.5 rounded-lg border border-white/12 bg-white/[0.05] hover:bg-[var(--nx-accent)]/18 hover:border-[var(--nx-accent)]/40 text-xs text-white hover:text-amber-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
                         >
                           <RotateCcw className="w-3 h-3" aria-hidden="true" />
                           <span>Pulihkan</span>
@@ -979,11 +979,11 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
           {/* Left: Compatibility + Installed Shaders + Global Config */}
           <div className="xl:col-span-7 space-y-5">
             {/* Compatibility Checker */}
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4">
+            <section className="nx-card p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-white">Kompatibilitas Shader</h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <p className="text-xs text-[#A5A5AE] mt-0.5">
                     Evaluasi jujur berdasarkan versi Minecraft, loader Iris/OptiFine, renderer, dan profil GPU.
                   </p>
                 </div>
@@ -992,11 +992,11 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1.5">
-                  <span className="text-[11px] font-medium text-zinc-400 block">Renderer</span>
+                  <span className="text-[11px] font-medium text-[#A5A5AE] block">Renderer</span>
                   <select
                     value={rendererId}
                     onChange={(e) => setRendererId(e.target.value)}
-                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-zinc-100 cursor-pointer"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-white cursor-pointer"
                   >
                     {RENDERER_CHOICES.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -1006,11 +1006,11 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                   </select>
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-[11px] font-medium text-zinc-400 block">Profil GPU</span>
+                  <span className="text-[11px] font-medium text-[#A5A5AE] block">Profil GPU</span>
                   <select
                     value={gpuProfileId}
                     onChange={(e) => setGpuProfileId(e.target.value)}
-                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-zinc-100 cursor-pointer"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 text-xs text-white cursor-pointer"
                   >
                     {GPU_PROFILE_CHOICES.map((g) => (
                       <option key={g.id} value={g.id}>
@@ -1023,14 +1023,14 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
               {baselineCompat && (
                 <div className="rounded-xl bg-black/30 border border-white/[0.08] p-3.5 space-y-2.5 text-xs">
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-zinc-400 font-mono text-[11px]">
-                    <span>MC <strong className="text-zinc-100 font-semibold">{baselineCompat.mcVersion}</strong></span>
-                    <span>Loader <strong className="text-zinc-100 font-semibold">{baselineCompat.detectedLoaderLabel}</strong></span>
-                    <span>Renderer <strong className="text-zinc-100 font-semibold">{baselineCompat.rendererLabel}</strong></span>
-                    <span>GPU <strong className="text-zinc-100 font-semibold">{baselineCompat.glesVersion}</strong></span>
-                    <span>Vulkan <strong className="text-zinc-100 font-semibold">{baselineCompat.vulkanSupported ? 'Ya' : 'Tidak'}</strong></span>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[#A5A5AE] font-mono text-[11px]">
+                    <span>MC <strong className="text-white font-semibold">{baselineCompat.mcVersion}</strong></span>
+                    <span>Loader <strong className="text-white font-semibold">{baselineCompat.detectedLoaderLabel}</strong></span>
+                    <span>Renderer <strong className="text-white font-semibold">{baselineCompat.rendererLabel}</strong></span>
+                    <span>GPU <strong className="text-white font-semibold">{baselineCompat.glesVersion}</strong></span>
+                    <span>Vulkan <strong className="text-white font-semibold">{baselineCompat.vulkanSupported ? 'Ya' : 'Tidak'}</strong></span>
                   </div>
-                  <ul className="space-y-1 text-zinc-300/90 list-disc pl-4 leading-relaxed">
+                  <ul className="space-y-1 text-white/85/90 list-disc pl-4 leading-relaxed">
                     {baselineCompat.notes.map((n, i) => (
                       <li key={i}>{n}</li>
                     ))}
@@ -1043,12 +1043,12 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
             </section>
 
             {/* Installed Shader Packs */}
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+            <section className="nx-card overflow-hidden">
               <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-white">Shader Packs Terpasang</h2>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Pilih profil kualitas atau atur konfigurasi <span className="font-mono text-zinc-300">.zip.txt</span> per shader.
+                  <p className="text-[11px] text-[#A5A5AE] mt-0.5">
+                    Pilih profil kualitas atau atur konfigurasi <span className="font-mono text-white/85">.zip.txt</span> per shader.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -1065,7 +1065,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                     type="button"
                     disabled={busy || !activeInstance}
                     onClick={() => void handleBackupShaders()}
-                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
                     <Archive className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Backup</span>
@@ -1075,13 +1075,13 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
               {shaders.length === 0 ? (
                 <div className="px-6 py-12 text-center space-y-3">
-                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400">
+                  <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-[#A5A5AE]">
                     <Sparkles className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm font-medium text-zinc-200">Belum ada shader pack</p>
-                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-                      Import file <span className="font-mono text-zinc-200">.zip</span> ke folder <span className="font-mono text-zinc-200">shaderpacks/</span> atau unduh dari panel kanan.
+                    <p className="text-sm font-medium text-white">Belum ada shader pack</p>
+                    <p className="text-xs text-[#A5A5AE] max-w-sm mx-auto">
+                      Import file <span className="font-mono text-white">.zip</span> ke folder <span className="font-mono text-white">shaderpacks/</span> atau unduh dari panel kanan.
                     </p>
                   </div>
                   <button
@@ -1114,7 +1114,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             )}
                             {renderCompatInline(sh.compatibility.status)}
                           </div>
-                          <p className="text-[11px] font-mono tabular-nums text-zinc-400">
+                          <p className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                             {formatBytes(sh.sizeBytes)} · vsh:{sh.stageCounts.vsh} fsh:{sh.stageCounts.fsh} gsh:{sh.stageCounts.gsh} csh:{sh.stageCounts.csh}
                             {sh.activeProfile ? ` · Profil: ${sh.activeProfile}` : ''}
                           </p>
@@ -1128,7 +1128,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
                               sh.active
                                 ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20'
-                                : 'bg-white/[0.05] border-white/12 text-zinc-200 hover:border-orange-500/40 hover:text-amber-200'
+                                : 'bg-white/[0.05] border-white/12 text-white hover:border-[var(--nx-accent)]/40 hover:text-amber-200'
                             }`}
                           >
                             <Power className="w-3 h-3" aria-hidden="true" />
@@ -1146,8 +1146,8 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             }}
                             className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
                               editingShader === sh.fileName
-                                ? 'bg-orange-500/20 border-orange-500/40 text-amber-200'
-                                : 'bg-white/[0.04] border-white/12 text-zinc-300 hover:text-white hover:bg-white/[0.1]'
+                                ? 'bg-[var(--nx-accent)]/18 border-[var(--nx-accent)]/40 text-amber-200'
+                                : 'bg-white/[0.04] border-white/12 text-white/85 hover:text-white hover:bg-white/[0.1]'
                             }`}
                           >
                             <Settings2 className="w-3 h-3" aria-hidden="true" />
@@ -1159,7 +1159,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                             onClick={() => void handleDeleteShader(sh)}
                             title="Hapus shader"
                             aria-label={`Hapus ${sh.canonicalName}`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-zinc-400 hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
+                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-white/10 text-[#A5A5AE] hover:text-red-300 hover:bg-red-500/15 hover:border-red-500/30 cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -1169,7 +1169,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                       {/* Shader Profiles */}
                       {sh.profiles.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.07]">
-                          <span className="text-[11px] text-zinc-400 mr-1">Profil:</span>
+                          <span className="text-[11px] text-[#A5A5AE] mr-1">Profil:</span>
                           {sh.profiles.map((prof) => (
                             <button
                               key={prof.name}
@@ -1178,8 +1178,8 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                               onClick={() => void handleApplyProfile(sh, prof.name)}
                               className={`h-6 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer whitespace-nowrap transition-colors ${
                                 sh.activeProfile === prof.name
-                                  ? 'bg-[#e85d00] border-orange-400/50 text-white'
-                                  : 'bg-black/30 border-white/12 text-zinc-300 hover:border-white/25 hover:text-white'
+                                  ? 'bg-[var(--nx-accent)] border-[var(--nx-accent)]/50 text-white'
+                                  : 'bg-black/30 border-white/12 text-white/85 hover:border-white/25 hover:text-white'
                               }`}
                             >
                               {prof.name}
@@ -1191,20 +1191,20 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                       {/* Per-shader .zip.txt Configuration Editor */}
                       {editingShader === sh.fileName && (
                         <div className="rounded-xl bg-black/30 border border-white/10 p-3.5 space-y-3">
-                          <p className="text-[11px] font-mono text-zinc-400 truncate">
+                          <p className="text-[11px] font-mono text-[#A5A5AE] truncate">
                             {sh.configFilePath}
                           </p>
                           {Object.keys(overrideDraft).length > 0 && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               {Object.entries(overrideDraft).map(([k, v]) => (
                                 <div key={k} className="flex items-center gap-2">
-                                  <span className="text-[11px] font-mono text-zinc-300 truncate flex-1">{k}</span>
+                                  <span className="text-[11px] font-mono text-white/85 truncate flex-1">{k}</span>
                                   <input
                                     value={v}
                                     onChange={(e) =>
                                       setOverrideDraft((prev) => ({ ...prev, [k]: e.target.value }))
                                     }
-                                    className="w-24 h-7 bg-black/45 border border-white/12 rounded-lg px-2 text-[11px] font-mono text-zinc-100"
+                                    className="w-24 h-7 bg-black/45 border border-white/12 rounded-lg px-2 text-[11px] font-mono text-white"
                                   />
                                 </div>
                               ))}
@@ -1215,13 +1215,13 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                               placeholder="Kunci (mis. SHADOW_MAP_RESOLUTION)"
                               value={newOverrideKey}
                               onChange={(e) => setNewOverrideKey(e.target.value)}
-                              className="flex-1 min-w-[160px] h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+                              className="flex-1 min-w-[160px] h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-white placeholder:text-[#A5A5AE]"
                             />
                             <input
                               placeholder="Nilai"
                               value={newOverrideVal}
                               onChange={(e) => setNewOverrideVal(e.target.value)}
-                              className="w-28 h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+                              className="w-28 h-8 bg-black/45 border border-white/12 rounded-lg px-2.5 text-xs text-white placeholder:text-[#A5A5AE]"
                             />
                             <button
                               type="button"
@@ -1234,7 +1234,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                                 setNewOverrideKey('');
                                 setNewOverrideVal('');
                               }}
-                              className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs text-zinc-200 cursor-pointer whitespace-nowrap"
+                              className="h-8 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs text-white cursor-pointer whitespace-nowrap"
                             >
                               Tambah
                             </button>
@@ -1256,15 +1256,15 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
             </section>
 
             {/* Global Iris & OptiFine Config */}
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4">
+            <section className="nx-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold text-white">
                     Konfigurasi Standar Iris &amp; OptiFine
                   </h3>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Ditulis ke <span className="font-mono text-zinc-300">config/iris.properties</span> dan{' '}
-                    <span className="font-mono text-zinc-300">optionsshaders.txt</span>.
+                  <p className="text-[11px] text-[#A5A5AE] mt-0.5">
+                    Ditulis ke <span className="font-mono text-white/85">config/iris.properties</span> dan{' '}
+                    <span className="font-mono text-white/85">optionsshaders.txt</span>.
                   </p>
                 </div>
                 <button
@@ -1283,40 +1283,40 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <label className="space-y-1.5">
-                  <span className="text-zinc-400 block">Iris Shadow Distance</span>
+                  <span className="text-[#A5A5AE] block">Iris Shadow Distance</span>
                   <input
                     type="number"
                     min={2}
                     max={32}
                     value={maxShadowDist}
                     onChange={(e) => setMaxShadowDist(e.target.value)}
-                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-zinc-400 block">OptiFine shadowResMul</span>
+                  <span className="text-[#A5A5AE] block">OptiFine shadowResMul</span>
                   <input
                     value={shadowResMul}
                     onChange={(e) => setShadowResMul(e.target.value)}
-                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-zinc-400 block">OptiFine renderResMul</span>
+                  <span className="text-[#A5A5AE] block">OptiFine renderResMul</span>
                   <input
                     value={renderResMul}
                     onChange={(e) => setRenderResMul(e.target.value)}
-                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-zinc-100"
+                    className="w-full h-9 bg-black/40 border border-white/12 rounded-xl px-3 font-mono tabular-nums text-white"
                   />
                 </label>
               </div>
-              <div className="flex flex-wrap items-center gap-6 pt-1 text-xs text-zinc-200">
+              <div className="flex flex-wrap items-center gap-6 pt-1 text-xs text-white">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={normalMap}
                     onChange={(e) => setNormalMap(e.target.checked)}
-                    className="accent-orange-500 w-3.5 h-3.5"
+                    className="accent-[var(--nx-accent)] w-3.5 h-3.5"
                   />
                   <span className="font-mono text-[11px]">normalMapEnabled</span>
                 </label>
@@ -1325,7 +1325,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                     type="checkbox"
                     checked={specularMap}
                     onChange={(e) => setSpecularMap(e.target.checked)}
-                    className="accent-orange-500 w-3.5 h-3.5"
+                    className="accent-[var(--nx-accent)] w-3.5 h-3.5"
                   />
                   <span className="font-mono text-[11px]">specularMapEnabled</span>
                 </label>
@@ -1354,7 +1354,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
             />
 
             {officialSources.length > 0 && (
-              <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+              <section className="nx-card overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-white/[0.08]">
                   <h3 className="text-sm font-semibold text-white">Sumber Resmi Pembuat Shader</h3>
                 </div>
@@ -1368,10 +1368,10 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                       className="flex items-start justify-between gap-3 px-5 py-3 hover:bg-white/[0.04] transition-colors"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-zinc-100">
-                          {src.name} <span className="text-zinc-500 font-normal">· {src.author}</span>
+                        <div className="text-xs font-semibold text-white">
+                          {src.name} <span className="text-[#A5A5AE] font-normal">· {src.author}</span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">{src.note}</p>
+                        <p className="text-[11px] text-[#A5A5AE] mt-0.5 leading-relaxed">{src.note}</p>
                       </div>
                       <ExternalLink className="w-3.5 h-3.5 text-amber-300/80 shrink-0 mt-0.5" aria-hidden="true" />
                     </a>
@@ -1424,7 +1424,7 @@ function RemoteBrowserPanel({
   const [failedIcons, setFailedIcons] = useState<Record<string, boolean>>({});
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+    <section className="nx-card overflow-hidden">
       <div className="p-5 border-b border-white/[0.08] space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-white">
@@ -1435,7 +1435,7 @@ function RemoteBrowserPanel({
               type="button"
               onClick={() => setSource('modrinth')}
               className={`h-6 px-2.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                source === 'modrinth' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
+                source === 'modrinth' ? 'bg-[var(--nx-accent)] text-white' : 'text-white/85 hover:text-white'
               }`}
             >
               Modrinth
@@ -1444,7 +1444,7 @@ function RemoteBrowserPanel({
               type="button"
               onClick={() => setSource('curseforge')}
               className={`h-6 px-2.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                source === 'curseforge' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
+                source === 'curseforge' ? 'bg-[var(--nx-accent)] text-white' : 'text-white/85 hover:text-white'
               }`}
             >
               CurseForge
@@ -1455,7 +1455,7 @@ function RemoteBrowserPanel({
         <div className="flex gap-2">
           <div className="relative flex-1 min-w-0">
             <Search
-              className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-[#A5A5AE] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -1465,7 +1465,7 @@ function RemoteBrowserPanel({
                 if (e.key === 'Enter') onSearch();
               }}
               placeholder={kind === 'shader' ? 'complementary, bsl, bliss...' : 'faithful, fresh animations...'}
-              className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-zinc-100 placeholder:text-zinc-500"
+              className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-white placeholder:text-[#A5A5AE]"
             />
           </div>
           <button
@@ -1491,8 +1491,8 @@ function RemoteBrowserPanel({
       </div>
 
       {searchResults.length === 0 && !searching && !searchError ? (
-        <div className="px-5 py-8 text-center text-xs text-zinc-400">
-          Ketik nama {kind === 'shader' ? 'shader' : 'resource pack'} lalu tekan <span className="text-zinc-200 font-medium">Cari</span> untuk menjelajahi katalog resmi ({source === 'modrinth' ? 'Modrinth' : 'CurseForge'}).
+        <div className="px-5 py-8 text-center text-xs text-[#A5A5AE]">
+          Ketik nama {kind === 'shader' ? 'shader' : 'resource pack'} lalu tekan <span className="text-white font-medium">Cari</span> untuk menjelajahi katalog resmi ({source === 'modrinth' ? 'Modrinth' : 'CurseForge'}).
         </div>
       ) : (
         <div className="divide-y divide-white/[0.07] max-h-[540px] overflow-y-auto xora-scroll">
@@ -1511,7 +1511,7 @@ function RemoteBrowserPanel({
                       className="w-10 h-10 rounded-xl object-cover shrink-0 bg-black/40 border border-white/10"
                     />
                   ) : (
-                    <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center shrink-0 text-zinc-500">
+                    <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center shrink-0 text-[#A5A5AE]">
                       {kind === 'shader' ? (
                         <Sparkles className="w-4 h-4" aria-hidden="true" />
                       ) : (
@@ -1529,19 +1529,19 @@ function RemoteBrowserPanel({
                       >
                         {item.name}
                       </a>
-                      <span className="text-[11px] font-mono tabular-nums text-zinc-500 shrink-0">
+                      <span className="text-[11px] font-mono tabular-nums text-[#A5A5AE] shrink-0">
                         {item.downloads.toLocaleString('id-ID')} dl
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-400">oleh {item.developer}</p>
-                    <p className="text-[11px] text-zinc-400/80 line-clamp-2 mt-0.5 leading-relaxed">
+                    <p className="text-[11px] text-[#A5A5AE]">oleh {item.developer}</p>
+                    <p className="text-[11px] text-[#A5A5AE]/80 line-clamp-2 mt-0.5 leading-relaxed">
                       {item.description}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pl-13">
-                  <span className="text-[11px] text-zinc-500 font-mono">MC {mcVersion}</span>
+                  <span className="text-[11px] text-[#A5A5AE] font-mono">MC {mcVersion}</span>
                   {item.source === 'modrinth' ? (
                     <button
                       type="button"
@@ -1566,7 +1566,7 @@ function RemoteBrowserPanel({
                 {expandedId === item.projectId && (
                   <div className="rounded-xl bg-black/30 border border-white/10 divide-y divide-white/[0.06] overflow-hidden">
                     {versions.length === 0 ? (
-                      <div className="px-3 py-2.5 flex items-center gap-2 text-[11px] text-zinc-400">
+                      <div className="px-3 py-2.5 flex items-center gap-2 text-[11px] text-[#A5A5AE]">
                         <Loader2 className="w-3 h-3 animate-spin text-amber-300" aria-hidden="true" />
                         <span>Memuat versi untuk MC {mcVersion}…</span>
                       </div>
@@ -1577,8 +1577,8 @@ function RemoteBrowserPanel({
                           className="flex items-center justify-between gap-2 text-[11px] px-3 py-2"
                         >
                           <div className="min-w-0">
-                            <div className="text-zinc-100 font-medium truncate">{ver.versionNumber}</div>
-                            <div className="text-zinc-500 font-mono tabular-nums truncate">
+                            <div className="text-white font-medium truncate">{ver.versionNumber}</div>
+                            <div className="text-[#A5A5AE] font-mono tabular-nums truncate">
                               {ver.fileName} · {formatBytes(ver.sizeBytes)}
                             </div>
                           </div>

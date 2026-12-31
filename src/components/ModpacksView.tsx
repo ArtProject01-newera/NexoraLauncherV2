@@ -275,14 +275,14 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#111827] border border-slate-800 rounded-lg p-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-md border border-slate-700 bg-[#0b0f17] p-0.5">
+          <div className="inline-flex rounded-md border border-white/12 bg-black/35 p-0.5">
             <button
               type="button"
               onClick={() => setSubTab('browse')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                subTab === 'browse' ? 'bg-emerald-400 text-[#04130d]' : 'text-slate-300 hover:text-white'
+                subTab === 'browse' ? 'bg-emerald-400 text-[#04130d]' : 'text-white/85 hover:text-white'
               }`}
             >
               <Search className="w-3.5 h-3.5" /> Jelajahi Modpack
@@ -291,14 +291,14 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
               type="button"
               onClick={() => setSubTab('library')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                subTab === 'library' ? 'bg-emerald-400 text-[#04130d]' : 'text-slate-300 hover:text-white'
+                subTab === 'library' ? 'bg-emerald-400 text-[#04130d]' : 'text-white/85 hover:text-white'
               }`}
             >
               <Package className="w-3.5 h-3.5" /> Library ({allInstances.length})
             </button>
           </div>
-          <span className="text-xs text-slate-400">
-            {modpackInstances.length} modpack terpasang · Format: <span className="font-mono text-slate-200">.mrpack</span> &amp; CurseForge <span className="font-mono text-slate-200">manifest.json</span>
+          <span className="text-xs text-[#A5A5AE]">
+            {modpackInstances.length} modpack terpasang · Format: <span className="font-mono text-white">.mrpack</span> &amp; CurseForge <span className="font-mono text-white">manifest.json</span>
           </span>
         </div>
 
@@ -306,7 +306,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
           <button
             type="button"
             onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
-            className="text-xs text-slate-400 hover:text-emerald-300 px-2 py-1 cursor-pointer"
+            className="text-xs text-[#A5A5AE] hover:text-emerald-300 px-2 py-1 cursor-pointer"
           >
             JavaContentManager.kt
           </button>
@@ -332,7 +332,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
           <button
             type="button"
             onClick={() => void loadLibrary()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 hover:border-slate-500 rounded-md cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white border border-white/12 hover:border-white/25 rounded-md cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
@@ -346,7 +346,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               : banner.kind === 'error'
               ? 'bg-red-500/10 border-red-500/30 text-red-200'
-              : 'bg-slate-800 border-slate-700 text-slate-200'
+              : 'bg-white/[0.06] border-white/12 text-white'
           }`}
         >
           {banner.text}
@@ -354,7 +354,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
       )}
 
       {installSummary && (
-        <div className="bg-[#111827] border border-emerald-500/30 rounded-lg p-4 space-y-2 text-xs">
+        <div className="bg-[#202027]/72 backdrop-blur-md border border-emerald-500/30 rounded-lg p-4 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" /> Ringkasan Resolusi Modpack ({installSummary.format})
@@ -367,12 +367,12 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
               <Play className="w-3 h-3" /> Buka di Launch Engine
             </button>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-300">
-            <span>MC: <strong className="text-slate-100">{installSummary.resolvedMcVersion}</strong></span>
-            <span>Loader: <strong className="text-slate-100">{installSummary.resolvedLoader} {installSummary.resolvedLoaderVersion || ''}</strong></span>
-            <span>Diunduh: <strong className="text-slate-100">{installSummary.downloadedFiles}/{installSummary.totalManifestFiles}</strong></span>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-white/85">
+            <span>MC: <strong className="text-white">{installSummary.resolvedMcVersion}</strong></span>
+            <span>Loader: <strong className="text-white">{installSummary.resolvedLoader} {installSummary.resolvedLoaderVersion || ''}</strong></span>
+            <span>Diunduh: <strong className="text-white">{installSummary.downloadedFiles}/{installSummary.totalManifestFiles}</strong></span>
             <span>Hash OK: <strong className="text-emerald-300">{installSummary.verifiedHashes}</strong></span>
-            <span>Overrides: <strong className="text-slate-100">{installSummary.overridesExtracted}</strong></span>
+            <span>Overrides: <strong className="text-white">{installSummary.overridesExtracted}</strong></span>
             {installSummary.missingDependencies.length > 0 && (
               <span className="text-amber-300">
                 Missing/Deferred: <strong>{installSummary.missingDependencies.length}</strong>
@@ -392,13 +392,13 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
       {subTab === 'browse' && (
         <div className="space-y-5">
           {/* Search Controls */}
-          <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 flex flex-col md:flex-row gap-3">
-            <div className="inline-flex rounded-md border border-slate-700 bg-[#0b0f17] p-0.5 shrink-0">
+          <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 flex flex-col md:flex-row gap-3">
+            <div className="inline-flex rounded-md border border-white/12 bg-black/35 p-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setSource('modrinth')}
                 className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                  source === 'modrinth' ? 'bg-emerald-400 text-[#04130d]' : 'text-slate-300'
+                  source === 'modrinth' ? 'bg-emerald-400 text-[#04130d]' : 'text-white/85'
                 }`}
               >
                 Modrinth
@@ -407,7 +407,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                 type="button"
                 onClick={() => setSource('curseforge')}
                 className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                  source === 'curseforge' ? 'bg-emerald-400 text-[#04130d]' : 'text-slate-300'
+                  source === 'curseforge' ? 'bg-emerald-400 text-[#04130d]' : 'text-white/85'
                 }`}
               >
                 CurseForge
@@ -421,18 +421,18 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                 if (e.key === 'Enter') void handleSearch();
               }}
               placeholder="Cari modpack resmi (contoh: Fabulously Optimized, Better MC, All of Fabric)..."
-              className="flex-1 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-400"
+              className="flex-1 bg-black/35 border border-white/12 rounded-md px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400"
             />
             <input
               value={mcFilter}
               onChange={(e) => setMcFilter(e.target.value)}
               placeholder="MC (1.21.4)"
-              className="w-28 bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+              className="w-28 bg-black/35 border border-white/12 rounded-md px-3 py-1.5 text-xs text-white"
             />
             <select
               value={loaderFilter}
               onChange={(e) => setLoaderFilter(e.target.value)}
-              className="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+              className="bg-black/35 border border-white/12 rounded-md px-3 py-1.5 text-xs text-white"
             >
               <option value="all">Semua Loader</option>
               <option value="fabric">Fabric</option>
@@ -462,37 +462,37 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
               {results.map((item) => (
                 <div
                   key={`${item.source}-${item.projectId}`}
-                  className={`bg-[#111827] border rounded-lg p-4 flex flex-col gap-3 transition-colors ${
-                    detail?.projectId === item.projectId ? 'border-emerald-400/60' : 'border-slate-800 hover:border-slate-600'
+                  className={`bg-[#202027]/72 backdrop-blur-md border rounded-lg p-4 flex flex-col gap-3 transition-colors ${
+                    detail?.projectId === item.projectId ? 'border-emerald-400/60' : 'border-white/10 hover:border-white/15'
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     {item.iconUrl ? (
-                      <img src={item.iconUrl} alt={item.name} className="w-12 h-12 rounded-md object-cover shrink-0 bg-slate-900" />
+                      <img src={item.iconUrl} alt={item.name} className="w-12 h-12 rounded-md object-cover shrink-0 bg-[#181820]/85" />
                     ) : (
-                      <div className="w-12 h-12 rounded-md bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                        <Package className="w-5 h-5 text-slate-500" />
+                      <div className="w-12 h-12 rounded-md bg-[#181820]/85 border border-white/10 flex items-center justify-center shrink-0">
+                        <Package className="w-5 h-5 text-[#A5A5AE]" />
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-sm font-semibold text-slate-100 truncate">{item.name}</h3>
-                      <p className="text-xs text-slate-400">oleh {item.author}</p>
-                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-mono text-slate-500 mt-0.5">
+                      <h3 className="text-sm font-semibold text-white truncate">{item.name}</h3>
+                      <p className="text-xs text-[#A5A5AE]">oleh {item.author}</p>
+                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-mono text-[#A5A5AE] mt-0.5">
                         <span>{item.loaders.join(', ') || 'modpack'}</span>
                         <span>·</span>
                         <span>{item.downloads.toLocaleString()} dl</span>
                       </div>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-400 line-clamp-2 flex-1">{item.description}</p>
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
-                    <span className="text-slate-500 font-mono truncate">
+                  <p className="text-xs text-[#A5A5AE] line-clamp-2 flex-1">{item.description}</p>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
+                    <span className="text-[#A5A5AE] font-mono truncate">
                       {item.license || 'Lisensi tidak disebut'}
                     </span>
                     <button
                       type="button"
                       onClick={() => void openDetail(item)}
-                      className="px-3 py-1 rounded bg-slate-800 hover:bg-emerald-400 hover:text-[#04130d] text-slate-200 font-medium transition-colors cursor-pointer shrink-0"
+                      className="px-3 py-1 rounded bg-white/[0.06] hover:bg-emerald-400 hover:text-[#04130d] text-white font-medium transition-colors cursor-pointer shrink-0"
                     >
                       Lihat Detail
                     </button>
@@ -503,9 +503,9 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
 
             {(loadingDetail || detail) && (
               <div className="xl:col-span-5">
-                <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4 sticky top-6">
+                <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-5 space-y-4 sticky top-6">
                   {loadingDetail ? (
-                    <div className="text-xs text-slate-400 py-10 text-center">Memuat detail, screenshot &amp; versi modpack...</div>
+                    <div className="text-xs text-[#A5A5AE] py-10 text-center">Memuat detail, screenshot &amp; versi modpack...</div>
                   ) : (
                     detail && (
                       <>
@@ -515,14 +515,14 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                               <img src={detail.iconUrl} alt={detail.name} className="w-12 h-12 rounded-md object-cover shrink-0" />
                             )}
                             <div className="min-w-0">
-                              <h2 className="text-base font-semibold text-slate-100 truncate">{detail.name}</h2>
-                              <p className="text-xs text-slate-400">Author: {detail.author}</p>
+                              <h2 className="text-base font-semibold text-white truncate">{detail.name}</h2>
+                              <p className="text-xs text-[#A5A5AE]">Author: {detail.author}</p>
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => setDetail(null)}
-                            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                            className="p-1 text-[#A5A5AE] hover:text-white cursor-pointer"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -531,7 +531,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                         {/* Screenshots */}
                         {detail.screenshots.length > 0 ? (
                           <div className="space-y-2">
-                            <div className="aspect-video rounded-md overflow-hidden border border-slate-800 bg-[#0b0f17]">
+                            <div className="aspect-video rounded-md overflow-hidden border border-white/10 bg-black/35">
                               <img
                                 src={detail.screenshots[activeShotIdx]?.url}
                                 alt={detail.screenshots[activeShotIdx]?.title || detail.name}
@@ -546,7 +546,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                                     type="button"
                                     onClick={() => setActiveShotIdx(idx)}
                                     className={`w-16 h-10 rounded overflow-hidden border shrink-0 cursor-pointer ${
-                                      idx === activeShotIdx ? 'border-emerald-400' : 'border-slate-700 opacity-70 hover:opacity-100'
+                                      idx === activeShotIdx ? 'border-emerald-400' : 'border-white/12 opacity-70 hover:opacity-100'
                                     }`}
                                   >
                                     <img src={shot.url} alt="" className="w-full h-full object-cover" />
@@ -556,40 +556,40 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                             )}
                           </div>
                         ) : (
-                          <div className="h-24 rounded-md border border-dashed border-slate-800 bg-[#0b0f17] flex items-center justify-center gap-2 text-xs text-slate-500">
+                          <div className="h-24 rounded-md border border-dashed border-white/10 bg-black/35 flex items-center justify-center gap-2 text-xs text-[#A5A5AE]">
                             <ImageIcon className="w-4 h-4" /> Tidak ada screenshot tersedia.
                           </div>
                         )}
 
-                        <p className="text-xs text-slate-300 leading-relaxed max-h-28 overflow-y-auto">
+                        <p className="text-xs text-white/85 leading-relaxed max-h-28 overflow-y-auto">
                           {detail.description}
                         </p>
 
-                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-[#0b0f17] border border-slate-800 rounded-md p-3">
+                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-black/35 border border-white/10 rounded-md p-3">
                           <div>
-                            <span className="text-slate-500 block">Loader</span>
-                            <span className="text-slate-200 font-medium">{detail.loaders.join(', ') || '—'}</span>
+                            <span className="text-[#A5A5AE] block">Loader</span>
+                            <span className="text-white font-medium">{detail.loaders.join(', ') || '—'}</span>
                           </div>
                           <div>
-                            <span className="text-slate-500 block">Lisensi</span>
-                            <span className="text-slate-200 font-medium inline-flex items-center gap-1">
+                            <span className="text-[#A5A5AE] block">Lisensi</span>
+                            <span className="text-white font-medium inline-flex items-center gap-1">
                               {!detail.allowRedistribution && <Lock className="w-3 h-3 text-amber-300" />}
                               {detail.license || '—'}
                             </span>
                           </div>
                           <div className="col-span-2">
-                            <span className="text-slate-500 block">Versi Minecraft</span>
-                            <span className="text-slate-200 font-mono">{detail.gameVersions.join(', ') || '—'}</span>
+                            <span className="text-[#A5A5AE] block">Versi Minecraft</span>
+                            <span className="text-white font-mono">{detail.gameVersions.join(', ') || '—'}</span>
                           </div>
                         </div>
 
                         {/* Version Selector */}
                         <div className="space-y-2">
-                          <label className="text-xs font-medium text-slate-300 block">Pilih Versi Modpack</label>
+                          <label className="text-xs font-medium text-white/85 block">Pilih Versi Modpack</label>
                           <select
                             value={selectedVersionId}
                             onChange={(e) => setSelectedVersionId(e.target.value)}
-                            className="w-full bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+                            className="w-full bg-black/35 border border-white/12 rounded-md px-3 py-1.5 text-xs text-white"
                           >
                             {versions.map((v) => (
                               <option key={v.versionId} value={v.versionId}>
@@ -598,10 +598,10 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                             ))}
                           </select>
                           {activeVersion && (
-                            <div className="text-[11px] text-slate-400 space-y-1 bg-[#0b0f17] border border-slate-800 rounded p-2.5">
-                              <div className="font-mono text-slate-300 truncate">{activeVersion.fileName}</div>
+                            <div className="text-[11px] text-[#A5A5AE] space-y-1 bg-black/35 border border-white/10 rounded p-2.5">
+                              <div className="font-mono text-white/85 truncate">{activeVersion.fileName}</div>
                               <div>
-                                Dependensi manifest versi: <strong className="text-slate-200">{activeVersion.dependencies.length}</strong> · SHA-1:{' '}
+                                Dependensi manifest versi: <strong className="text-white">{activeVersion.dependencies.length}</strong> · SHA-1:{' '}
                                 <span className="font-mono">{activeVersion.sha1?.slice(0, 10) || '—'}</span>
                               </div>
                             </div>
@@ -621,7 +621,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                             href={detail.projectUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-slate-700 text-slate-300 hover:text-white rounded-md"
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-white/12 text-white/85 hover:text-white rounded-md"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
@@ -637,16 +637,16 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
       )}
 
       {subTab === 'library' && (
-        <div className="bg-[#111827] border border-slate-800 rounded-lg p-5 space-y-4">
+        <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-5 space-y-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Library Instance &amp; Modpack</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <h2 className="text-base font-semibold text-white">Library Instance &amp; Modpack</h2>
+            <p className="text-xs text-[#A5A5AE] mt-0.5">
               Setiap modpack yang terpasang otomatis membuat instance terisolasi yang langsung siap dijalankan lewat Launch Engine.
             </p>
           </div>
 
           {allInstances.length === 0 ? (
-            <div className="border border-dashed border-slate-700 rounded-lg p-8 text-center text-xs text-slate-400">
+            <div className="border border-dashed border-white/12 rounded-lg p-8 text-center text-xs text-[#A5A5AE]">
               Belum ada instance. Pasang modpack atau import file `.mrpack` / `.zip`.
             </div>
           ) : (
@@ -657,30 +657,30 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                 return (
                   <div
                     key={inst.id}
-                    className="p-4 rounded-lg bg-[#0b0f17] border border-slate-800 flex flex-col gap-3"
+                    className="p-4 rounded-lg bg-black/35 border border-white/10 flex flex-col gap-3"
                   >
                     <div className="flex items-start gap-3">
                       {mp?.iconUrl ? (
                         <img src={mp.iconUrl} alt={inst.name} className="w-11 h-11 rounded-md object-cover shrink-0" />
                       ) : (
-                        <div className="w-11 h-11 rounded-md bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                        <div className="w-11 h-11 rounded-md bg-[#181820]/85 border border-white/10 flex items-center justify-center shrink-0">
                           <Package className="w-5 h-5 text-emerald-400" />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-slate-100 truncate">{inst.name}</h3>
+                          <h3 className="text-sm font-semibold text-white truncate">{inst.name}</h3>
                           {mp && (
                             <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                               {mp.source}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                        <p className="text-[11px] font-mono text-[#A5A5AE] mt-0.5">
                           MC {inst.versionId} · {inst.modLoader} {inst.modLoaderVersion || ''}
                         </p>
                         {mp && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-[11px] text-[#A5A5AE] mt-0.5">
                             Versi {mp.versionNumber} · {mp.installedFilesCount} file · Lisensi: {mp.license || '—'}
                           </p>
                         )}
@@ -693,7 +693,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
                       <button
                         type="button"
                         onClick={() => onOpenInLaunch(inst.id)}
@@ -707,7 +707,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                           type="button"
                           disabled={busy}
                           onClick={() => void handleUpdateInstance(inst)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-700 text-slate-200 hover:border-emerald-400 rounded-md cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-white/12 text-white hover:border-emerald-400 rounded-md cursor-pointer"
                         >
                           <RefreshCw className="w-3 h-3" /> Update
                         </button>
@@ -717,7 +717,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                         type="button"
                         disabled={busy}
                         onClick={() => void handleDuplicateInstance(inst)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-700 text-slate-200 hover:border-slate-500 rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-white/12 text-white hover:border-white/25 rounded-md cursor-pointer"
                       >
                         <Copy className="w-3 h-3" /> Duplicate
                       </button>
@@ -729,7 +729,7 @@ export function ModpacksView({ onOpenFile, onOpenInLaunch }: ModpacksViewProps) 
                         title={exportAllowed ? 'Ekspor .mrpack' : 'Lisensi membatasi redistribusi'}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border rounded-md cursor-pointer ${
                           exportAllowed
-                            ? 'border-slate-700 text-slate-200 hover:border-slate-500'
+                            ? 'border-white/12 text-white hover:border-white/25'
                             : 'border-amber-500/30 text-amber-300/80'
                         }`}
                       >

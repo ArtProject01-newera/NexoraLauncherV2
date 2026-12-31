@@ -16,7 +16,6 @@ import {
   Search,
   Trash2,
   Upload,
-  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -30,27 +29,35 @@ import type {
   RemoteModSearchItem,
   RemoteModVersionItem,
 } from '../types';
+import { formatBytes } from './NexoraUI';
+import {
+  ConfirmationDialog,
+  EmptyState,
+  InlineNotice,
+  InstanceSelector,
+  LoadingState,
+  PageCard,
+  PageContainer,
+  PageHeader,
+  PrimaryButton,
+  SecondaryButton,
+  StatusBadge,
+  TabNavigation,
+  type ToastMessage,
+} from './ui/NexoraDesignSystem';
+import { LoaderCardGrid, MOD_LOADER_CATALOG } from './ui/ModLoaderCards';
 
 interface ModsViewProps {
   onOpenFile: (path: string) => void;
+  instances?: GameInstanceRecord[];
+  selectedInstanceId?: string;
+  onSelectInstance?: (id: string) => void;
+  onInstancesUpdated?: (instances: GameInstanceRecord[]) => void;
+  onNavigateToLoaders?: () => void;
+  onToast?: (kind: ToastMessage['kind'], text: string) => void;
 }
 
 type ModsSectionTab = 'installed' | 'browse' | 'loader' | 'backups';
-
-const LOADER_OPTIONS: Array<{ id: ModLoaderId; label: string; desc: string }> = [
-  { id: 'fabric', label: 'Fabric', desc: 'Ringan & modern' },
-  { id: 'forge', label: 'Forge', desc: 'Ekosistem klasik' },
-  { id: 'neoforge', label: 'NeoForge', desc: 'Fork modern 1.20.4+' },
-  { id: 'quilt', label: 'Quilt', desc: 'Kompatibel Fabric' },
-  { id: 'vanilla', label: 'Vanilla', desc: 'Tanpa mod loader' },
-];
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 function formatDateTime(value?: string): string {
   if (!value) return '';
@@ -64,10 +71,32 @@ function formatDateTime(value?: string): string {
   });
 }
 
-export function ModsView({ onOpenFile }: ModsViewProps) {
+export function ModsView({
+  onOpenFile,
+  instances: externalInstances,
+  selectedInstanceId: externalSelectedId,
+  onSelectInstance: externalOnSelect,
+  onInstancesUpdated: externalOnInstancesUpdated,
+  onNavigateToLoaders,
+  onToast,
+}: ModsViewProps) {
   const [sectionTab, setSectionTab] = useState<ModsSectionTab>('installed');
-  const [instances, setInstances] = useState<GameInstanceRecord[]>([]);
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
+  const [localInstances, setLocalInstances] = useState<GameInstanceRecord[]>([]);
+  const [localSelectedId, setLocalSelectedId] = useState<string>('');
+  const instances = externalInstances && externalInstances.length > 0 ? externalInstances : localInstances;
+  const selectedInstanceId =
+    externalSelectedId !== undefined && externalSelectedId !== ''
+      ? externalSelectedId
+      : localSelectedId || instances[0]?.id || '';
+  const setSelectedInstanceId = (id: string) => {
+    setLocalSelectedId(id);
+    externalOnSelect?.(id);
+  };
+  const setInstances = (list: GameInstanceRecord[]) => {
+    setLocalInstances(list);
+    externalOnInstancesUpdated?.(list);
+  };
+
   const [mods, setMods] = useState<InstalledModView[]>([]);
   const [installedFilter, setInstalledFilter] = useState<string>('');
   const [report, setReport] = useState<ModCompatibilityReport | null>(null);
@@ -84,6 +113,7 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
   const [source, setSource] = useState<'modrinth' | 'curseforge'>('modrinth');
   const [query, setQuery] = useState<string>('sodium');
   const [searchResults, setSearchResults] = useState<RemoteModSearchItem[]>([]);
+  const [failedIcons, setFailedIcons] = useState<Record<string, boolean>>({});
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searching, setSearching] = useState<boolean>(false);
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
@@ -92,24 +122,27 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
 
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
+  const [deleteTarget, setDeleteTarget] = useState<InstalledModView | null>(null);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const activeInstance = instances.find((i) => i.id === selectedInstanceId) || null;
+  const activeInstance = instances.find((i) => i.id === selectedInstanceId) || instances[0] || null;
 
   const loadInstances = useCallback(async () => {
     try {
       const res = await fetch('/api/instances');
       if (!res.ok) return;
       const data = (await res.json()) as { instances: GameInstanceRecord[] };
-      setInstances(data.instances || []);
-      setSelectedInstanceId((prev) =>
-        prev && (data.instances || []).some((i) => i.id === prev) ? prev : data.instances?.[0]?.id || ''
+      const list = data.instances || [];
+      setLocalInstances(list);
+      externalOnInstancesUpdated?.(list);
+      setLocalSelectedId((prev) =>
+        prev && list.some((i) => i.id === prev) ? prev : list[0]?.id || ''
       );
     } catch {
       setBanner({ kind: 'error', text: 'Gagal memuat daftar instance game.' });
     }
-  }, []);
+  }, [externalOnInstancesUpdated]);
 
   const loadInstanceMods = useCallback(async (id: string) => {
     if (!id) return;
@@ -137,14 +170,16 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
   }, []);
 
   useEffect(() => {
-    void loadInstances();
-  }, [loadInstances]);
+    if (!externalInstances || externalInstances.length === 0) {
+      void loadInstances();
+    }
+  }, [externalInstances, loadInstances]);
 
   useEffect(() => {
-    if (selectedInstanceId) {
-      void loadInstanceMods(selectedInstanceId);
+    if (activeInstance?.id) {
+      void loadInstanceMods(activeInstance.id);
     }
-  }, [selectedInstanceId, loadInstanceMods]);
+  }, [activeInstance?.id, loadInstanceMods]);
 
   const handleFetchLoaderVersions = async (loader: ModLoaderId, mcVersion: string) => {
     setLoadingLoaders(true);
@@ -204,10 +239,9 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
       if (data.instances) setInstances(data.instances);
       if (data.loaderManifest) setLoaderManifest(data.loaderManifest);
       await loadInstanceMods(activeInstance.id);
-      setBanner({
-        kind: 'ok',
-        text: `Loader ${loaderChoice}${selectedLoaderVersion && loaderChoice !== 'vanilla' ? ` ${selectedLoaderVersion}` : ''} dipasang (${data.loaderManifest?.librariesCount || 0} library resmi terindeks).`,
-      });
+      const okMsg = `Loader ${loaderChoice}${selectedLoaderVersion && loaderChoice !== 'vanilla' ? ` ${selectedLoaderVersion}` : ''} dipasang (${data.loaderManifest?.librariesCount || 0} library resmi terindeks).`;
+      setBanner({ kind: 'ok', text: okMsg });
+      onToast?.('ok', okMsg);
     } finally {
       setBusy(false);
     }
@@ -233,6 +267,7 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
         setSearchError(data.error || `HTTP ${res.status}`);
         return;
       }
+      setFailedIcons({});
       setSearchResults(data.items || []);
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Gagal menghubungi API resmi.');
@@ -372,7 +407,10 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
       }
       if (data.mods) setMods(data.mods);
       if (data.report) setReport(data.report);
-      setBanner({ kind: 'info', text: `Mod "${mod.name || mod.fileName}" dihapus dari instance.` });
+      const delMsg = `Mod "${mod.name || mod.fileName}" dihapus dari instance.`;
+      setBanner({ kind: 'info', text: delMsg });
+      onToast?.('info', delMsg);
+      setDeleteTarget(null);
     } finally {
       setBusy(false);
     }
@@ -446,11 +484,11 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
     );
   }, [mods, installedFilter]);
 
-  const activeLoaderMeta = LOADER_OPTIONS.find((l) => l.id === activeInstance?.modLoader);
+  const activeLoaderMeta = MOD_LOADER_CATALOG.find((l) => l.id === activeInstance?.modLoader);
   const selectedLoaderObj = loaderVersions.find((v) => v.version === selectedLoaderVersion);
 
   return (
-    <div className="space-y-5">
+    <PageContainer>
       {/* Hidden JAR input */}
       <input
         ref={fileInputRef}
@@ -460,212 +498,165 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
         className="hidden"
       />
 
-      {/* Top Header & Instance Control */}
-      <header className="rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h1 className="font-display text-xl font-bold text-white tracking-tight">
-                Mod Manager
-              </h1>
-              <span className="text-xs text-zinc-500">·</span>
-              <span className="text-xs text-zinc-400">
-                {activeInstance ? `Minecraft ${activeInstance.versionId}` : 'Per-Instance'}
+      <PageHeader
+        title="Mod Manager"
+        icon={Boxes}
+        badge={
+          activeInstance ? (
+            <StatusBadge tone="active">MC {activeInstance.versionId}</StatusBadge>
+          ) : undefined
+        }
+        subtitle={
+          activeInstance ? (
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px]">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate max-w-full">
+                <FolderOpen className="w-3.5 h-3.5 text-[#FFB000] shrink-0" aria-hidden="true" />
+                <span className="truncate">{activeInstance.modsDir}</span>
               </span>
-            </div>
-            {activeInstance && (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-zinc-400">
-                <span className="inline-flex items-center gap-1.5 min-w-0 truncate max-w-full">
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{activeInstance.modsDir}</span>
-                </span>
-                <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')}
-                  className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  JavaContentManager.kt
-                </button>
-                <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/mods/ModManagerBridge.kt')}
-                  className="text-zinc-500 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  ModManagerBridge.kt
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <select
-              value={selectedInstanceId}
-              onChange={(e) => setSelectedInstanceId(e.target.value)}
-              className="h-9 px-3 text-xs font-medium bg-black/40 border border-white/12 rounded-xl text-zinc-100 max-w-[260px] truncate cursor-pointer"
-              aria-label="Pilih instance game"
-            >
-              {instances.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} · {i.versionId} ({i.modLoader})
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
+              <span className="text-white/25 hidden sm:inline" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaContentManager.kt')
+                }
+                className="text-[#FFB000]/85 hover:text-[#FFB000] hover:underline transition-colors cursor-pointer whitespace-nowrap"
+              >
+                JavaContentManager.kt
+              </button>
+              <span className="text-white/25 hidden sm:inline" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenFile('app/src/main/java/com/nexora/launcher/mods/ModManagerBridge.kt')
+                }
+                className="text-[#FFB000]/85 hover:text-[#FFB000] hover:underline transition-colors cursor-pointer whitespace-nowrap"
+              >
+                ModManagerBridge.kt
+              </button>
+            </span>
+          ) : (
+            'Kelola mod per-instance langsung dari Modrinth, CurseForge, atau file JAR lokal.'
+          )
+        }
+        actions={
+          <>
+            <InstanceSelector
+              instances={instances}
+              selectedInstanceId={activeInstance?.id || ''}
+              onSelectInstance={setSelectedInstanceId}
+            />
+            <PrimaryButton
+              icon={Upload}
               disabled={busy || !activeInstance}
-              className="xora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              onClick={() => fileInputRef.current?.click()}
             >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Impor .jar</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => selectedInstanceId && void loadInstanceMods(selectedInstanceId)}
-              disabled={loadingData || !selectedInstanceId}
-              className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              Impor .jar
+            </PrimaryButton>
+            <SecondaryButton
+              icon={RefreshCw}
+              loading={loadingData}
+              disabled={!activeInstance}
+              onClick={() => activeInstance && void loadInstanceMods(activeInstance.id)}
               title="Muat ulang daftar mod"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin text-amber-300' : ''}`} aria-hidden="true" />
-              <span className="hidden sm:inline">Muat Ulang</span>
+              <span className="hidden sm:inline">Reload</span>
+            </SecondaryButton>
+          </>
+        }
+        footer={
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={() => setSectionTab('installed')}
+              className="text-left rounded-xl px-2 py-1 -mx-2 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] text-[#A5A5AE]">Mod Aktif</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
+                {report?.enabledMods || 0}
+                <span className="text-[#A5A5AE] font-normal">
+                  {' '}
+                  / {report?.totalMods ?? mods.length}
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('loader')}
+              className="text-left rounded-xl px-2 py-1 -mx-2 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] text-[#A5A5AE]">Mod Loader</div>
+              <div className="mt-0.5 text-sm font-semibold text-[#FFB000] truncate">
+                {activeLoaderMeta?.name || activeInstance?.modLoader || 'Vanilla'}
+                {activeInstance?.modLoaderVersion ? (
+                  <span className="ml-1.5 text-xs font-mono font-normal text-[#A5A5AE]">
+                    {activeInstance.modLoaderVersion}
+                  </span>
+                ) : null}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('installed')}
+              className="text-left rounded-xl px-2 py-1 -mx-2 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] text-[#A5A5AE]">Kompatibilitas</div>
+              <div className="mt-1">
+                <StatusBadge tone={totalIssues === 0 ? 'ok' : 'warning'}>
+                  {totalIssues === 0 ? 'Aman (0)' : `${totalIssues} temuan`}
+                </StatusBadge>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('backups')}
+              className="text-left rounded-xl px-2 py-1 -mx-2 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] text-[#A5A5AE]">Snapshot Backup</div>
+              <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
+                {backups.length}
+                <span className="ml-1 text-xs font-sans font-normal text-[#A5A5AE]">tersimpan</span>
+              </div>
             </button>
           </div>
-        </div>
+        }
+      />
 
-        {/* Clean Single-Row Summary Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3 -mx-1">
-          <button
-            type="button"
-            onClick={() => setSectionTab('installed')}
-            className="px-3 py-1.5 text-left hover:bg-white/[0.04] rounded-lg sm:rounded-none transition-colors cursor-pointer"
-          >
-            <div className="text-[11px] text-zinc-400">Mod Aktif</div>
-            <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
-              {report?.enabledMods || 0}
-              <span className="text-zinc-500 font-normal"> / {report?.totalMods ?? mods.length}</span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSectionTab('loader')}
-            className="px-3 py-1.5 text-left hover:bg-white/[0.04] rounded-lg sm:rounded-none transition-colors cursor-pointer"
-          >
-            <div className="text-[11px] text-zinc-400">Mod Loader</div>
-            <div className="mt-0.5 text-sm font-semibold text-amber-200 truncate">
-              {activeLoaderMeta?.label || activeInstance?.modLoader || 'Vanilla'}
-              {activeInstance?.modLoaderVersion ? (
-                <span className="ml-1.5 text-xs font-mono font-normal text-zinc-400">
-                  {activeInstance.modLoaderVersion}
-                </span>
-              ) : null}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSectionTab('installed')}
-            className="px-3 py-1.5 text-left hover:bg-white/[0.04] rounded-lg sm:rounded-none transition-colors cursor-pointer"
-          >
-            <div className="text-[11px] text-zinc-400">Kompatibilitas</div>
-            <div
-              className={`mt-0.5 text-sm font-semibold font-mono tabular-nums ${
-                totalIssues === 0 ? 'text-emerald-300' : 'text-amber-300'
-              }`}
-            >
-              {totalIssues === 0 ? 'Aman (0 masalah)' : `${totalIssues} masalah`}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSectionTab('backups')}
-            className="px-3 py-1.5 text-left hover:bg-white/[0.04] rounded-lg sm:rounded-none transition-colors cursor-pointer"
-          >
-            <div className="text-[11px] text-zinc-400">Snapshot Backup</div>
-            <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-white">
-              {backups.length}
-              <span className="ml-1 text-xs font-sans font-normal text-zinc-500">tersimpan</span>
-            </div>
-          </button>
-        </div>
-      </header>
-
-      {/* Dismissible Status Banner */}
       {banner && (
-        <div
-          className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
-            banner.kind === 'error'
-              ? 'border-red-500/35 bg-red-500/10 text-red-200'
-              : banner.kind === 'ok'
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                : 'border-white/15 bg-white/[0.05] text-zinc-200'
-          }`}
-        >
-          <span className="leading-relaxed">{banner.text}</span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-current opacity-70 hover:opacity-100 cursor-pointer shrink-0 mt-0.5"
-            aria-label="Tutup pemberitahuan"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
+        <InlineNotice
+          kind={banner.kind}
+          text={banner.text}
+          onDismiss={() => setBanner(null)}
+        />
       )}
 
       {/* Segmented Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/30 border border-white/10 overflow-x-auto max-w-full"
-          role="tablist"
-          aria-label="Bagian Mod Manager"
-        >
-          {(
-            [
-              { id: 'installed', label: `Terpasang (${mods.length})`, icon: Boxes },
-              { id: 'browse', label: 'Jelajahi Mod', icon: Compass },
-              { id: 'loader', label: 'Mod Loader', icon: Layers },
-              { id: 'backups', label: `Backup (${backups.length})`, icon: Archive },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = sectionTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSectionTab(tab.id)}
-                className={`h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#e85d00] text-white'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <TabNavigation<ModsSectionTab>
+          ariaLabel="Bagian Mod Manager"
+          activeId={sectionTab}
+          onChange={setSectionTab}
+          tabs={[
+            { id: 'installed', label: 'Terpasang', icon: Boxes, badge: mods.length },
+            { id: 'browse', label: 'Jelajahi Mod', icon: Compass },
+            { id: 'loader', label: 'Mod Loader', icon: Layers },
+            { id: 'backups', label: 'Backup', icon: Archive, badge: backups.length },
+          ]}
+        />
 
         {sectionTab === 'installed' && mods.length > 0 && (
           <div className="relative w-full sm:w-64">
             <Search
-              className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-[#A5A5AE] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
               value={installedFilter}
               onChange={(e) => setInstalledFilter(e.target.value)}
               placeholder="Filter mod terpasang..."
-              className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-black/35 border border-white/12 text-zinc-100 placeholder:text-zinc-500"
+              className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-white placeholder:text-[#A5A5AE]"
             />
           </div>
         )}
@@ -675,270 +666,295 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
       {sectionTab === 'installed' && (
         <div className="space-y-4">
           {totalIssues > 0 && report && (
-            <section className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] overflow-hidden">
-              <div className="px-4 py-3 border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-                  <span>Laporan Kompatibilitas ({totalIssues} temuan)</span>
-                </div>
-                <span className="text-[11px] font-mono tabular-nums text-amber-300/80">
-                  {report.incompatibleMods.length} tidak cocok · {report.missingDependencies.length} dep. hilang · {report.conflicts.length} konflik
-                </span>
-              </div>
+            <PageCard
+              title={`Laporan Kompatibilitas (${totalIssues} temuan)`}
+              headerActions={
+                <StatusBadge tone="warning" icon={AlertTriangle}>
+                  {report.incompatibleMods.length} tidak cocok · {report.missingDependencies.length}{' '}
+                  dep · {report.conflicts.length} konflik
+                </StatusBadge>
+              }
+              padding="none"
+              className="border-amber-500/35"
+            >
               <div className="divide-y divide-amber-500/15 text-xs">
-                {[...report.incompatibleMods, ...report.missingDependencies, ...report.conflicts].map((issue, idx) => (
-                  <div key={`${issue.kind}-${idx}`} className="px-4 py-2.5 flex items-start gap-2.5">
+                {[
+                  ...report.incompatibleMods,
+                  ...report.missingDependencies,
+                  ...report.conflicts,
+                ].map((issue, idx) => (
+                  <div key={`${issue.kind}-${idx}`} className="px-5 py-3 flex items-start gap-2.5">
                     {issue.severity === 'error' ? (
-                      <XCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+                      <XCircle
+                        className="w-4 h-4 text-red-400 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
                     ) : (
-                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                      <AlertTriangle
+                        className="w-4 h-4 text-amber-300 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
                     )}
                     <div className="min-w-0 leading-relaxed">
-                      <span className="font-mono text-zinc-100">{issue.modFile}</span>
-                      <span className="text-zinc-400"> · {issue.message}</span>
+                      <span className="font-mono text-white">{issue.modFile}</span>
+                      <span className="text-[#A5A5AE]"> · {issue.message}</span>
                     </div>
                   </div>
                 ))}
               </div>
-            </section>
+            </PageCard>
           )}
 
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Daftar Mod Terpasang</h2>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
-                  Aktifkan, nonaktifkan, atau hapus file JAR langsung di folder instance.
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums text-zinc-400">
+          <PageCard
+            title="Daftar Mod Terpasang"
+            subtitle="Aktifkan, nonaktifkan, atau hapus file JAR langsung di folder instance."
+            headerActions={
+              <StatusBadge tone="neutral">
                 {filteredMods.length === mods.length
-                  ? `${mods.length} file JAR`
-                  : `${filteredMods.length} dari ${mods.length} JAR`}
-              </span>
-            </div>
-
-            {mods.length === 0 ? (
-              <div className="px-6 py-12 text-center space-y-3">
-                <div className="mx-auto w-11 h-11 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400">
-                  <Boxes className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-zinc-200">Folder mods/ masih kosong</p>
-                  <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                    Tambahkan mod dari browser resmi Modrinth/CurseForge atau impor file <span className="font-mono text-zinc-200">.jar</span> dari perangkat Anda.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setSectionTab('browse')}
-                    className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Jelajahi Mod Resmi</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={busy || !activeInstance}
-                    className="h-9 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/12 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Impor File .jar</span>
-                  </button>
-                </div>
-              </div>
+                  ? `${mods.length} JAR`
+                  : `${filteredMods.length}/${mods.length} JAR`}
+              </StatusBadge>
+            }
+            padding="none"
+          >
+            {loadingData ? (
+              <LoadingState label="Membaca daftar mod instance..." />
+            ) : mods.length === 0 ? (
+              <EmptyState
+                icon={Boxes}
+                title="Folder mods/ masih kosong"
+                description={
+                  <>
+                    Tambahkan mod dari browser resmi Modrinth/CurseForge atau impor file{' '}
+                    <span className="font-mono text-white">.jar</span> dari perangkat Anda.
+                  </>
+                }
+                actions={
+                  <>
+                    <PrimaryButton icon={Compass} onClick={() => setSectionTab('browse')}>
+                      Jelajahi Mod Resmi
+                    </PrimaryButton>
+                    <SecondaryButton
+                      icon={Upload}
+                      disabled={busy || !activeInstance}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Impor File .jar
+                    </SecondaryButton>
+                  </>
+                }
+              />
             ) : filteredMods.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs text-zinc-400">
-                Tidak ada mod yang cocok dengan filter &ldquo;{installedFilter}&rdquo;.
-              </div>
+              <EmptyState
+                compact
+                icon={Search}
+                title="Tidak ada mod cocok"
+                description={`Tidak ada mod yang cocok dengan filter "${installedFilter}".`}
+              />
             ) : (
-              <div className="divide-y divide-white/[0.07]">
+              <div className="divide-y divide-white/[0.08]">
                 {filteredMods.map((m) => (
                   <div
                     key={m.fileName}
-                    className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors"
+                    className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <div
                         className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
                           m.enabled
-                            ? 'bg-orange-500/12 border-orange-500/30 text-amber-300'
-                            : 'bg-white/[0.04] border-white/10 text-zinc-500'
+                            ? 'bg-[var(--nx-accent)]/15 border-[var(--nx-accent)]/35 text-[#FFB000]'
+                            : 'bg-white/[0.04] border-white/10 text-[#A5A5AE]'
                         }`}
                       >
                         <Boxes className="w-4 h-4" aria-hidden="true" />
                       </div>
                       <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`text-sm font-semibold truncate ${
-                              m.enabled ? 'text-zinc-100' : 'text-zinc-500 line-through'
+                              m.enabled ? 'text-white' : 'text-[#A5A5AE] line-through'
                             }`}
                           >
                             {m.name || m.fileName}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                          <StatusBadge tone={m.enabled ? 'ok' : 'neutral'}>
+                            {m.enabled ? 'Aktif' : 'Nonaktif'}
+                          </StatusBadge>
+                          <span className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                             {m.version || '—'} · {m.loader} · {formatBytes(m.sizeBytes)}
                           </span>
                         </div>
-                        <div className="text-xs text-zinc-400">
+                        <div className="text-xs text-[#A5A5AE]">
                           {m.authors.length > 0 ? m.authors.join(', ') : 'Developer tidak tercantum'}
                           {m.license ? ` · ${m.license}` : ''}
                           {m.gameVersionRequirement ? ` · MC ${m.gameVersionRequirement}` : ''}
                         </div>
                         {m.description && (
-                          <p className="text-xs text-zinc-400/90 line-clamp-2 max-w-3xl leading-relaxed">
+                          <p className="text-xs text-[#A5A5AE] line-clamp-2 max-w-3xl leading-relaxed">
                             {m.description}
                           </p>
                         )}
                         {m.dependencies.length > 0 && (
-                          <div className="text-[11px] font-mono text-zinc-500 truncate max-w-3xl">
-                            Depends: {m.dependencies.map((d) => `${d.modId}${d.required ? '' : '?'}`).join(', ')}
+                          <div className="text-[11px] font-mono text-[#A5A5AE]/80 truncate max-w-3xl">
+                            Depends:{' '}
+                            {m.dependencies
+                              .map((d) => `${d.modId}${d.required ? '' : '?'}`)
+                              .join(', ')}
                           </div>
                         )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 pl-13 md:pl-0">
-                      <button
-                        type="button"
+                      <SecondaryButton
+                        size="sm"
+                        variant={m.enabled ? 'success' : 'default'}
+                        icon={Power}
+                        disabled={busy}
                         onClick={() => void handleToggleMod(m)}
-                        disabled={busy}
-                        className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
-                          m.enabled
-                            ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
-                            : 'border-white/12 bg-white/[0.04] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]'
-                        }`}
                       >
-                        <Power className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{m.enabled ? 'Aktif' : 'Nonaktif'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteMod(m)}
+                        {m.enabled ? 'Aktif' : 'Nonaktif'}
+                      </SecondaryButton>
+                      <SecondaryButton
+                        size="sm"
+                        variant="danger"
+                        icon={Trash2}
                         disabled={busy}
-                        className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-red-300 hover:bg-red-500/15 border border-white/10 hover:border-red-500/30 cursor-pointer transition-colors"
+                        onClick={() => setDeleteTarget(m)}
                         title="Hapus mod"
                         aria-label={`Hapus ${m.name || m.fileName}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                        <span className="sr-only">Hapus</span>
+                      </SecondaryButton>
                     </div>
                   </div>
                 ))}
               </div>
             )}
-          </section>
+          </PageCard>
         </div>
       )}
 
       {/* TAB: JELAJAHI MOD */}
       {sectionTab === 'browse' && (
-        <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
-          <div className="p-5 border-b border-white/[0.08] space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Jelajahi Mod Resmi</h2>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Unduh langsung ke folder instance dari Modrinth API v2 atau CurseForge API v1 (HTTPS allowlist).
-                </p>
-              </div>
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/35 border border-white/10 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSource('modrinth')}
-                  className={`h-7 px-3 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    source === 'modrinth' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  Modrinth
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSource('curseforge')}
-                  className={`h-7 px-3 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    source === 'curseforge' ? 'bg-[#e85d00] text-white' : 'text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  CurseForge {!curseForgeConfigured ? '(key)' : ''}
-                </button>
-              </div>
-            </div>
-
-            <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        <PageCard
+          title="Jelajahi Mod Resmi"
+          subtitle="Unduh langsung ke folder instance dari Modrinth API v2 atau CurseForge API v1 (HTTPS allowlist)."
+          headerActions={
+            <TabNavigation<'modrinth' | 'curseforge'>
+              size="sm"
+              ariaLabel="Sumber katalog mod"
+              activeId={source}
+              onChange={setSource}
+              tabs={[
+                { id: 'modrinth', label: 'Modrinth' },
+                { id: 'curseforge', label: curseForgeConfigured ? 'CurseForge' : 'CurseForge (key)' },
+              ]}
+            />
+          }
+          padding="none"
+        >
+          <div className="p-5 border-b border-white/[0.08] space-y-3">
+            <form
+              onSubmit={(e) => void handleSearch(e)}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+            >
               <div className="relative flex-1 min-w-0">
                 <Search
-                  className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-4 h-4 text-[#A5A5AE] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Cari mod (contoh: sodium, lithium, jei, iris)..."
-                  className="w-full h-10 pl-10 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-zinc-100 placeholder:text-zinc-500"
+                  className="w-full h-10 pl-10 pr-3 text-xs rounded-xl bg-black/40 border border-white/12 text-white placeholder:text-[#A5A5AE]"
                 />
               </div>
-              <button
+              <PrimaryButton
                 type="submit"
-                disabled={searching || !activeInstance}
-                className="xora-btn-primary h-10 px-5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                size="lg"
+                icon={Search}
+                loading={searching}
+                disabled={!activeInstance}
               >
-                {searching ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>{searching ? 'Mencari...' : 'Cari Mod'}</span>
-              </button>
+                {searching ? 'Mencari...' : 'Cari Mod'}
+              </PrimaryButton>
             </form>
 
-            {searchError && (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                {searchError}
-              </div>
-            )}
+            {searchError && <InlineNotice kind="warning" text={searchError} />}
           </div>
 
-          {searchResults.length === 0 && !searching && !searchError ? (
-            <div className="px-6 py-12 text-center space-y-2">
-              <Compass className="w-6 h-6 text-zinc-500 mx-auto" aria-hidden="true" />
-              <p className="text-xs text-zinc-400">
-                Masukkan nama mod lalu tekan <span className="text-zinc-200 font-medium">Cari Mod</span> untuk menampilkan rilis resmi yang cocok dengan{' '}
-                <span className="font-mono text-zinc-200">
-                  MC {activeInstance?.versionId || '—'} · {loaderChoice}
-                </span>.
-              </p>
-            </div>
+          {searching ? (
+            <LoadingState label="Mencari mod dari katalog resmi..." />
+          ) : searchResults.length === 0 && !searchError ? (
+            <EmptyState
+              icon={Compass}
+              title="Mulai jelajahi mod resmi"
+              description={
+                <>
+                  Masukkan nama mod lalu tekan <span className="text-white font-medium">Cari Mod</span>{' '}
+                  untuk menampilkan rilis yang cocok dengan{' '}
+                  <span className="font-mono text-white">
+                    MC {activeInstance?.versionId || '—'} · {loaderChoice}
+                  </span>
+                  .
+                </>
+              }
+            />
           ) : (
-            <div className="divide-y divide-white/[0.07]">
+            <div className="divide-y divide-white/[0.08]">
               {searchResults.map((item) => {
                 const expanded = expandedProjectId === item.projectId;
                 const vers = projectVersions[item.projectId] || [];
+                const iconKey = `${item.source}-${item.projectId}`;
+                const showIcon = Boolean(item.iconUrl) && !failedIcons[iconKey];
                 return (
-                  <div key={`${item.source}-${item.projectId}`} className="p-5 space-y-3 hover:bg-white/[0.02] transition-colors">
+                  <div
+                    key={iconKey}
+                    className="p-5 space-y-3 hover:bg-white/[0.025] transition-colors"
+                  >
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-semibold text-white">{item.name}</span>
-                          <span className="text-xs text-zinc-400">oleh {item.developer}</span>
-                        </div>
-                        <p className="text-xs text-zinc-300/90 max-w-3xl leading-relaxed">
-                          {item.description}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-500 pt-0.5">
-                          <span>{item.loaders.join('/')}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.downloads.toLocaleString('id-ID')} unduhan</span>
-                          {item.license && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.license}</span>
-                            </>
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/12 bg-black/35 flex items-center justify-center">
+                          {showIcon ? (
+                            <img
+                              src={item.iconUrl as string}
+                              alt={item.name}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedIcons((prev) => ({ ...prev, [iconKey]: true }))
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Boxes className="w-5 h-5 text-[#FFB000]/80" aria-hidden="true" />
                           )}
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-xs">MC {item.gameVersions.slice(0, 5).join(', ') || '—'}</span>
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-sm font-semibold text-white">{item.name}</span>
+                            <span className="text-xs text-[#A5A5AE]">oleh {item.developer}</span>
+                          </div>
+                          <p className="text-xs text-white/80 max-w-3xl leading-relaxed">
+                            {item.description}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-[#A5A5AE] pt-0.5">
+                            <span>{item.loaders.join('/')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{item.downloads.toLocaleString('id-ID')} unduhan</span>
+                            {item.license && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.license}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-xs">
+                              MC {item.gameVersions.slice(0, 5).join(', ') || '—'}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -947,66 +963,79 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
                           href={item.projectUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                          className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                         >
                           <span>Sumber</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
                         </a>
-                        <button
-                          type="button"
-                          onClick={() => void handleLoadModVersions(item)}
-                          className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap transition-colors ${
-                            expanded
-                              ? 'bg-[#e85d00] border-orange-400/50 text-white'
-                              : 'bg-orange-500/15 hover:bg-orange-500/25 border-orange-500/35 text-amber-200'
-                          }`}
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{expanded ? 'Tutup Versi' : 'Pilih Versi'}</span>
-                        </button>
+                        {expanded ? (
+                          <PrimaryButton
+                            size="sm"
+                            icon={Download}
+                            onClick={() => void handleLoadModVersions(item)}
+                          >
+                            Tutup Versi
+                          </PrimaryButton>
+                        ) : (
+                          <SecondaryButton
+                            size="sm"
+                            icon={Download}
+                            onClick={() => void handleLoadModVersions(item)}
+                          >
+                            Pilih Versi
+                          </SecondaryButton>
+                        )}
                       </div>
                     </div>
 
                     {expanded && (
-                      <div className="rounded-xl border border-white/10 bg-black/30 divide-y divide-white/[0.07] overflow-hidden">
+                      <div className="rounded-xl border border-white/10 bg-black/35 divide-y divide-white/[0.08] overflow-hidden">
                         {loadingVersionsFor === item.projectId ? (
-                          <div className="px-4 py-4 flex items-center gap-2 text-xs text-zinc-400">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" aria-hidden="true" />
+                          <div className="px-4 py-4 flex items-center gap-2 text-xs text-[#A5A5AE]">
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin text-[#FFB000]"
+                              aria-hidden="true"
+                            />
                             <span>Membaca daftar versi &amp; dependency resmi…</span>
                           </div>
                         ) : vers.length === 0 ? (
-                          <div className="px-4 py-4 text-xs text-zinc-400">
-                            Tidak ada rilis yang cocok untuk MC {activeInstance?.versionId} ({loaderChoice}).
+                          <div className="px-4 py-4 text-xs text-[#A5A5AE]">
+                            Tidak ada rilis yang cocok untuk MC {activeInstance?.versionId} (
+                            {loaderChoice}).
                           </div>
                         ) : (
                           vers.map((v) => (
                             <div
                               key={v.versionId}
-                              className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
                             >
                               <div className="min-w-0 space-y-0.5">
-                                <div className="font-mono tabular-nums text-zinc-100 truncate">
+                                <div className="font-mono tabular-nums text-white truncate">
                                   {v.versionNumber}{' '}
-                                  <span className="text-zinc-500">· {v.fileName} · {formatBytes(v.sizeBytes)}</span>
+                                  <span className="text-[#A5A5AE]">
+                                    · {v.fileName} · {formatBytes(v.sizeBytes)}
+                                  </span>
                                 </div>
-                                <div className="text-[11px] text-zinc-500 truncate">
+                                <div className="text-[11px] text-[#A5A5AE] truncate">
                                   {v.loaders.join('/')} · MC {v.gameVersions.join(', ')}
                                   {v.dependencies.length > 0
                                     ? ` · Dep: ${v.dependencies
-                                        .map((d) => `${d.name || d.projectId || 'unknown'} (${d.dependencyType})`)
+                                        .map(
+                                          (d) =>
+                                            `${d.name || d.projectId || 'unknown'} (${d.dependencyType})`
+                                        )
                                         .join(', ')}`
                                     : ' · Tanpa dependency'}
                                 </div>
                               </div>
-                              <button
-                                type="button"
+                              <PrimaryButton
+                                size="sm"
+                                icon={CheckCircle2}
                                 disabled={busy}
                                 onClick={() => void handleInstallRemoteVersion(v)}
-                                className="xora-btn-primary h-7 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap"
                               >
-                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Pasang</span>
-                              </button>
+                                Pasang
+                              </PrimaryButton>
                             </div>
                           ))
                         )}
@@ -1017,182 +1046,196 @@ export function ModsView({ onOpenFile }: ModsViewProps) {
               })}
             </div>
           )}
-        </section>
+        </PageCard>
       )}
 
-      {/* TAB: MOD LOADER */}
+      {/* TAB: MOD LOADER (Unified LoaderCardGrid identical to Mod Loader page) */}
       {sectionTab === 'loader' && (
-        <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Mod Loader Resmi</h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Aktif saat ini:{' '}
-                <span className="font-mono text-amber-200">
-                  {activeInstance?.modLoader || 'vanilla'}
-                  {activeInstance?.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''}
-                </span>{' '}
-                · MC <span className="font-mono text-zinc-200">{activeInstance?.versionId || '—'}</span>
-              </p>
-            </div>
-            {loaderSource && (
-              <span className="text-[11px] font-mono text-zinc-500">{loaderSource}</span>
-            )}
-          </div>
+        <div className="space-y-4">
+          <LoaderCardGrid
+            selectedLoader={loaderChoice}
+            installedLoader={activeInstance?.modLoader || null}
+            mcVersion={activeInstance?.versionId}
+            onSelect={setLoaderChoice}
+          />
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {LOADER_OPTIONS.map((opt) => {
-              const selected = loaderChoice === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setLoaderChoice(opt.id)}
-                  className={`p-3 rounded-xl border text-left cursor-pointer transition-colors ${
-                    selected
-                      ? 'border-orange-500/50 bg-orange-500/15 text-white'
-                      : 'border-white/10 bg-black/25 text-zinc-300 hover:bg-white/[0.06] hover:border-white/20'
-                  }`}
-                >
-                  <div className={`text-xs font-semibold ${selected ? 'text-amber-200' : 'text-zinc-100'}`}>
-                    {opt.label}
-                  </div>
-                  <div className="text-[11px] text-zinc-400 mt-0.5 truncate">{opt.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-            <select
-              value={selectedLoaderVersion}
-              onChange={(e) => setSelectedLoaderVersion(e.target.value)}
-              disabled={loadingLoaders || loaderVersions.length === 0 || loaderChoice === 'vanilla'}
-              className="flex-1 h-10 px-3 text-xs font-mono bg-black/40 border border-white/12 rounded-xl text-zinc-100 disabled:opacity-50"
-            >
-              {loaderChoice === 'vanilla' && <option value="">Vanilla (tanpa mod loader)</option>}
-              {loaderVersions.map((v, idx) => (
-                <option key={`${loaderChoice}-${v.version}-${idx}`} value={v.version}>
-                  {v.version} {v.stable ? '(stable)' : '(beta/latest)'}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => activeInstance && void handleFetchLoaderVersions(loaderChoice, activeInstance.versionId)}
-              disabled={loadingLoaders || !activeInstance}
-              className="h-10 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingLoaders ? 'animate-spin text-amber-300' : ''}`} aria-hidden="true" />
-              <span>Cek Versi</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleApplyLoader()}
-              disabled={busy || !activeInstance}
-              className="xora-btn-primary h-10 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              Pasang ke Instance
-            </button>
-          </div>
-
-          {loaderManifest && (
-            <div className="rounded-xl bg-black/30 border border-emerald-500/25 px-4 py-3 space-y-1 text-[11px] font-mono">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-emerald-300">
-                  Terunduh: {loaderManifest.installerFile || 'vanilla'} · {formatBytes(loaderManifest.installerSizeBytes)}
-                  {loaderManifest.librariesCount > 0 ? ` · ${loaderManifest.librariesCount} library resmi` : ''}
-                </span>
-                {loaderManifest.installerSha256 && (
-                  <span className="text-zinc-500">sha256:{loaderManifest.installerSha256.slice(0, 12)}</span>
+          <PageCard
+            title="Pasang Mod Loader ke Instance"
+            subtitle={`Aktif: ${activeLoaderMeta?.name || activeInstance?.modLoader || 'Vanilla'}${activeInstance?.modLoaderVersion ? ` ${activeInstance.modLoaderVersion}` : ''} · MC ${activeInstance?.versionId || '—'}`}
+            headerActions={
+              <div className="flex items-center gap-2">
+                {loaderSource && (
+                  <span className="hidden sm:inline text-[11px] font-mono text-[#A5A5AE]">
+                    {loaderSource}
+                  </span>
+                )}
+                {onNavigateToLoaders && (
+                  <SecondaryButton size="sm" icon={Layers} onClick={onNavigateToLoaders}>
+                    Buka Halaman Loader
+                  </SecondaryButton>
                 )}
               </div>
-              {loaderManifest.mainClass && (
-                <div className="text-zinc-400 truncate">mainClass={loaderManifest.mainClass}</div>
+            }
+          >
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <select
+                  value={selectedLoaderVersion}
+                  onChange={(e) => setSelectedLoaderVersion(e.target.value)}
+                  disabled={loadingLoaders || loaderVersions.length === 0 || loaderChoice === 'vanilla'}
+                  className="flex-1 h-10 px-3 text-xs font-mono bg-black/45 border border-white/15 rounded-xl text-white disabled:opacity-50"
+                >
+                  {loaderChoice === 'vanilla' && (
+                    <option value="">Vanilla (tanpa mod loader)</option>
+                  )}
+                  {loaderVersions.map((v, idx) => (
+                    <option key={`${loaderChoice}-${v.version}-${idx}`} value={v.version}>
+                      {v.version} {v.stable ? '(stable)' : '(beta/latest)'}
+                    </option>
+                  ))}
+                </select>
+
+                <SecondaryButton
+                  size="lg"
+                  icon={RefreshCw}
+                  loading={loadingLoaders}
+                  disabled={!activeInstance}
+                  onClick={() =>
+                    activeInstance &&
+                    void handleFetchLoaderVersions(loaderChoice, activeInstance.versionId)
+                  }
+                >
+                  Cek Versi
+                </SecondaryButton>
+
+                <PrimaryButton
+                  size="lg"
+                  icon={Download}
+                  loading={busy}
+                  disabled={!activeInstance}
+                  onClick={() => void handleApplyLoader()}
+                >
+                  Pasang ke Instance
+                </PrimaryButton>
+              </div>
+
+              {loaderManifest && (
+                <div className="rounded-xl bg-black/35 border border-emerald-500/30 px-4 py-3 space-y-1 text-[11px] font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-emerald-300">
+                      Terunduh: {loaderManifest.installerFile || 'vanilla'} ·{' '}
+                      {formatBytes(loaderManifest.installerSizeBytes)}
+                      {loaderManifest.librariesCount > 0
+                        ? ` · ${loaderManifest.librariesCount} library resmi`
+                        : ''}
+                    </span>
+                    {loaderManifest.installerSha256 && (
+                      <span className="text-[#A5A5AE]">
+                        sha256:{loaderManifest.installerSha256.slice(0, 12)}
+                      </span>
+                    )}
+                  </div>
+                  {loaderManifest.mainClass && (
+                    <div className="text-[#A5A5AE] truncate">
+                      mainClass={loaderManifest.mainClass}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedLoaderObj?.installerUrl && loaderChoice !== 'vanilla' && (
+                <div className="flex items-center justify-between gap-3 text-xs text-[#A5A5AE] pt-3 border-t border-white/[0.08]">
+                  <span className="font-mono text-[11px] truncate">
+                    Installer resmi: {selectedLoaderObj.sourceHost}
+                  </span>
+                  <a
+                    href={selectedLoaderObj.installerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#FFB000] hover:underline shrink-0 whitespace-nowrap"
+                  >
+                    <span>Buka Sumber</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </div>
               )}
             </div>
-          )}
-
-          {selectedLoaderObj?.installerUrl && loaderChoice !== 'vanilla' && (
-            <div className="flex items-center justify-between gap-3 text-xs text-zinc-400 pt-2 border-t border-white/[0.08]">
-              <span className="font-mono text-[11px] truncate">
-                Installer resmi: {selectedLoaderObj.sourceHost}
-              </span>
-              <a
-                href={selectedLoaderObj.installerUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 shrink-0 whitespace-nowrap"
-              >
-                <span>Buka Sumber</span>
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-              </a>
-            </div>
-          )}
-        </section>
+          </PageCard>
+        </div>
       )}
 
       {/* TAB: BACKUPS */}
       {sectionTab === 'backups' && (
-        <section className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Backup Folder mods/</h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Simpan snapshot seluruh file mod sebelum menambah atau memperbarui mod.
-              </p>
-            </div>
-            <button
-              type="button"
+        <PageCard
+          title="Backup Folder mods/"
+          subtitle="Simpan snapshot seluruh file mod sebelum menambah atau memperbarui mod."
+          headerActions={
+            <PrimaryButton
+              icon={Archive}
+              loading={busy}
+              disabled={!activeInstance}
               onClick={() => void handleCreateBackup()}
-              disabled={busy || !activeInstance}
-              className="xora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              <Archive className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Buat Backup Baru</span>
-            </button>
-          </div>
-
+              Buat Backup Baru
+            </PrimaryButton>
+          }
+          padding="none"
+        >
           {backups.length === 0 ? (
-            <div className="px-6 py-12 text-center space-y-2">
-              <Archive className="w-6 h-6 text-zinc-500 mx-auto" aria-hidden="true" />
-              <p className="text-xs text-zinc-400">
-                Belum ada snapshot backup untuk instance ini.
-              </p>
-            </div>
+            <EmptyState
+              icon={Archive}
+              title="Belum ada snapshot backup"
+              description="Buat backup untuk menyimpan seluruh mod instance sebelum melakukan perubahan."
+            />
           ) : (
-            <div className="divide-y divide-white/[0.07]">
+            <div className="divide-y divide-white/[0.08]">
               {backups.map((b) => (
                 <div
                   key={b.fileName}
-                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors"
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-mono font-medium text-zinc-100 truncate">
+                    <div className="text-xs font-mono font-semibold text-white truncate">
                       {b.fileName}
                     </div>
-                    <div className="text-[11px] font-mono tabular-nums text-zinc-500">
+                    <div className="text-[11px] font-mono tabular-nums text-[#A5A5AE]">
                       {b.modCount} mod · {formatBytes(b.sizeBytes)}
                       {b.createdAt ? ` · ${formatDateTime(b.createdAt)}` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleRestoreBackup(b.fileName)}
+                  <SecondaryButton
+                    size="sm"
+                    icon={RotateCcw}
                     disabled={busy}
-                    className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-orange-500/20 border border-white/12 hover:border-orange-500/40 text-xs font-medium text-zinc-200 hover:text-amber-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                    onClick={() => void handleRestoreBackup(b.fileName)}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Pulihkan</span>
-                  </button>
+                    Pulihkan
+                  </SecondaryButton>
                 </div>
               ))}
             </div>
           )}
-        </section>
+        </PageCard>
       )}
-    </div>
+
+      <ConfirmationDialog
+        open={deleteTarget !== null}
+        title="Hapus Mod dari Instance"
+        description={
+          <>
+            File <span className="font-mono text-white">{deleteTarget?.name || deleteTarget?.fileName}</span>{' '}
+            akan dihapus dari folder mods/ instance{' '}
+            <span className="font-semibold text-white">{activeInstance?.name}</span>. Tindakan ini
+            tidak dapat dibatalkan kecuali Anda memiliki snapshot backup.
+          </>
+        }
+        confirmLabel="Hapus Mod"
+        loading={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void handleDeleteMod(deleteTarget);
+        }}
+      />
+    </PageContainer>
   );
 }

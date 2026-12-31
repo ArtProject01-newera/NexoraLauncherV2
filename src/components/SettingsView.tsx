@@ -186,7 +186,7 @@ export function SettingsView({
       </div>
 
       {/* Tab Content */}
-      <div className="rounded-2xl bg-black/25 border border-white/10 p-5 sm:p-6 space-y-5">
+      <div className="nx-card p-5 sm:p-6 space-y-5">
         {tab === 'general' && (
           <div className="space-y-4 max-w-2xl">
             <label className="block space-y-1.5">
@@ -402,7 +402,7 @@ export function SettingsView({
                 rows={4}
                 value={draft.extraJvmArgs}
                 onChange={(e) => setDraft((p) => ({ ...p, extraJvmArgs: e.target.value }))}
-                className="w-full p-3 rounded-xl border border-white/15 text-xs font-mono text-zinc-100 resize-y"
+                className="w-full p-3 rounded-xl border border-white/15 text-xs font-mono text-white resize-y"
               />
             </label>
             <NexoraSwitch

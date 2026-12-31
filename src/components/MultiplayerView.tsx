@@ -241,7 +241,7 @@ export function MultiplayerView({
         </div>
 
         {servers.length === 0 ? (
-          <div className="rounded-2xl bg-black/25 border border-white/10 py-14 px-6 text-center space-y-3">
+          <div className="nx-card py-14 px-6 text-center space-y-3">
             <Globe className="w-7 h-7 text-white/35 mx-auto" aria-hidden="true" />
             <p className="text-sm text-white/90">Belum ada server disimpan.</p>
             <p className="text-xs text-[#A5A5AE] max-w-md mx-auto">
@@ -344,7 +344,7 @@ export function MultiplayerView({
       >
         <div className="space-y-3">
           {formError && (
-            <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-400/35 text-xs text-red-200">
+            <div className="p-2.5 rounded-xl bg-red-500/18 border border-red-400/35 text-xs text-red-200">
               {formError}
             </div>
           )}

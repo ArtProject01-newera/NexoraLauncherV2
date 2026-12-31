@@ -1,27 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ArrowLeft,
   ArrowUpRight,
   Boxes,
+  Coffee,
   Cpu,
   Download,
   FileText,
+  FolderOpen,
   Gamepad2,
+  Globe,
   HardDrive,
   Image as ImageIcon,
+  Info,
   Layers,
   Library,
+  ListChecks,
   Monitor,
   Package,
   Play,
+  Plus,
   RefreshCw,
+  Rocket,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Trash2,
   Upload,
   UserRound,
+  X,
 } from 'lucide-react';
 import type {
   AccountView,
+  AccountsSnapshotResponse,
   AppearancePrefs,
   DownloadTaskItem,
   GameInstanceRecord,
@@ -30,8 +42,10 @@ import type {
   NexoraPageId,
   RenderersSnapshotResponse,
 } from '../types';
-import { getBannerUrl } from './NexoraUI';
+import { ACCENT_OPTIONS, BANNER_OPTIONS, getBannerUrl } from './NexoraUI';
+import { XoraBrowsePane } from './XoraBrowsePane';
 import { XoraSetupOverlay } from './XoraSetupOverlay';
+import type { ToastMessage } from './ui/NexoraDesignSystem';
 
 export interface PlaySessionRecord {
   id: string;
@@ -58,9 +72,105 @@ const RESOLUTION_PRESETS = [
   { label: '2400 × 1080', w: 2400, h: 1080 },
 ];
 
+const PAD_STORAGE_KEY = 'nexora_gamepad_map_v1';
+
+const PAD_KEYS = [
+  'A', 'B', 'X', 'Y', 'Menu', 'View', 'LB', 'RB',
+  'LT', 'RT', 'Atas', 'Kiri', 'Bawah', 'Kanan', 'L3', 'R3',
+] as const;
+
+type PadKeyName = (typeof PAD_KEYS)[number];
+
+const DEFAULT_PAD_MAP: { game: string[]; menu: string[] } = {
+  game: [
+    'Space', 'Left Shift', 'F1', 'E', 'Esc', 'Tombol tengah mouse',
+    'Scroll mouse ke atas sekali', 'Scroll mouse ke bawah sekali',
+    'Klik kanan mouse', 'Klik kiri mouse', 'F5', 'F', 'Q', 'T', 'Left Control', '',
+  ],
+  menu: [
+    'Klik kiri mouse', 'Esc', '', '', 'Esc', '', '', '', '', '', '', '', '', '', '', '',
+  ],
+};
+
+const PAD_KEY_OPTIONS = Array.from(
+  new Set([
+    '',
+    ...DEFAULT_PAD_MAP.game.filter(Boolean),
+    'W', 'A', 'S', 'D', 'Tab', 'Enter', 'Left Alt',
+  ]),
+);
+
+const PAD_DPAD_PATHS: Partial<Record<PadKeyName, string>> = {
+  Atas: 'M9 2h6v7H9z',
+  Kiri: 'M2 9h7v6H2z',
+  Bawah: 'M9 15h6v7H9z',
+  Kanan: 'M15 9h7v6h-7z',
+};
+
+function readGamepadMap(): { game: string[]; menu: string[] } {
+  try {
+    const raw = window.localStorage.getItem(PAD_STORAGE_KEY);
+    if (!raw) return { game: [...DEFAULT_PAD_MAP.game], menu: [...DEFAULT_PAD_MAP.menu] };
+    const parsed = JSON.parse(raw) as { game?: unknown; menu?: unknown };
+    const game = Array.isArray(parsed.game) && parsed.game.length === PAD_KEYS.length
+      ? parsed.game.map((v) => (typeof v === 'string' ? v : ''))
+      : [...DEFAULT_PAD_MAP.game];
+    const menu = Array.isArray(parsed.menu) && parsed.menu.length === PAD_KEYS.length
+      ? parsed.menu.map((v) => (typeof v === 'string' ? v : ''))
+      : [...DEFAULT_PAD_MAP.menu];
+    return { game, menu };
+  } catch {
+    return { game: [...DEFAULT_PAD_MAP.game], menu: [...DEFAULT_PAD_MAP.menu] };
+  }
+}
+
+function saveGamepadMap(map: { game: string[]; menu: string[] }): void {
+  try {
+    window.localStorage.setItem(PAD_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function PadKeyBadge({ name }: { name: PadKeyName }) {
+  const dpadPath = PAD_DPAD_PATHS[name];
+  if (dpadPath) {
+    return (
+      <i className={`xora-pk k${name}`} aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]">
+          <path fill="#999" d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7z" />
+          <path fill="#ff8a00" d={dpadPath} />
+        </svg>
+      </i>
+    );
+  }
+  const label = name === 'Menu' ? '☰' : name === 'View' ? '❐' : name;
+  return (
+    <i className={`xora-pk k${name}`} aria-hidden="true">
+      {label}
+    </i>
+  );
+}
+
+const JAVA_RUNTIME_META: Array<{
+  id: LauncherSettings['defaultRuntimeId'];
+  name: string;
+  version: string;
+  major: number;
+  mcRange: string;
+  arch: string;
+}> = [
+  { id: 'internal-25', name: 'Internal-25', version: '25.x (Eksperimental)', major: 25, mcRange: 'Snapshot terbaru', arch: 'arm64-v8a' },
+  { id: 'internal-21', name: 'Internal-21', version: '21.x LTS', major: 21, mcRange: 'MC 1.20.5–1.21.4', arch: 'arm64-v8a' },
+  { id: 'internal-17', name: 'Internal-17', version: '17.x LTS', major: 17, mcRange: 'MC 1.17–1.20.4', arch: 'arm64-v8a' },
+  { id: 'internal-8', name: 'Internal-8', version: '1.8.0', major: 8, mcRange: 'MC ≤ 1.16.5', arch: 'arm64 / arm32' },
+];
+
 type LauncherViewState = '' | 'set' | 'ver' | 'dash' | 'acc';
 type AccSubView = 'menu' | 'char' | 'task';
 type DashTab = 'Dashboard' | 'Game options' | 'Akun' | 'Mod & resource pack' | 'Tampilan';
+type GoptTab = 'Perender' | 'Game' | 'Kontrol' | 'Gamepad' | 'Launcher' | 'Java' | 'Tentang';
+type OverlayKind = null | 'fm' | 'mp' | 'vl';
 type VersionFilterType = 'release' | 'snapshot' | 'old_beta' | 'old_alpha' | 'installed';
 
 const MENU_TABS: DashTab[] = [
@@ -69,6 +179,16 @@ const MENU_TABS: DashTab[] = [
   'Akun',
   'Mod & resource pack',
   'Tampilan',
+];
+
+const GOPT_TABS: Array<{ id: GoptTab; label: string; icon: typeof Cpu }> = [
+  { id: 'Perender', label: 'Perender', icon: Monitor },
+  { id: 'Game', label: 'Game', icon: Rocket },
+  { id: 'Kontrol', label: 'Kontrol', icon: SlidersHorizontal },
+  { id: 'Gamepad', label: 'Gamepad', icon: Gamepad2 },
+  { id: 'Launcher', label: 'Launcher', icon: Package },
+  { id: 'Java', label: 'Java', icon: Coffee },
+  { id: 'Tentang', label: 'Tentang', icon: Info },
 ];
 
 const VERSION_FILTERS: Array<{ id: VersionFilterType; label: string }> = [
@@ -350,39 +470,64 @@ function drawSkinFromDataUrl(canvas: HTMLCanvasElement, dataUrl: string, onError
 }
 
 interface HomeDashboardProps {
+  activePage: NexoraPageId;
   settings: LauncherSettings;
   appearance: AppearancePrefs;
   activeAccount: AccountView | null;
+  accountsSnapshot: AccountsSnapshotResponse | null;
+  onAccountsUpdated: (snapshot: AccountsSnapshotResponse) => void;
+  onRefreshAccounts: () => Promise<void>;
   instances: GameInstanceRecord[];
   selectedInstanceId: string;
   onSelectInstance: (id: string) => void;
   renderers: RenderersSnapshotResponse | null;
   downloads: DownloadTaskItem[];
+  onRefreshDownloads: () => Promise<void>;
   onUpdateSettings: (patch: Partial<LauncherSettings>) => Promise<void>;
+  onUpdateAppearance: (patch: Partial<AppearancePrefs>) => void;
   onNavigate: (page: NexoraPageId) => void;
   onOpenInstaller?: (versionId: string) => void;
   onPlayInstance: (instanceId: string) => Promise<void>;
+  renderModule: (pageId: NexoraPageId) => ReactNode;
+  onToast: (kind: ToastMessage['kind'], text: string) => void;
   launching: boolean;
 }
 
 export function HomeDashboard({
+  activePage,
   settings,
   appearance,
   activeAccount,
+  accountsSnapshot,
+  onAccountsUpdated,
+  onRefreshAccounts,
   instances,
   selectedInstanceId,
   onSelectInstance,
   renderers,
   downloads,
+  onRefreshDownloads,
   onUpdateSettings,
+  onUpdateAppearance,
   onNavigate,
   onOpenInstaller,
   onPlayInstance,
+  renderModule,
+  onToast,
   launching,
 }: HomeDashboardProps) {
   const [viewState, setViewState] = useState<LauncherViewState>('');
   const [accView, setAccView] = useState<AccSubView>('menu');
   const [activeTab, setActiveTab] = useState<DashTab>('Dashboard');
+  const [goptTab, setGoptTab] = useState<GoptTab>('Game');
+  const [goptExpandedPage, setGoptExpandedPage] = useState<NexoraPageId | null>(null);
+  const [hubSubPage, setHubSubPage] = useState<NexoraPageId | null>(null);
+  const [akunManageOpen, setAkunManageOpen] = useState<boolean>(false);
+  const [statsFullOpen, setStatsFullOpen] = useState<boolean>(false);
+  const [overlayKind, setOverlayKind] = useState<OverlayKind>(null);
+  const [overlaySubPage, setOverlaySubPage] = useState<NexoraPageId | null>(null);
+  const [confirmDeleteUuid, setConfirmDeleteUuid] = useState<string | null>(null);
+
   const [previewVersion, setPreviewVersion] = useState<string>('1.21.4');
   const [ramDraft, setRamDraft] = useState(settings.defaultRamMb);
   const [jvmArgsDraft, setJvmArgsDraft] = useState(settings.extraJvmArgs || '');
@@ -394,16 +539,15 @@ export function HomeDashboard({
   const [manifestLoading, setManifestLoading] = useState<boolean>(false);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
   const [dismissingTaskIds, setDismissingTaskIds] = useState<Set<string>>(new Set());
-  const [hiddenTaskIds, setHiddenTaskIds] = useState<Set<string>>(new Set());
   const [inspectedItems, setInspectedItems] = useState<InspectedArchiveItem[]>([]);
   const [isIntro, setIsIntro] = useState<boolean>(false);
   const introTimerRef = useRef<number | null>(null);
   const lastAnimKeyRef = useRef<string>('');
   const inspectedUrlsRef = useRef<string[]>([]);
 
-  // Account drawer local profile editor state
-  const [displayNameDraft, setDisplayNameDraft] = useState(activeAccount?.username || 'Player');
-  const [customDisplayName, setCustomDisplayName] = useState<string | null>(null);
+  // Account drawer real profile editor state
+  const [displayNameDraft, setDisplayNameDraft] = useState(activeAccount?.username || '');
+  const [profileSaving, setProfileSaving] = useState(false);
   const [skinDataUrl, setSkinDataUrl] = useState<string | null>(() => {
     try {
       return window.localStorage.getItem(SKIN_DATA_STORAGE_KEY);
@@ -413,10 +557,20 @@ export function HomeDashboard({
   });
   const skinCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Add-account modal state
-  const [modalMode, setModalMode] = useState<null | 'choose' | 'offline' | 'external'>(null);
-  const [externalProvider, setExternalProvider] = useState<'Microsoft' | 'Ely.by'>('Microsoft');
+  // Add-account & export/import/gamepad modal state (real Microsoft OAuth, real Offline, real settings JSON)
+  const [modalMode, setModalMode] = useState<
+    null | 'choose' | 'offline' | 'export-acc' | 'import-acc' | 'export-cfg' | 'import-cfg' | 'pad-bind'
+  >(null);
   const [offlineNameInput, setOfflineNameInput] = useState('');
+  const [offlineSubmitting, setOfflineSubmitting] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
+  const [cfgJsonText, setCfgJsonText] = useState('');
+  const [goptNoteDismissed, setGoptNoteDismissed] = useState(false);
+  const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
+  const [padSide, setPadSide] = useState<'game' | 'menu'>('game');
+  const [padMap, setPadMap] = useState<{ game: string[]; menu: string[] }>(() => readGamepadMap());
+  const [editingPadIdx, setEditingPadIdx] = useState<number | null>(null);
+  const [padDraftKey, setPadDraftKey] = useState<string>('');
 
   // Real first-time Xora setup overlay state (driven strictly by actual disk check)
   const [setupHidden, setSetupHidden] = useState<boolean>(true);
@@ -440,10 +594,122 @@ export function HomeDashboard({
   }, []);
 
   useEffect(() => {
-    if (activeAccount?.username) {
-      setDisplayNameDraft(activeAccount.username);
-    }
+    setDisplayNameDraft(activeAccount?.username || '');
   }, [activeAccount?.username]);
+
+  // Synchronize external activePage changes (from sub-views calling onNavigate) into the unified prototype shell
+  useEffect(() => {
+    if (activePage === 'loading' || activePage === 'launch') return;
+    if (activePage === 'home') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setHubSubPage(null);
+      setGoptExpandedPage(null);
+      setAkunManageOpen(false);
+      setStatsFullOpen(false);
+      return;
+    }
+    if (activePage === 'login') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Akun');
+      setAkunManageOpen(true);
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'statistics') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Dashboard');
+      setStatsFullOpen(true);
+      setViewState('dash');
+      return;
+    }
+    if (
+      activePage === 'mods' ||
+      activePage === 'mod-loaders' ||
+      activePage === 'resourcepacks' ||
+      activePage === 'shaders' ||
+      activePage === 'modpacks' ||
+      activePage === 'downloads' ||
+      activePage === 'installer'
+    ) {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Mod & resource pack');
+      setHubSubPage(activePage);
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'renderers') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Perender');
+      setGoptExpandedPage('renderers');
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'settings') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Game');
+      setGoptExpandedPage('settings');
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'controls') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Kontrol');
+      setGoptExpandedPage('controls');
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'runtimes' || activePage === 'java-engine') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Java');
+      setGoptExpandedPage(activePage);
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'logs' || activePage === 'launch-console') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Launcher');
+      setGoptExpandedPage(activePage);
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'about' || activePage === 'architecture' || activePage === 'verification') {
+      setOverlayKind(null);
+      setOverlaySubPage(null);
+      setActiveTab('Game options');
+      setGoptTab('Tentang');
+      setGoptExpandedPage(activePage);
+      setViewState('dash');
+      return;
+    }
+    if (activePage === 'mc-files' || activePage === 'files') {
+      setOverlayKind('fm');
+      setOverlaySubPage(activePage);
+      return;
+    }
+    if (activePage === 'multiplayer') {
+      setOverlayKind('mp');
+      setOverlaySubPage('multiplayer');
+      return;
+    }
+    if (activePage === 'versions' || activePage === 'instances') {
+      setOverlayKind('vl');
+      setOverlaySubPage(activePage);
+    }
+  }, [activePage]);
 
   useEffect(() => {
     const canvas = skinCanvasRef.current;
@@ -525,16 +791,26 @@ export function HomeDashboard({
         setModalMode(null);
         return;
       }
+      if (overlayKind) {
+        setOverlayKind(null);
+        setOverlaySubPage(null);
+        return;
+      }
       if (viewState === 'acc') {
         if (accView !== 'menu') setAccView('menu');
         else setViewState('');
       } else if (viewState === 'ver') setViewState('set');
-      else if (viewState === 'dash') setViewState('set');
-      else if (viewState === 'set') setViewState('');
+      else if (viewState === 'dash') {
+        if (hubSubPage) setHubSubPage(null);
+        else if (akunManageOpen) setAkunManageOpen(false);
+        else if (statsFullOpen) setStatsFullOpen(false);
+        else if (goptExpandedPage) setGoptExpandedPage(null);
+        else setViewState('set');
+      } else if (viewState === 'set') setViewState('');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [accView, modalMode, viewState]);
+  }, [accView, akunManageOpen, goptExpandedPage, hubSubPage, modalMode, overlayKind, statsFullOpen, viewState]);
 
   const selectedInstance = useMemo(
     () => instances.find((i) => i.id === selectedInstanceId) || instances[0] || null,
@@ -560,8 +836,8 @@ export function HomeDashboard({
     ? `Ukuran ± ${estimateSizeMb(previewMatchesInstalled.versionId)} MB`
     : `Ukuran ± ${estimateSizeMb(previewVersion)} MB`;
 
-  const chipUsername = customDisplayName || activeAccount?.username || 'Player';
-  const chipInitial = (chipUsername.trim()[0] || 'P').toUpperCase();
+  const chipUsername = activeAccount?.username || 'Belum Login';
+  const chipInitial = (chipUsername.trim()[0] || 'N').toUpperCase();
 
   const activeDownload = useMemo(
     () => downloads.find((d) => d.status === 'downloading' || d.status === 'queued') || null,
@@ -752,11 +1028,44 @@ export function HomeDashboard({
     e.target.value = '';
   };
 
-  const handleApplyProfile = () => {
-    const clean = displayNameDraft.trim() || 'Player';
-    setCustomDisplayName(clean);
-    showToast('Akun diterapkan');
-    setViewState('');
+  const handleApplyProfile = async () => {
+    if (activeAccount?.accountType === 'MICROSOFT') {
+      showToast('Skin lokal diterapkan · Nama akun Microsoft mengikuti profil Xbox');
+      setViewState('');
+      return;
+    }
+    const name = displayNameDraft.trim();
+    if (!/^\w{3,16}$/.test(name)) {
+      showToast('Pakai 3–16 huruf, angka, atau _');
+      return;
+    }
+    setProfileSaving(true);
+    try {
+      const res = activeAccount
+        ? await fetch(`/api/accounts/offline/${encodeURIComponent(activeAccount.uuid)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: name }),
+          })
+        : await fetch('/api/accounts/offline', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: name }),
+          });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || 'Gagal menyimpan akun offline');
+        return;
+      }
+      if (data?.snapshot) onAccountsUpdated(data.snapshot as AccountsSnapshotResponse);
+      else await onRefreshAccounts();
+      showToast(activeAccount ? 'Nama akun offline diperbarui' : `Akun offline ${name} dibuat`);
+      setViewState('');
+    } catch {
+      showToast('Gagal menghubungi server akun');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handleCreateOfflineAccount = async () => {
@@ -765,49 +1074,93 @@ export function HomeDashboard({
       showToast('Pakai 3–16 huruf, angka, atau _');
       return;
     }
+    setOfflineSubmitting(true);
     try {
       const res = await fetch('/api/accounts/offline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: name }),
       });
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        showToast(err?.error || 'Gagal menambah akun offline');
+        showToast(data?.error || 'Gagal menambah akun offline');
         return;
       }
-      setCustomDisplayName(name);
+      if (data?.snapshot) onAccountsUpdated(data.snapshot as AccountsSnapshotResponse);
+      else await onRefreshAccounts();
       setDisplayNameDraft(name);
       setOfflineNameInput('');
       setModalMode(null);
       showToast(`Akun offline ${name} ditambahkan`);
     } catch {
-      setCustomDisplayName(name);
-      setDisplayNameDraft(name);
-      setModalMode(null);
-      showToast(`Profil ${name} diterapkan`);
+      showToast('Gagal menghubungi server akun');
+    } finally {
+      setOfflineSubmitting(false);
     }
   };
 
-  const handleDismissTask = (taskId: string) => {
+  const handleSwitchAccount = async (uuid: string) => {
+    try {
+      const res = await fetch('/api/accounts/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || 'Gagal mengganti akun');
+        return;
+      }
+      if (data?.snapshot) onAccountsUpdated(data.snapshot as AccountsSnapshotResponse);
+      else await onRefreshAccounts();
+      showToast('Akun aktif diganti');
+    } catch {
+      showToast('Gagal menghubungi server akun');
+    }
+  };
+
+  const handleDeleteAccount = async (uuid: string) => {
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(uuid)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || 'Gagal menghapus akun');
+        return;
+      }
+      if (data?.snapshot) onAccountsUpdated(data.snapshot as AccountsSnapshotResponse);
+      else await onRefreshAccounts();
+      setConfirmDeleteUuid(null);
+      showToast('Akun dihapus');
+    } catch {
+      showToast('Gagal menghubungi server akun');
+    }
+  };
+
+  const handleDismissTask = async (taskId: string) => {
     setDismissingTaskIds((prev) => {
       const next = new Set(prev);
       next.add(taskId);
       return next;
     });
-    window.setTimeout(() => {
-      setHiddenTaskIds((prev) => {
-        const next = new Set(prev);
-        next.add(taskId);
-        return next;
-      });
+    try {
+      const res = await fetch(`/api/downloads/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        showToast(err?.error || 'Gagal menghapus tugas unduhan');
+        return;
+      }
+      await onRefreshDownloads();
+    } catch {
+      showToast('Gagal menghubungi server unduhan');
+    } finally {
       setDismissingTaskIds((prev) => {
         const next = new Set(prev);
         next.delete(taskId);
         return next;
       });
-      fetch(`/api/downloads/${encodeURIComponent(taskId)}`, { method: 'DELETE' }).catch(() => {});
-    }, 240);
+    }
   };
 
   const handleInspectArchive = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -840,7 +1193,10 @@ export function HomeDashboard({
   };
 
   const isExpandedCapsule = viewState === 'set' || viewState === 'ver';
-  const visibleTasks = downloads.filter((d) => !hiddenTaskIds.has(d.id));
+  const visibleTasks = downloads;
+  const savedAccounts: AccountView[] = accountsSnapshot
+    ? [...accountsSnapshot.microsoftAccounts, ...accountsSnapshot.offlineAccounts]
+    : [];
   const shouldAnimatePanel =
     (viewState === 'set' || viewState === 'ver' || viewState === 'dash') &&
     lastAnimKeyRef.current !== viewState;
@@ -875,6 +1231,7 @@ export function HomeDashboard({
       <main
         className={`xora-stage ${isIntro ? 'is-intro' : ''}`}
         data-state={viewState}
+        data-overlay={overlayKind ? 'true' : undefined}
         data-anim={shouldAnimatePanel || viewState === 'set' || viewState === 'ver' || viewState === 'dash' ? 'true' : 'false'}
         aria-label="Nexora Launcher V3 Dashboard"
       >
@@ -928,20 +1285,31 @@ export function HomeDashboard({
           </div>
 
           {accView === 'menu' && (
-            <div className="flex flex-col gap-2 flex-1">
+            <div className="flex flex-col gap-2 flex-1 overflow-y-auto xora-scroll">
               <button
                 type="button"
                 onClick={() => setAccView('char')}
-                className="xora-acc-item xora-btn flex-none py-4 text-sm"
+                className="xora-acc-item xora-acc-menu-btn"
               >
-                Karakter
+                <span className="xora-acc-menu-ic" aria-hidden="true">
+                  <UserRound className="w-4 h-4" />
+                </span>
+                <span>Karakter</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAccView('task')}
-                className="xora-acc-item xora-btn flex-none py-4 text-sm"
+                className="xora-acc-item xora-acc-menu-btn"
               >
-                Menu tugas{visibleTasks.length > 0 ? ` (${visibleTasks.length})` : ''}
+                <span className="xora-acc-menu-ic" aria-hidden="true">
+                  <ListChecks className="w-4 h-4" />
+                </span>
+                <span className="flex-1 truncate">Menu tugas</span>
+                {visibleTasks.length > 0 && (
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/15">
+                    {visibleTasks.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -949,9 +1317,12 @@ export function HomeDashboard({
                   setViewState('');
                   onNavigate('mc-files');
                 }}
-                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+                className="xora-acc-item xora-acc-menu-btn"
               >
-                File Manager
+                <span className="xora-acc-menu-ic" aria-hidden="true">
+                  <FolderOpen className="w-4 h-4" />
+                </span>
+                <span>File Manager</span>
               </button>
               <button
                 type="button"
@@ -959,9 +1330,12 @@ export function HomeDashboard({
                   setViewState('');
                   onNavigate('multiplayer');
                 }}
-                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+                className="xora-acc-item xora-acc-menu-btn"
               >
-                Multiplayer
+                <span className="xora-acc-menu-ic" aria-hidden="true">
+                  <Globe className="w-4 h-4" />
+                </span>
+                <span>Multiplayer</span>
               </button>
               <button
                 type="button"
@@ -969,19 +1343,12 @@ export function HomeDashboard({
                   setViewState('');
                   onNavigate('versions');
                 }}
-                className="xora-acc-item xora-btn flex-none py-3 text-xs"
+                className="xora-acc-item xora-acc-menu-btn"
               >
-                Daftar Versi
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewState('');
-                  onNavigate('login');
-                }}
-                className="xora-acc-item xora-btn flex-none py-3 text-xs text-amber-200 mt-auto"
-              >
-                Kelola Akun Resmi →
+                <span className="xora-acc-menu-ic" aria-hidden="true">
+                  <Layers className="w-4 h-4" />
+                </span>
+                <span>Daftar versi</span>
               </button>
             </div>
           )}
@@ -995,14 +1362,20 @@ export function HomeDashboard({
                 className="xora-skin-canvas"
                 aria-label="Pratinjau skin karakter"
               />
-              <label className="block text-xs text-zinc-200">
-                Nama pengguna
+              <label className="block text-xs text-white">
+                {activeAccount?.accountType === 'MICROSOFT'
+                  ? 'Nama akun Microsoft (hanya-baca)'
+                  : activeAccount
+                    ? 'Nama pengguna Offline'
+                    : 'Buat akun Offline baru'}
                 <input
                   type="text"
                   maxLength={16}
                   value={displayNameDraft}
+                  disabled={activeAccount?.accountType === 'MICROSOFT'}
+                  placeholder="3–16 karakter"
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="block w-full mt-1 px-3 py-2 rounded-xl border border-white/40 bg-black/35 text-sm text-white"
+                  className="block w-full mt-1 px-3 py-2 rounded-xl border border-white/40 bg-black/35 text-sm text-white disabled:opacity-60"
                 />
               </label>
               <div className="flex gap-2.5">
@@ -1017,10 +1390,11 @@ export function HomeDashboard({
                 </label>
                 <button
                   type="button"
-                  onClick={handleApplyProfile}
-                  className="xora-btn xora-btn-primary"
+                  disabled={profileSaving}
+                  onClick={() => void handleApplyProfile()}
+                  className="xora-btn xora-btn-primary disabled:opacity-50"
                 >
-                  Apply
+                  {profileSaving ? 'Menyimpan...' : 'Apply'}
                 </button>
               </div>
               <button
@@ -1036,7 +1410,7 @@ export function HomeDashboard({
           {accView === 'task' && (
             <div className="flex flex-col gap-2.5 flex-1 min-h-0 overflow-y-auto xora-scroll">
               {visibleTasks.length === 0 ? (
-                <p className="xora-acc-item text-xs text-zinc-200/85 px-1">
+                <p className="xora-acc-item text-xs text-white/85 px-1">
                   Belum ada unduhan. Tekan Play untuk mulai.
                 </p>
               ) : (
@@ -1063,7 +1437,7 @@ export function HomeDashboard({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <div className="text-[11px] text-zinc-200/80 tabular-nums">
+                      <div className="text-[11px] text-white/80 tabular-nums">
                         {task.status === 'completed'
                           ? 'Unduhan selesai'
                           : task.status === 'failed'
@@ -1188,7 +1562,7 @@ export function HomeDashboard({
                         onClick={() => setVersionFilter(f.id)}
                         className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-[#e85d00] border-[#ffd27a]/65 text-white'
+                            ? 'bg-[var(--nx-accent)] border-[#ffd27a]/65 text-white'
                             : 'bg-white/10 border-white/15 text-white/85 hover:bg-white/20'
                         }`}
                       >
@@ -1281,7 +1655,10 @@ export function HomeDashboard({
                     <button
                       key={tab}
                       type="button"
-                      onClick={() => handleMenuSelect(tab)}
+                      onClick={() => {
+                        if (tab === 'Akun') void onRefreshAccounts();
+                        handleMenuSelect(tab);
+                      }}
                       style={{ animationDelay: `${0.08 + idx * 0.06}s` }}
                       className={`xora-menu-btn cursor-pointer ${isActive ? 'is-active' : ''}`}
                     >
@@ -1295,55 +1672,6 @@ export function HomeDashboard({
                     </button>
                   );
                 })}
-
-                <div className="mt-auto pt-3 border-t border-white/20 space-y-2">
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('mc-files')}
-                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      File Manager
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('multiplayer')}
-                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      Multiplayer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('statistics')}
-                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      Statistik
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('about')}
-                      className="h-8 rounded-xl bg-white/12 hover:bg-white/22 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      Tentang
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handlePlay()}
-                    className="w-full h-11 rounded-2xl bg-[var(--nx-accent)] hover:brightness-110 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                    {previewMatchesInstalled ? `Main ${previewMatchesInstalled.versionId}` : `Pasang ${previewVersion}`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('versions')}
-                    className="w-full h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Library className="w-3.5 h-3.5" aria-hidden="true" />
-                    Semua 16 Menu &amp; Versi
-                  </button>
-                </div>
               </>
             )}
           </nav>
@@ -1360,623 +1688,1741 @@ export function HomeDashboard({
           <Settings className="w-6 h-6" aria-hidden="true" />
         </button>
 
-        {/* Right-side Dashboard Workspace */}
+        {/* Right-side Frosted-Glass Prototype Workspace */}
         <section className="xora-dash xora-morph" aria-label={activeTab}>
           {activeTab === 'Dashboard' && (
-            <div className="h-full grid grid-cols-1 md:grid-cols-[1.25fr_1fr] md:grid-rows-[1fr_1.15fr] gap-4">
-              {/* Today */}
-              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="font-display text-[17px] font-bold text-white">Today</h2>
-                  <span className="text-xs text-white/75 tabular-nums">
-                    {stats.todayEventsCount} aktivitas tercatat
-                  </span>
-                </div>
-
-                <div className="flex items-end gap-2.5 h-28 my-2" aria-label="Grafik aktivitas hari ini">
-                  {stats.barHeights.map((pct, i) => (
-                    <div key={stats.barLabels[i]} className="flex-1 h-full flex flex-col justify-end items-center gap-1.5">
-                      <div
-                        className="xora-bar-fill w-full rounded-t-[5px] bg-[#ffb000] transition-all duration-300"
-                        style={{ height: `${pct}%`, opacity: pct <= 14 ? 0.35 : 0.96, animationDelay: `${0.7 + i * 0.06}s` }}
-                      />
-                      <span className="text-[10px] font-mono text-white/70 tabular-nums whitespace-nowrap">
-                        {stats.barLabels[i]}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <p className="text-xs text-white/90 tabular-nums">
-                  {stats.todaySeconds > 0
-                    ? `${formatDuration(stats.todaySeconds)} dimainkan`
-                    : 'Belum ada sesi hari ini · Tekan Play untuk mulai'}
-                </p>
-              </div>
-
-              {/* This month */}
-              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
-                <h2 className="font-display text-[17px] font-bold text-white mb-2">This month</h2>
-                <div className="flex-1 flex flex-col justify-center text-sm">
-                  <div className="flex justify-between items-center py-2 border-b border-white/20">
-                    <span className="text-white/85">Total main</span>
-                    <b className="font-mono tabular-nums text-white">{formatDuration(stats.monthSeconds)}</b>
-                  </div>
-                  <div className="flex justify-between items-center py-2 border-b border-white/20">
-                    <span className="text-white/85">Sesi</span>
-                    <b className="font-mono tabular-nums text-white">{stats.monthSessionsCount}</b>
-                  </div>
-                  <div className="flex justify-between items-center py-2 border-b border-white/20">
-                    <span className="text-white/85">Hari aktif</span>
-                    <b className="font-mono tabular-nums text-white">{stats.activeDays}</b>
-                  </div>
-                  <div className="flex justify-between items-center py-2">
-                    <span className="text-white/85">Terlama</span>
-                    <b className="font-mono tabular-nums text-white">
-                      {formatDuration(stats.longestSeconds)}
-                    </b>
-                  </div>
-                </div>
-              </div>
-
-              {/* Statistik */}
-              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
-                <div className="flex items-baseline justify-between gap-2 mb-2">
-                  <h2 className="font-display text-[17px] font-bold text-white">Statistik</h2>
-                  <span className="text-xs text-white/75">7 hari terakhir</span>
-                </div>
-                <div className="flex-1 min-h-0 flex items-center">
-                  <svg viewBox="0 0 300 150" className="w-full h-full max-h-[168px]" preserveAspectRatio="none">
-                    <line x1="10" y1="124" x2="290" y2="124" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                    <line x1="10" y1="75" x2="290" y2="75" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
-                    <line x1="10" y1="26" x2="290" y2="26" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
-                    <polyline
-                      className="xora-line-draw"
-                      pathLength={1}
-                      fill="none"
-                      stroke="#ffb000"
-                      strokeWidth="5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      points={stats.polyline}
-                    />
-                    {stats.plotDots.map((pt, idx) => (
-                      <g key={idx}>
-                        <circle cx={pt.x} cy={pt.y} r="4.5" fill="#131318" stroke="#ffb000" strokeWidth="2.5" />
-                        <text
-                          x={pt.x}
-                          y="143"
-                          textAnchor="middle"
-                          fill="rgba(255,255,255,0.72)"
-                          fontSize="10"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          {pt.label}
-                        </text>
-                      </g>
-                    ))}
-                  </svg>
-                </div>
-              </div>
-
-              {/* Most played */}
-              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
-                <div className="flex items-baseline justify-between gap-2 mb-2">
-                  <h2 className="font-display text-[17px] font-bold text-white">Most played</h2>
+            statsFullOpen ? (
+              <div className="h-full xora-glass-card rounded-[24px] flex flex-col min-h-0 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-white/15 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onNavigate('installer')}
-                    className="text-xs font-semibold text-[#ffd27a] hover:underline cursor-pointer whitespace-nowrap"
+                    onClick={() => setStatsFullOpen(false)}
+                    className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    + Install
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Kembali ke Dashboard
                   </button>
+                  <span className="text-xs font-semibold text-white/75">Statistik Lengkap</span>
                 </div>
-                {stats.topVersions.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-start justify-center gap-2 text-xs text-white/85">
-                    <p>Belum ada instance Minecraft terpasang.</p>
+                <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
+                  {renderModule('statistics')}
+                </div>
+              </div>
+            ) : (
+              <div className="h-full grid grid-cols-1 md:grid-cols-[1.25fr_1fr] md:grid-rows-[1fr_1.15fr] gap-4">
+                {/* Today */}
+                <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h2 className="font-display text-[17px] font-bold text-white">Today</h2>
+                    <span className="text-xs text-white/75 tabular-nums">
+                      {stats.todayEventsCount} aktivitas tercatat
+                    </span>
+                  </div>
+
+                  <div className="flex items-end gap-2.5 h-28 my-2" aria-label="Grafik aktivitas hari ini">
+                    {stats.barHeights.map((pct, i) => (
+                      <div key={stats.barLabels[i]} className="flex-1 h-full flex flex-col justify-end items-center gap-1.5">
+                        <div
+                          className="xora-bar-fill w-full rounded-t-[5px] bg-[#ffb000] transition-all duration-300"
+                          style={{ height: `${pct}%`, opacity: pct <= 14 ? 0.35 : 0.96, animationDelay: `${0.7 + i * 0.06}s` }}
+                        />
+                        <span className="text-[10px] font-mono text-white/70 tabular-nums whitespace-nowrap">
+                          {stats.barLabels[i]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p className="text-xs text-white/90 tabular-nums">
+                    {stats.todaySeconds > 0
+                      ? `${formatDuration(stats.todaySeconds)} dimainkan`
+                      : 'Belum ada sesi hari ini · Tekan Play untuk mulai'}
+                  </p>
+                </div>
+
+                {/* This month */}
+                <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
+                  <h2 className="font-display text-[17px] font-bold text-white mb-2">This month</h2>
+                  <div className="flex-1 flex flex-col justify-center text-sm">
+                    <div className="flex justify-between items-center py-2 border-b border-white/20">
+                      <span className="text-white/85">Total main</span>
+                      <b className="font-mono tabular-nums text-white">{formatDuration(stats.monthSeconds)}</b>
+                    </div>
+                    <div className="flex justify-between items-center py-2 border-b border-white/20">
+                      <span className="text-white/85">Sesi</span>
+                      <b className="font-mono tabular-nums text-white">{stats.monthSessionsCount}</b>
+                    </div>
+                    <div className="flex justify-between items-center py-2 border-b border-white/20">
+                      <span className="text-white/85">Hari aktif</span>
+                      <b className="font-mono tabular-nums text-white">{stats.activeDays}</b>
+                    </div>
+                    <div className="flex justify-between items-center py-2">
+                      <span className="text-white/85">Terlama</span>
+                      <b className="font-mono tabular-nums text-white">
+                        {formatDuration(stats.longestSeconds)}
+                      </b>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Statistik */}
+                <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
+                  <div className="flex items-baseline justify-between gap-2 mb-2">
+                    <h2 className="font-display text-[17px] font-bold text-white">Statistik</h2>
+                    <button
+                      type="button"
+                      onClick={() => setStatsFullOpen(true)}
+                      className="text-xs font-semibold text-[#ffd27a] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Lihat detail →
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 flex items-center">
+                    <svg viewBox="0 0 300 150" className="w-full h-full max-h-[168px]" preserveAspectRatio="none">
+                      <line x1="10" y1="124" x2="290" y2="124" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                      <line x1="10" y1="75" x2="290" y2="75" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
+                      <line x1="10" y1="26" x2="290" y2="26" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
+                      <polyline
+                        className="xora-line-draw"
+                        pathLength={1}
+                        fill="none"
+                        stroke="#ffb000"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={stats.polyline}
+                      />
+                      {stats.plotDots.map((pt, idx) => (
+                        <g key={idx}>
+                          <circle cx={pt.x} cy={pt.y} r="4.5" fill="#131318" stroke="#ffb000" strokeWidth="2.5" />
+                          <text
+                            x={pt.x}
+                            y="143"
+                            textAnchor="middle"
+                            fill="rgba(255,255,255,0.72)"
+                            fontSize="10"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {pt.label}
+                          </text>
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                </div>
+
+                {/* Most played */}
+                <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
+                  <div className="flex items-baseline justify-between gap-2 mb-2">
+                    <h2 className="font-display text-[17px] font-bold text-white">Most played</h2>
                     <button
                       type="button"
                       onClick={() => onNavigate('installer')}
-                      className="px-3.5 py-2 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-white font-bold cursor-pointer"
+                      className="text-xs font-semibold text-[#ffd27a] hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      Pasang Versi Pertama
+                      + Install
                     </button>
                   </div>
-                ) : (
-                  <div className="flex-1 flex flex-col justify-center">
-                    {stats.topVersions.map((item) => (
+                  {stats.topVersions.length === 0 ? (
+                    <div className="flex-1 flex flex-col items-start justify-center gap-2 text-xs text-white/85">
+                      <p>Belum ada instance Minecraft terpasang.</p>
                       <button
-                        key={item.version}
                         type="button"
-                        onClick={() => handleSelectClassicVersion(item.version)}
-                        className="w-full flex justify-between items-center py-2.5 px-2 -mx-2 rounded-lg border-b border-white/20 last:border-b-0 hover:bg-white/10 transition-colors cursor-pointer text-sm"
+                        onClick={() => onNavigate('installer')}
+                        className="px-3.5 py-2 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-white font-bold cursor-pointer"
                       >
-                        <span className="font-semibold text-white tabular-nums">
-                          {item.version}
-                          {item.loader ? (
-                            <span className="text-xs text-white/70 ml-1.5 font-normal">
-                              {item.loader}
-                            </span>
-                          ) : null}
-                        </span>
-                        <b className="font-mono text-xs tabular-nums text-[#ffb000]">
-                          {item.launches > 0 ? `${item.launches} sesi` : 'Terpasang'}
-                        </b>
+                        Pasang Versi Pertama
                       </button>
-                    ))}
+                    </div>
+                  ) : (
+                    <div className="flex-1 flex flex-col justify-center">
+                      {stats.topVersions.map((item) => (
+                        <button
+                          key={item.version}
+                          type="button"
+                          onClick={() => handleSelectClassicVersion(item.version)}
+                          className="w-full flex justify-between items-center py-2.5 px-2 -mx-2 rounded-lg border-b border-white/20 last:border-b-0 hover:bg-white/10 transition-colors cursor-pointer text-sm"
+                        >
+                          <span className="font-semibold text-white tabular-nums">
+                            {item.version}
+                            {item.loader ? (
+                              <span className="text-xs text-white/70 ml-1.5 font-normal">
+                                {item.loader}
+                              </span>
+                            ) : null}
+                          </span>
+                          <b className="font-mono text-xs tabular-nums text-[#ffb000]">
+                            {item.launches > 0 ? `${item.launches} sesi` : 'Terpasang'}
+                          </b>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          )}
+
+          {activeTab === 'Game options' && (
+            <div className="xora-gopt">
+              <div className="xora-gr xora-glass-card" role="tablist" aria-label="Kategori Game Options">
+                {GOPT_TABS.map((gt) => {
+                  const Icon = gt.icon;
+                  const active = goptTab === gt.id;
+                  return (
+                    <button
+                      key={gt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setGoptTab(gt.id);
+                        setGoptExpandedPage(null);
+                      }}
+                      className={`xora-gr-btn ${active ? 'is-active' : ''}`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span className="truncate max-w-full">{gt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="xora-gc xora-glass-card xora-scroll">
+                {!goptExpandedPage && !goptNoteDismissed && (
+                  <div className="xora-note shrink-0">
+                    <span className="flex-1">
+                      Pengaturan bisa diekspor atau diimpor di tab Launcher.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setGoptNoteDismissed(true)}
+                      aria-label="Tutup info"
+                      className="w-6 h-6 rounded-full hover:bg-black/20 inline-flex items-center justify-center text-white cursor-pointer shrink-0"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+                {goptExpandedPage ? (
+                  <div className="flex flex-col flex-1 min-h-0 -m-4">
+                    <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/15 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setGoptExpandedPage(null)}
+                        className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                        Kembali
+                      </button>
+                      <div className="flex items-center gap-1.5 overflow-x-auto">
+                        {goptTab === 'Java' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('runtimes')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'runtimes' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Runtimes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('java-engine')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'java-engine' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Java Engine
+                            </button>
+                          </>
+                        )}
+                        {goptTab === 'Launcher' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('logs')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'logs' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Logs &amp; Crash
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('launch-console')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'launch-console' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Launch Console
+                            </button>
+                          </>
+                        )}
+                        {goptTab === 'Tentang' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('about')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'about' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Tentang
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('architecture')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'architecture' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Arsitektur
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('verification')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${goptExpandedPage === 'verification' ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/10 text-white/75'}`}
+                            >
+                              Verifikasi
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
+                      {renderModule(goptExpandedPage)}
+                    </div>
+                  </div>
+                ) : goptTab === 'Perender' ? (
+                  <div className="flex flex-col gap-2">
+                    {(() => {
+                      const activeRenderer = rendererList.find((ev) => ev.spec.id === settings.defaultRendererId);
+                      const isOpen = !!openAccordions.renderer;
+                      const currentResIdx = RESOLUTION_PRESETS.findIndex(
+                        (r) => r.w === settings.resolutionWidth && r.h === settings.resolutionHeight,
+                      );
+                      const stepResolution = (dir: -1 | 1) => {
+                        const baseIdx = currentResIdx >= 0 ? currentResIdx : 0;
+                        const nextIdx = Math.max(0, Math.min(RESOLUTION_PRESETS.length - 1, baseIdx + dir));
+                        const preset = RESOLUTION_PRESETS[nextIdx];
+                        if (preset) {
+                          void onUpdateSettings({ resolutionWidth: preset.w, resolutionHeight: preset.h });
+                        }
+                      };
+                      return (
+                        <>
+                          <div className="xora-ac">
+                            <div className="xora-ac-head">
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                onClick={() => setOpenAccordions((prev) => ({ ...prev, renderer: !prev.renderer }))}
+                                className="xora-ac-toggle"
+                              >
+                                <b className="block text-[13px] font-bold text-white">Perender global</b>
+                                <small className="block text-[11px] text-white/75">
+                                  Lapisan penerjemah agar game lancar di perangkat mobile
+                                </small>
+                                <small className="block text-[11px] font-semibold text-[#ffd27a] mt-0.5">
+                                  Dipilih: {activeRenderer?.spec.displayName || settings.defaultRendererId}
+                                </small>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Buka atau tutup Perender global"
+                                onClick={() => setOpenAccordions((prev) => ({ ...prev, renderer: !prev.renderer }))}
+                                className="w-8 h-8 rounded-lg hover:bg-white/15 inline-flex items-center justify-center text-white text-sm cursor-pointer shrink-0"
+                              >
+                                {isOpen ? '▴' : '▾'}
+                              </button>
+                            </div>
+                            {isOpen && (
+                              <div className="xora-ac-list" role="radiogroup" aria-label="Perender global">
+                                {rendererList.map((ev) => {
+                                  const isSelected = settings.defaultRendererId === ev.spec.id;
+                                  return (
+                                    <button
+                                      key={ev.spec.id}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={isSelected}
+                                      onClick={() => {
+                                        void onUpdateSettings({ defaultRendererId: ev.spec.id });
+                                        showToast(`Renderer ${ev.spec.displayName} dipilih`);
+                                      }}
+                                      className="xora-rb"
+                                    >
+                                      <i className="xora-rb-dot" aria-hidden="true" />
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate">{ev.spec.displayName}</span>
+                                        <small className="block text-[11px] font-normal text-white/70 truncate">
+                                          {ev.spec.description} · {ev.compatibilityStatus}
+                                        </small>
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="xora-st">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Resolusi landscape</b>
+                              <small className="block text-[11px] text-white/75">
+                                Rendah lebih lancar, tinggi lebih tajam
+                              </small>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mt-2">
+                                {RESOLUTION_PRESETS.map((res) => {
+                                  const active =
+                                    settings.resolutionWidth === res.w && settings.resolutionHeight === res.h;
+                                  return (
+                                    <button
+                                      key={res.label}
+                                      type="button"
+                                      onClick={() =>
+                                        void onUpdateSettings({ resolutionWidth: res.w, resolutionHeight: res.h })
+                                      }
+                                      className={`h-8 px-2 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer border transition-colors whitespace-nowrap ${
+                                        active
+                                          ? 'bg-[var(--nx-accent)] border-[#ffd27a]/65 text-white'
+                                          : 'bg-black/25 border-white/15 text-white/85 hover:bg-white/15'
+                                      }`}
+                                    >
+                                      {res.w}×{res.h}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => stepResolution(-1)}
+                                disabled={currentResIdx === 0}
+                                aria-label="Turunkan resolusi"
+                                className="xora-step-btn disabled:opacity-40"
+                              >
+                                ‹
+                              </button>
+                              <b className="text-[11px] font-mono text-white tabular-nums whitespace-nowrap">
+                                {settings.resolutionWidth}×{settings.resolutionHeight}
+                              </b>
+                              <button
+                                type="button"
+                                onClick={() => stepResolution(1)}
+                                disabled={currentResIdx === RESOLUTION_PRESETS.length - 1}
+                                aria-label="Naikkan resolusi"
+                                className="xora-step-btn disabled:opacity-40"
+                              >
+                                ›
+                              </button>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={settings.fullscreenOnLaunch}
+                            onClick={() => void onUpdateSettings({ fullscreenOnLaunch: !settings.fullscreenOnLaunch })}
+                            className="xora-st cursor-pointer w-full"
+                          >
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Layar penuh game</b>
+                              <small className="block text-[11px] text-white/75">
+                                Abaikan area aman seperti notch dan punch-hole
+                              </small>
+                            </span>
+                            <i className="xora-sw-track" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={settings.hideLauncherDuringGame}
+                            onClick={() =>
+                              void onUpdateSettings({ hideLauncherDuringGame: !settings.hideLauncherDuringGame })
+                            }
+                            className="xora-st cursor-pointer w-full"
+                          >
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Sembunyikan launcher saat main</b>
+                              <small className="block text-[11px] text-white/75">
+                                Tutup sementara antarmuka ketika game berjalan
+                              </small>
+                            </span>
+                            <i className="xora-sw-track" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={settings.keepProcessAliveOnReturn}
+                            onClick={() =>
+                              void onUpdateSettings({ keepProcessAliveOnReturn: !settings.keepProcessAliveOnReturn })
+                            }
+                            className="xora-st cursor-pointer w-full"
+                          >
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Pertahankan proses JVM</b>
+                              <small className="block text-[11px] text-white/75">
+                                Jaga proses game tetap hidup saat kembali ke launcher
+                              </small>
+                            </span>
+                            <i className="xora-sw-track" aria-hidden="true" />
+                          </button>
+
+                          <div className="xora-st w-full">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Kelola renderer lengkap</b>
+                              <small className="block text-[11px] text-white/75">
+                                Inspeksi kompatibilitas GPU, Vulkan, dan driver perangkat
+                              </small>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('renderers')}
+                              className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                            >
+                              Buka
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                ) : goptTab === 'Game' ? (
+                  <div className="flex flex-col gap-2">
+                    {(() => {
+                      const isRtOpen = !!openAccordions.runtime;
+                      const activeRtLabel =
+                        JAVA_RUNTIME_META.find((r) => r.id === settings.defaultRuntimeId)?.name ||
+                        settings.defaultRuntimeId;
+                      const ramPct = Math.min(100, Math.round((ramDraft / Math.max(256, maxRam)) * 100));
+                      const stepRam = (delta: number) => {
+                        const next = Math.max(256, Math.min(maxRam, ramDraft + delta));
+                        setRamDraft(next);
+                        void onUpdateSettings({ defaultRamMb: next });
+                      };
+                      return (
+                        <>
+                          <div className="xora-ac">
+                            <div className="xora-ac-head">
+                              <button
+                                type="button"
+                                aria-expanded={isRtOpen}
+                                onClick={() => setOpenAccordions((prev) => ({ ...prev, runtime: !prev.runtime }))}
+                                className="xora-ac-toggle"
+                              >
+                                <b className="block text-[13px] font-bold text-white">Runtime Java</b>
+                                <small className="block text-[11px] text-white/75">
+                                  Lingkungan Java bawaan yang dipakai
+                                </small>
+                                <small className="block text-[11px] font-semibold text-[#ffd27a] mt-0.5">
+                                  Dipilih: {activeRtLabel}
+                                </small>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Buka atau tutup Runtime Java"
+                                onClick={() => setOpenAccordions((prev) => ({ ...prev, runtime: !prev.runtime }))}
+                                className="w-8 h-8 rounded-lg hover:bg-white/15 inline-flex items-center justify-center text-white text-sm cursor-pointer shrink-0"
+                              >
+                                {isRtOpen ? '▴' : '▾'}
+                              </button>
+                            </div>
+                            {isRtOpen && (
+                              <div className="xora-ac-list" role="radiogroup" aria-label="Runtime Java">
+                                {RUNTIME_OPTIONS.map((rt) => {
+                                  const isSelected = settings.defaultRuntimeId === rt.id;
+                                  return (
+                                    <button
+                                      key={rt.id}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={isSelected}
+                                      onClick={() => {
+                                        void onUpdateSettings({ defaultRuntimeId: rt.id });
+                                        showToast(`Runtime ${rt.id} dipilih`);
+                                      }}
+                                      className="xora-rb"
+                                    >
+                                      <i className="xora-rb-dot" aria-hidden="true" />
+                                      <span className="truncate">{rt.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={settings.allowExperimentalJava25}
+                            onClick={() =>
+                              void onUpdateSettings({
+                                allowExperimentalJava25: !settings.allowExperimentalJava25,
+                              })
+                            }
+                            className="xora-st cursor-pointer w-full"
+                          >
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Izinkan Java 25 eksperimental</b>
+                              <small className="block text-[11px] text-white/75">
+                                Aktifkan untuk pengujian snapshot terbaru
+                              </small>
+                            </span>
+                            <i className="xora-sw-track" aria-hidden="true" />
+                          </button>
+
+                          <div className="xora-st">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Alokasi RAM</b>
+                              <small className="block text-[11px] text-white/75">
+                                Penggunaan RAM untuk Minecraft ({settings.deviceAbi})
+                              </small>
+                              <input
+                                type="range"
+                                min={256}
+                                max={maxRam}
+                                step={128}
+                                value={Math.min(ramDraft, maxRam)}
+                                onChange={(e) => setRamDraft(Number(e.target.value))}
+                                onMouseUp={() => void onUpdateSettings({ defaultRamMb: ramDraft })}
+                                onTouchEnd={() => void onUpdateSettings({ defaultRamMb: ramDraft })}
+                                onBlur={() => void onUpdateSettings({ defaultRamMb: ramDraft })}
+                                className="w-full accent-[#ff6500] cursor-pointer mt-1.5"
+                                aria-label="Alokasi RAM"
+                              />
+                              <div className="xora-mem" title={`${ramDraft} MB`}>
+                                <div className="xora-mem-alloc" style={{ width: `${ramPct}%` }} />
+                                <div
+                                  className="xora-mem-head"
+                                  style={{ width: `${Math.max(0, 100 - ramPct)}%`, opacity: 0.28 }}
+                                />
+                              </div>
+                              <small className="block text-[11px] text-white/75 tabular-nums">
+                                Dialokasikan {ramDraft} / {maxRam} MB ({settings.deviceAbi})
+                              </small>
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => stepRam(-128)}
+                                aria-label="Kurangi RAM"
+                                className="xora-step-btn"
+                              >
+                                ‹
+                              </button>
+                              <b className="text-xs font-mono text-[#ffd27a] tabular-nums whitespace-nowrap min-w-[56px] text-center">
+                                {ramDraft} MB
+                              </b>
+                              <button
+                                type="button"
+                                onClick={() => stepRam(128)}
+                                aria-label="Tambah RAM"
+                                className="xora-step-btn"
+                              >
+                                ›
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="xora-st w-full">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Unduhan paralel</b>
+                              <small className="block text-[11px] text-white/75">
+                                Jumlah koneksi unduhan simultan
+                              </small>
+                            </span>
+                            <select
+                              value={settings.downloadConcurrency}
+                              onChange={(e) =>
+                                void onUpdateSettings({ downloadConcurrency: Number(e.target.value) })
+                              }
+                              aria-label="Unduhan paralel"
+                              className="h-9 px-3 rounded-xl bg-white/15 border border-white/25 text-xs font-bold text-white font-mono cursor-pointer"
+                            >
+                              {[1, 2, 4, 6, 8].map((n) => (
+                                <option key={n} value={n} className="bg-[#1b1b22] text-white">
+                                  {n}x
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="xora-st w-full">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Argumen JVM</b>
+                              <small className="block text-[11px] text-white/75">
+                                Argumen tambahan saat memulai JVM. Salah isi bisa membuat game crash
+                              </small>
+                              <div className="flex gap-2 mt-2">
+                                <input
+                                  id="xora-jvm-args"
+                                  type="text"
+                                  value={jvmArgsDraft}
+                                  onChange={(e) => setJvmArgsDraft(e.target.value)}
+                                  placeholder="Biarkan kosong untuk mengabaikan"
+                                  aria-label="Argumen JVM"
+                                  className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-black/35 border border-white/20 text-xs font-mono text-white placeholder:text-white/45"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onUpdateSettings({ extraJvmArgs: jvmArgsDraft.trim() });
+                                    showToast('Argumen JVM disimpan');
+                                  }}
+                                  className="h-9 px-3.5 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white cursor-pointer shrink-0"
+                                >
+                                  Simpan
+                                </button>
+                              </div>
+                            </span>
+                          </div>
+
+                          <div className="xora-st w-full">
+                            <span className="flex-1 min-w-0">
+                              <b className="block text-[13px] font-bold text-white">Pengaturan lengkap</b>
+                              <small className="block text-[11px] text-white/75">
+                                Buka seluruh opsi lanjutan launcher dan instance
+                              </small>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setGoptExpandedPage('settings')}
+                              className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                            >
+                              Buka
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                ) : goptTab === 'Kontrol' ? (
+                  <div className="flex-1 min-h-0 overflow-y-auto nx-module-scope">
+                    {renderModule('controls')}
+                  </div>
+                ) : goptTab === 'Gamepad' ? (
+                  <div className="flex flex-col gap-2">
+                    <div className="xora-chips" role="group" aria-label="Mode pemetaan gamepad">
+                      {(
+                        [
+                          { key: 'game', label: 'Dalam game' },
+                          { key: 'menu', label: 'Dalam menu' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = padSide === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setPadSide(opt.key)}
+                            className={active ? 'is-on' : ''}
+                          >
+                            {active ? '✓ ' : ''}
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {PAD_KEYS.map((keyName, idx) => {
+                      const bound = padMap[padSide][idx] || '';
+                      return (
+                        <div key={keyName} className="xora-st">
+                          <PadKeyBadge name={keyName} />
+                          <span className="flex-1 min-w-0 text-xs text-white/90">
+                            {bound ? (
+                              <>
+                                Tombol:<span className="xora-pad-mark">{bound}</span>
+                              </>
+                            ) : (
+                              'Tidak ada tombol yang diatur'
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Kembalikan tombol ${keyName}`}
+                            onClick={() => {
+                              const next = {
+                                game: [...padMap.game],
+                                menu: [...padMap.menu],
+                              };
+                              next[padSide][idx] = DEFAULT_PAD_MAP[padSide][idx];
+                              setPadMap(next);
+                              saveGamepadMap(next);
+                              showToast(`Tombol ${keyName} dikembalikan`);
+                            }}
+                            className="w-8 h-8 rounded-lg bg-white/12 hover:bg-white/22 text-white text-sm font-bold inline-flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            ↺
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Ubah tombol ${keyName}`}
+                            onClick={() => {
+                              setEditingPadIdx(idx);
+                              setPadDraftKey(bound);
+                              setModalMode('pad-bind');
+                            }}
+                            className="w-8 h-8 rounded-lg bg-white/12 hover:bg-white/22 text-white text-sm font-bold inline-flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            ▸
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : goptTab === 'Launcher' ? (
+                  <div className="flex flex-col gap-2">
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Ekspor pengaturan</b>
+                        <small className="block text-[11px] text-white/75">
+                          Lihat pengaturan sebagai teks JSON untuk disalin
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCfgJsonText(JSON.stringify({ settings, appearance }, null, 2));
+                          setModalMode('export-cfg');
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                      >
+                        Ekspor
+                      </button>
+                    </div>
+
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Impor pengaturan</b>
+                        <small className="block text-[11px] text-white/75">
+                          Tempel teks JSON hasil ekspor
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCfgJsonText('');
+                          setModalMode('import-cfg');
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                      >
+                        Impor
+                      </button>
+                    </div>
+
+                    <div className="xora-rg">
+                      <b className="block text-[13px] font-bold text-white">Tema warna</b>
+                      <small className="block text-[11px] text-white/75">Sesuaikan warna aksen launcher</small>
+                      <div className="xora-rg-grid" role="radiogroup" aria-label="Tema warna">
+                        {ACCENT_OPTIONS.map((opt) => {
+                          const isSelected = appearance.accentColor.toLowerCase() === opt.color.toLowerCase();
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              onClick={() => {
+                                onUpdateAppearance({ accentColor: opt.color });
+                                showToast(`Tema ${opt.label} dipilih`);
+                              }}
+                              className="xora-rb"
+                            >
+                              <i className="xora-rb-dot" aria-hidden="true" />
+                              <span className="truncate">{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Bahasa</b>
+                        <small className="block text-[11px] text-white/75">Bahasa antarmuka launcher</small>
+                      </span>
+                      <select
+                        value={settings.language}
+                        onChange={(e) =>
+                          void onUpdateSettings({ language: e.target.value as 'id' | 'en' })
+                        }
+                        aria-label="Bahasa"
+                        className="h-9 px-3 rounded-xl bg-white/15 border border-white/25 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <option value="id" className="bg-[#1b1b22] text-white">
+                          Bahasa Indonesia
+                        </option>
+                        <option value="en" className="bg-[#1b1b22] text-white">
+                          English
+                        </option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.showTouchOverlayDefault}
+                      onClick={() =>
+                        void onUpdateSettings({
+                          showTouchOverlayDefault: !settings.showTouchOverlayDefault,
+                        })
+                      }
+                      className="xora-st cursor-pointer w-full"
+                    >
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Overlay kontrol sentuh</b>
+                        <small className="block text-[11px] text-white/75">
+                          Tampilkan tombol sentuh bawaan saat memasuki game
+                        </small>
+                      </span>
+                      <i className="xora-sw-track" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.showWelcomeOnStartup}
+                      onClick={() =>
+                        void onUpdateSettings({
+                          showWelcomeOnStartup: !settings.showWelcomeOnStartup,
+                        })
+                      }
+                      className="xora-st cursor-pointer w-full"
+                    >
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Tampilkan layar pembuka</b>
+                        <small className="block text-[11px] text-white/75">
+                          Tampilkan sapaan awal saat membuka launcher
+                        </small>
+                      </span>
+                      <i className="xora-sw-track" aria-hidden="true" />
+                    </button>
+
+                    <div className="xora-st">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Efek blur</b>
+                        <small className="block text-[11px] text-white/75">
+                          Tingkat buram panel kaca (0–25 px)
+                        </small>
+                        <input
+                          type="range"
+                          min={0}
+                          max={25}
+                          step={1}
+                          value={appearance.blurPx}
+                          onChange={(e) => onUpdateAppearance({ blurPx: Number(e.target.value) })}
+                          className="w-full accent-[#ff6500] cursor-pointer mt-1.5"
+                          aria-label="Efek blur"
+                        />
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateAppearance({ blurPx: Math.max(0, appearance.blurPx - 1) })}
+                          aria-label="Kurangi blur"
+                          className="xora-step-btn"
+                        >
+                          ‹
+                        </button>
+                        <b className="text-xs font-mono text-white tabular-nums min-w-[40px] text-center">
+                          {appearance.blurPx} px
+                        </b>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateAppearance({ blurPx: Math.min(25, appearance.blurPx + 1) })}
+                          aria-label="Tambah blur"
+                          className="xora-step-btn"
+                        >
+                          ›
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="xora-rg">
+                      <b className="block text-[13px] font-bold text-white">Kecepatan animasi</b>
+                      <small className="block text-[11px] text-white/75">Atur tempo transisi antarmuka</small>
+                      <div className="xora-rg-grid" role="radiogroup" aria-label="Kecepatan animasi">
+                        {(
+                          [
+                            { id: 'fast', label: 'Cepat' },
+                            { id: 'normal', label: 'Normal' },
+                            { id: 'calm', label: 'Halus' },
+                            { id: 'off', label: 'Mati' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={appearance.animSpeed === opt.id}
+                            onClick={() => onUpdateAppearance({ animSpeed: opt.id })}
+                            className="xora-rb"
+                          >
+                            <i className="xora-rb-dot" aria-hidden="true" />
+                            <span>{opt.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Logs &amp; Crash Reports</b>
+                        <small className="block text-[11px] text-white/75">
+                          Baca, cari, dan ekspor log nyata launcher
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGoptExpandedPage('logs')}
+                        className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                      >
+                        Buka
+                      </button>
+                    </div>
+
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Launch Console</b>
+                        <small className="block text-[11px] text-white/75">
+                          Preflight check dan status host JVM
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGoptExpandedPage('launch-console')}
+                        className="px-3.5 py-2 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                      >
+                        Buka
+                      </button>
+                    </div>
+
+                    <div className="xora-st w-full">
+                      <span className="flex-1 min-w-0">
+                        <b className="block text-[13px] font-bold text-white">Siapkan Nexora</b>
+                        <small className="block text-[11px] text-white/75">
+                          Verifikasi komponen Java, library inti, dan ABI perangkat
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSetupHidden(false)}
+                        className="px-3.5 py-2 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white cursor-pointer shrink-0"
+                      >
+                        Periksa
+                      </button>
+                    </div>
+                  </div>
+                ) : goptTab === 'Java' ? (
+                  <div className="flex flex-col gap-2">
+                    <div className="xora-jv-bar">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onRefreshDownloads();
+                          showToast('Daftar Java disegarkan');
+                        }}
+                      >
+                        ⟳ Segarkan
+                      </button>
+                      <button type="button" onClick={() => setGoptExpandedPage('runtimes')}>
+                        Kelola Runtime
+                      </button>
+                      <button type="button" onClick={() => setGoptExpandedPage('java-engine')}>
+                        Java Engine
+                      </button>
+                    </div>
+                    {JAVA_RUNTIME_META.map((rt) => {
+                      const isActive = settings.defaultRuntimeId === rt.id;
+                      return (
+                        <div key={rt.id} className={`xora-jv-row ${isActive ? 'is-active' : ''}`}>
+                          <span className="flex-1 min-w-0">
+                            <b className="block text-[13px] font-bold text-white">{rt.name}</b>
+                            <small className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-white/75 mt-0.5">
+                              <span>{isActive ? 'Aktif' : 'Bawaan'}</span>
+                              <span>Versi: {rt.version}</span>
+                              <span>Kode versi: {rt.major}</span>
+                              <span>{rt.mcRange}</span>
+                              <span>Arsitektur: {rt.arch}</span>
+                            </small>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onUpdateSettings({ defaultRuntimeId: rt.id });
+                              showToast(`Runtime ${rt.name} dipilih`);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer shrink-0 ${
+                              isActive
+                                ? 'bg-[var(--nx-accent)] text-white'
+                                : 'bg-white/15 hover:bg-white/25 text-white'
+                            }`}
+                          >
+                            {isActive ? 'Dipakai' : 'Pilih'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <section className="space-y-2">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-white/75 px-1">
+                        Tentang launcher
+                      </h3>
+                      <div className="xora-jv-row">
+                        <span className="flex-1 min-w-0">
+                          <b className="block text-[13px] font-bold text-white">Nexora Launcher V3</b>
+                          <small className="block text-[11px] text-white/75 mt-0.5">
+                            Package ID: com.nexora.launcher · ABI: {settings.deviceAbi}
+                          </small>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setGoptExpandedPage('about')}
+                          className="px-3 py-1.5 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                        >
+                          Detail
+                        </button>
+                      </div>
+                    </section>
+                    <section className="space-y-2">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-white/75 px-1">
+                        Sistem &amp; Integritas
+                      </h3>
+                      <div className="xora-jv-row">
+                        <span className="flex-1 min-w-0">
+                          <b className="block text-[13px] font-bold text-white">Arsitektur</b>
+                          <small className="block text-[11px] text-white/75 mt-0.5">
+                            Java Engine &amp; renderer Android
+                          </small>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setGoptExpandedPage('architecture')}
+                          className="px-3 py-1.5 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                        >
+                          Buka
+                        </button>
+                      </div>
+                      <div className="xora-jv-row">
+                        <span className="flex-1 min-w-0">
+                          <b className="block text-[13px] font-bold text-white">Verifikasi</b>
+                          <small className="block text-[11px] text-white/75 mt-0.5">
+                            Audit integritas file dan runtime nyata
+                          </small>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setGoptExpandedPage('verification')}
+                          className="px-3 py-1.5 rounded-xl bg-white/18 hover:bg-white/28 text-xs font-bold text-white cursor-pointer shrink-0"
+                        >
+                          Buka
+                        </button>
+                      </div>
+                    </section>
                   </div>
                 )}
               </div>
             </div>
           )}
 
-          {activeTab === 'Game options' && (
-            <div className="h-full xora-glass-card rounded-[24px] p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/20 pb-4">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white">Game options</h2>
-                  <p className="text-xs text-white/75 mt-0.5">
-                    Perubahan langsung tersimpan ke pengaturan backend dan dipakai saat Play.
-                  </p>
+          {activeTab === 'Akun' && (
+            akunManageOpen ? (
+              <div className="h-full xora-glass-card rounded-[24px] flex flex-col min-h-0 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-white/15 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAkunManageOpen(false);
+                      void onRefreshAccounts();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Kembali ke Ringkasan Akun
+                  </button>
+                  <span className="text-xs font-semibold text-white/75">Account Manager</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('settings')}
-                  className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  Pengaturan Lengkap
-                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
+                <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
+                  {renderModule('login')}
+                </div>
               </div>
+            ) : (
+              <div className="h-full xora-glass-card rounded-[24px] p-3.5 overflow-y-auto xora-scroll">
+                <div className="xora-akun-grid h-full min-h-[340px]">
+                  {/* Top-left: Prototype .ak-av silhouette + big orange + button */}
+                  <div className="xora-akun-cell items-center justify-center text-center relative overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setModalMode('choose')}
+                      aria-label="Tambahkan akun"
+                      className="xora-ak-plus"
+                    >
+                      <Plus className="w-7 h-7" aria-hidden="true" />
+                    </button>
+                    <svg
+                      viewBox="0 26 100 44"
+                      aria-hidden="true"
+                      className="w-4/5 max-h-[82px] fill-white/25 mt-1 pointer-events-none"
+                    >
+                      <path d="M6 70c2-22 20-30 44-30s42 8 44 30z" />
+                    </svg>
+                    <b className="text-base font-bold text-white truncate max-w-full">
+                      {activeAccount ? activeAccount.username : 'Belum ada akun aktif'}
+                    </b>
+                    <small className="text-[11px] text-white/75">
+                      {activeAccount
+                        ? `Akun ${activeAccount.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline'} · ${activeAccount.authenticationStatus}`
+                        : 'Tekan + untuk masuk Microsoft atau Offline'}
+                    </small>
+                  </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-white/90 inline-flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-[#ffb000]" aria-hidden="true" />
-                    Java Runtime
-                  </span>
-                  <select
-                    value={settings.defaultRuntimeId}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        defaultRuntimeId: e.target.value as LauncherSettings['defaultRuntimeId'],
-                      })
-                    }
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#131318]/90 border border-white/25 text-sm text-white"
-                  >
-                    {RUNTIME_OPTIONS.map((rt) => (
-                      <option key={rt.id} value={rt.id}>
-                        {rt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  {/* Top-right: Prototype .ak-list scrollable real saved accounts */}
+                  <div className="xora-akun-cell overflow-hidden">
+                    <div className="text-[11px] font-bold text-white/80 uppercase tracking-wider px-1">
+                      Daftar Akun ({savedAccounts.length})
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-1.5 xora-scroll pr-0.5">
+                      {savedAccounts.length === 0 ? (
+                        <p className="text-xs text-white/65 py-2 px-1">
+                          Belum ada akun tersimpan di backend.
+                        </p>
+                      ) : (
+                        savedAccounts.map((acc) => {
+                          const isCurrent = activeAccount?.uuid === acc.uuid;
+                          return (
+                            <button
+                              key={acc.uuid}
+                              type="button"
+                              aria-pressed={isCurrent}
+                              onClick={() => void handleSwitchAccount(acc.uuid)}
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[13px] font-bold cursor-pointer transition-colors ${
+                                isCurrent
+                                  ? 'bg-[var(--nx-accent)] text-white shadow-md'
+                                  : 'bg-black/30 hover:bg-black/45 text-white/90'
+                              }`}
+                            >
+                              <span className="truncate">{acc.username}</span>
+                              <small className="text-[10.5px] font-normal opacity-90 shrink-0">
+                                {acc.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline'}
+                                {isCurrent ? ' • aktif' : ''}
+                              </small>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
 
-                <label className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-white/90 inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#ffb000]" aria-hidden="true" />
-                    Graphics Renderer
-                  </span>
-                  <select
-                    value={settings.defaultRendererId}
-                    onChange={(e) => onUpdateSettings({ defaultRendererId: e.target.value })}
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#131318]/90 border border-white/25 text-sm text-white"
-                  >
-                    {rendererList.length === 0 ? (
-                      <option value={settings.defaultRendererId}>{settings.defaultRendererId}</option>
-                    ) : (
-                      rendererList.map((ev) => (
-                        <option key={ev.spec.id} value={ev.spec.id}>
-                          {ev.spec.displayName} · {ev.compatibilityStatus}
-                        </option>
-                      ))
+                  {/* Bottom-left: Prototype .ak-btns real actions */}
+                  <div className="xora-akun-cell justify-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAkunManageOpen(true)}
+                      className="h-9 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white cursor-pointer inline-flex items-center justify-center gap-2"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      Microsoft Login / Kelola
+                    </button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setModalMode('export-acc')}
+                        className="h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Export akun
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImportJsonText('');
+                          setModalMode('import-acc');
+                        }}
+                        className="h-9 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Import akun
+                      </button>
+                    </div>
+                    {activeAccount && (
+                      confirmDeleteUuid === activeAccount.uuid ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAccount(activeAccount.uuid)}
+                            className="flex-1 h-8 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Ya, Hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUuid(null)}
+                            className="flex-1 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteUuid(activeAccount.uuid)}
+                          className="h-8 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/30 text-xs font-semibold text-red-200 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          Hapus Akun Aktif
+                        </button>
+                      )
                     )}
-                  </select>
-                </label>
+                  </div>
+
+                  {/* Bottom-right: Prototype .ak-pref compact real toggles */}
+                  <div className="xora-akun-cell justify-center gap-2 text-xs font-bold">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/85">Isolasi Token</span>
+                      <span className="min-w-[76px] text-center px-2.5 py-1.5 rounded-[10px] bg-white/15 text-[#ffd27a] font-mono text-[11px]">
+                        Aktif
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/85">Bahasa</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateSettings({ language: settings.language === 'id' ? 'en' : 'id' })
+                        }
+                        className="min-w-[76px] px-2.5 py-1.5 rounded-[10px] bg-white/18 hover:bg-white/28 text-white cursor-pointer"
+                      >
+                        {settings.language === 'id' ? 'Indonesia' : 'English'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/85">Layar Pembuka</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateSettings({ showWelcomeOnStartup: !settings.showWelcomeOnStartup })
+                        }
+                        className={`min-w-[76px] px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
+                          settings.showWelcomeOnStartup ? 'bg-[var(--nx-accent)] text-white' : 'bg-white/18 text-white/85'
+                        }`}
+                      >
+                        {settings.showWelcomeOnStartup ? 'Aktif' : 'Mati'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/85">Glow Efek</span>
+                      <select
+                        value={settings.glowIntensity}
+                        onChange={(e) =>
+                          void onUpdateSettings({
+                            glowIntensity: e.target.value as LauncherSettings['glowIntensity'],
+                          })
+                        }
+                        className="min-w-[76px] h-7 px-2 rounded-[10px] bg-[#131318]/90 border border-white/25 text-[11px] text-white"
+                      >
+                        <option value="minimal">Minimal</option>
+                        <option value="subtle">Subtle</option>
+                        <option value="normal">Normal</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
+
+          {activeTab === 'Mod & resource pack' && (
+            hubSubPage ? (
+              <XoraBrowsePane
+                activePage={hubSubPage}
+                instances={instances}
+                selectedInstanceId={selectedInstanceId}
+                onSelectInstance={onSelectInstance}
+                downloads={downloads}
+                onRefreshDownloads={onRefreshDownloads}
+                onSelectTab={(page) => {
+                  setHubSubPage(page);
+                  onNavigate(page);
+                }}
+                onBackToHub={() => setHubSubPage(null)}
+                onImportLocal={handleInspectArchive}
+                renderModule={renderModule}
+                onToast={onToast}
+              />
+            ) : (
+              <div className="h-full xora-glass-card rounded-[24px] p-5 sm:p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/20 pb-4">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">Mod &amp; resource pack</h2>
+                    <p className="text-xs text-white/75 mt-0.5">
+                      Kelola mod, loader, texture pack, shader, modpack, atau periksa file .jar / .zip lokal.
+                    </p>
+                  </div>
+                  <label className="px-4 py-2 rounded-xl bg-[var(--nx-accent)] hover:brightness-110 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    Import .jar / .zip
+                    <input
+                      type="file"
+                      accept=".jar,.zip"
+                      multiple
+                      className="hidden"
+                      onChange={handleInspectArchive}
+                    />
+                  </label>
+                </div>
+
+                {inspectedItems.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="text-[11px] font-semibold text-amber-200/90">
+                      Hasil Inspeksi Lokal ({inspectedItems.length})
+                    </div>
+                    <div className="flex gap-3 overflow-x-auto pb-1 xora-scroll">
+                      {inspectedItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="min-w-[230px] max-w-[260px] rounded-2xl p-3.5 border border-white/25 flex items-start gap-3 shrink-0"
+                          style={{ background: ARCHIVE_GRADIENTS[idx % ARCHIVE_GRADIENTS.length] }}
+                        >
+                          <div className="w-11 h-11 rounded-xl bg-black/35 border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
+                            {item.iconUrl ? (
+                              <img src={item.iconUrl} alt={item.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <Boxes className="w-5 h-5 text-[#ffd27a]" aria-hidden="true" />
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-bold text-white truncate">{item.name}</div>
+                            <div className="text-[10px] font-mono text-amber-200/90 truncate">
+                              {item.kind} · {item.version}
+                            </div>
+                            <p className="text-[11px] text-white/80 line-clamp-2">{item.description}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="xora-hub-grid flex-1">
+                  {[
+                    { id: 'mods' as NexoraPageId, title: 'Mods Manager', desc: 'Cari & pasang mod resmi Modrinth/CurseForge', icon: Boxes },
+                    { id: 'mod-loaders' as NexoraPageId, title: 'Mod Loader', desc: 'Vanilla, Fabric, Forge, NeoForge, Quilt', icon: Cpu },
+                    { id: 'resourcepacks' as NexoraPageId, title: 'Resource Packs', desc: 'Urutan options.txt & pack_format', icon: ImageIcon },
+                    { id: 'shaders' as NexoraPageId, title: 'Shader Manager', desc: 'Iris & OptiFine profile config', icon: Layers },
+                    { id: 'modpacks' as NexoraPageId, title: 'Modpack Manager', desc: 'Modrinth .mrpack & CurseForge', icon: Package },
+                    { id: 'downloads' as NexoraPageId, title: 'Download Manager', desc: `${downloads.length} tugas tercatat`, icon: Download },
+                  ].map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => {
+                          setHubSubPage(card.id);
+                          onNavigate(card.id);
+                        }}
+                        className="xora-hub-card"
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className="inline-flex items-center gap-2 text-sm font-bold text-white truncate">
+                            <Icon className="w-4 h-4 text-[#ffb000] shrink-0" aria-hidden="true" />
+                            <span className="truncate">{card.title}</span>
+                          </span>
+                          <ArrowUpRight className="w-4 h-4 text-white/65 shrink-0" aria-hidden="true" />
+                        </div>
+                        <p className="text-xs text-white/75">{card.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )
+          )}
+
+          {activeTab === 'Tampilan' && (
+            <div className="h-full xora-glass-card rounded-[24px] p-5 sm:p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
+              <div className="border-b border-white/20 pb-4">
+                <h2 className="font-display text-xl font-bold text-white">Tampilan</h2>
+                <p className="text-xs text-white/75 mt-0.5">
+                  Semua perubahan langsung tersimpan di perangkat dan diterapkan ke seluruh layar.
+                </p>
               </div>
 
               <div className="space-y-2">
-                <span className="text-xs font-medium text-white/90 inline-flex items-center gap-1.5">
-                  <Monitor className="w-3.5 h-3.5 text-[#ffb000]" aria-hidden="true" />
-                  Resolusi Landscape ({settings.resolutionWidth}×{settings.resolutionHeight})
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {RESOLUTION_PRESETS.map((res) => {
-                    const active =
-                      settings.resolutionWidth === res.w && settings.resolutionHeight === res.h;
+                <span className="text-xs font-semibold text-white/90 block">Latar Belakang (Banner)</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {BANNER_OPTIONS.map((b) => {
+                    const active = appearance.bannerId === b.id;
                     return (
                       <button
-                        key={res.label}
+                        key={b.id}
                         type="button"
-                        onClick={() =>
-                          onUpdateSettings({ resolutionWidth: res.w, resolutionHeight: res.h })
-                        }
-                        className={`h-11 px-2 rounded-xl text-xs font-semibold tabular-nums cursor-pointer border transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-[#e85d00] border-[#ffd27a]/70 text-white'
-                            : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
+                        onClick={() => {
+                          onUpdateAppearance({ bannerId: b.id });
+                          onToast('ok', `Latar diganti ke ${b.label}`);
+                        }}
+                        className={`rounded-2xl overflow-hidden border text-left cursor-pointer transition-all ${
+                          active ? 'border-[#ffb000] ring-2 ring-[#ffb000]/45' : 'border-white/20 opacity-85 hover:opacity-100'
                         }`}
                       >
-                        {res.w}×{res.h}
+                        <img src={b.url} alt={b.label} className="w-full h-16 object-cover" />
+                        <div className="px-2.5 py-1.5 bg-black/45 text-[11px] font-semibold text-white truncate">
+                          {b.label}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="space-y-2 pt-3 border-t border-white/20">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-white/90 inline-flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-[#ffb000]" aria-hidden="true" />
-                    Alokasi RAM JVM
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-[#ffd27a]">
-                    {ramDraft} MB / {maxRam} MB ({settings.deviceAbi})
-                  </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 space-y-2">
+                  <span className="text-xs font-semibold text-white block">Warna Aksen</span>
+                  <div className="flex flex-wrap gap-2">
+                    {ACCENT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.label}
+                        onClick={() => onUpdateAppearance({ accentColor: opt.color })}
+                        className={`w-8 h-8 rounded-full border-2 cursor-pointer transition-transform ${
+                          appearance.accentColor.toLowerCase() === opt.color.toLowerCase()
+                            ? 'border-white scale-110'
+                            : 'border-white/25'
+                        }`}
+                        style={{ backgroundColor: opt.color }}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min={256}
-                  max={maxRam}
-                  step={128}
-                  value={Math.min(ramDraft, maxRam)}
-                  onChange={(e) => setRamDraft(Number(e.target.value))}
-                  onMouseUp={() => onUpdateSettings({ defaultRamMb: ramDraft })}
-                  onTouchEnd={() => onUpdateSettings({ defaultRamMb: ramDraft })}
-                  onBlur={() => onUpdateSettings({ defaultRamMb: ramDraft })}
-                  className="w-full accent-[#ff6500] cursor-pointer"
-                  aria-label="Alokasi RAM JVM"
-                />
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/20">
-                <label className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/10 border border-white/15 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-semibold text-white">Layar Penuh (Fullscreen)</div>
-                    <div className="text-[11px] text-white/70">Aktifkan saat game diluncurkan</div>
+                <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Blur Latar</span>
+                    <span className="font-mono text-[#ffd27a]">{appearance.blurPx}px</span>
                   </div>
                   <input
-                    type="checkbox"
-                    checked={settings.fullscreenOnLaunch}
-                    onChange={(e) => onUpdateSettings({ fullscreenOnLaunch: e.target.checked })}
-                    className="w-4 h-4 accent-[#e85d00] cursor-pointer"
+                    type="range"
+                    min={6}
+                    max={36}
+                    step={2}
+                    value={appearance.blurPx}
+                    onChange={(e) => onUpdateAppearance({ blurPx: Number(e.target.value) })}
+                    className="w-full accent-[#e85d00] cursor-pointer"
                   />
-                </label>
+                </div>
+              </div>
 
-                <label className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/10 border border-white/15">
-                  <div>
-                    <div className="text-xs font-semibold text-white">Unduhan Paralel</div>
-                    <div className="text-[11px] text-white/70">Koneksi simultan</div>
-                  </div>
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.showTouchOverlayDefault}
+                  onClick={() =>
+                    void onUpdateSettings({ showTouchOverlayDefault: !settings.showTouchOverlayDefault })
+                  }
+                  className="xora-pill cursor-pointer w-full text-left"
+                >
+                  <span className="min-w-0">
+                    <small className="block text-[10.5px] text-white/65">Kontrol</small>
+                    <b className="block text-sm font-bold text-white">Overlay Kontrol Sentuh</b>
+                  </span>
+                  <i className="xora-sw-track" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.showWelcomeOnStartup}
+                  onClick={() =>
+                    void onUpdateSettings({ showWelcomeOnStartup: !settings.showWelcomeOnStartup })
+                  }
+                  className="xora-pill cursor-pointer w-full text-left"
+                >
+                  <span className="min-w-0">
+                    <small className="block text-[10.5px] text-white/65">Startup</small>
+                    <b className="block text-sm font-bold text-white">Tampilkan Layar Pembuka</b>
+                  </span>
+                  <i className="xora-sw-track" aria-hidden="true" />
+                </button>
+
+                <div className="xora-pill">
+                  <span className="min-w-0">
+                    <small className="block text-[10.5px] text-white/65">Animasi</small>
+                    <b className="block text-sm font-bold text-white">Kecepatan Animasi</b>
+                  </span>
                   <select
-                    value={settings.downloadConcurrency}
+                    value={appearance.animSpeed}
                     onChange={(e) =>
-                      onUpdateSettings({ downloadConcurrency: Number(e.target.value) })
+                      onUpdateAppearance({ animSpeed: e.target.value as AppearancePrefs['animSpeed'] })
                     }
-                    className="h-9 px-2.5 rounded-lg bg-[#131318]/90 border border-white/25 text-xs text-white font-mono"
+                    className="h-8 px-3 rounded-xl bg-white/16 border border-white/25 text-xs font-bold text-white"
                   >
-                    {[1, 2, 4, 6, 8].map((n) => (
-                      <option key={n} value={n}>
-                        {n}x
-                      </option>
-                    ))}
+                    <option value="fast" className="text-black">Cepat</option>
+                    <option value="normal" className="text-black">Normal</option>
+                    <option value="calm" className="text-black">Halus</option>
+                    <option value="off" className="text-black">Mati</option>
                   </select>
-                </label>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-white/90 block" htmlFor="xora-jvm-args">
-                  JVM Arguments Tambahan
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="xora-jvm-args"
-                    type="text"
-                    value={jvmArgsDraft}
-                    onChange={(e) => setJvmArgsDraft(e.target.value)}
-                    placeholder="-XX:+UseG1GC -XX:+ParallelRefProcEnabled"
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#131318]/85 border border-white/25 text-xs font-mono text-white placeholder:text-white/40"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onUpdateSettings({ extraJvmArgs: jvmArgsDraft.trim() });
-                      showToast('JVM arguments disimpan');
-                    }}
-                    className="h-10 px-4 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-xs font-bold text-white cursor-pointer shrink-0"
-                  >
-                    Simpan
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('runtimes')}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span>Kelola Java Runtimes</span>
-                  <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('renderers')}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span>Kelola Renderers</span>
-                  <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'Akun' && (
-            <div className="h-full xora-glass-card rounded-[24px] p-6 flex flex-col justify-between gap-6 overflow-y-auto xora-scroll">
-              <div className="space-y-4">
-                <div className="border-b border-white/20 pb-4">
-                  <h2 className="font-display text-xl font-bold text-white">Akun</h2>
-                  <p className="text-xs text-white/75 mt-0.5">
-                    Penyimpanan akun Microsoft dan Offline terisolasi penuh.
-                  </p>
                 </div>
 
-                {activeAccount ? (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-white/10 border border-white/20">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="w-14 h-14 rounded-2xl bg-[#e85d00]/35 border border-[#ffb000]/50 flex items-center justify-center shrink-0">
-                        {activeAccount.accountType === 'MICROSOFT' ? (
-                          <ShieldCheck className="w-7 h-7 text-[#ffd27a]" aria-hidden="true" />
-                        ) : (
-                          <UserRound className="w-7 h-7 text-white" aria-hidden="true" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xl font-bold text-white truncate">
-                          {activeAccount.username}
-                        </div>
-                        <div className="text-xs text-white/80 mt-0.5">
-                          {activeAccount.accountType} · {activeAccount.authenticationStatus}
-                        </div>
-                        <div className="text-[11px] font-mono text-white/65 mt-1 truncate">
-                          UUID {activeAccount.uuid}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-6 rounded-2xl bg-white/10 border border-dashed border-white/30 space-y-2">
-                    <p className="text-sm font-medium text-white">Belum ada akun aktif</p>
-                    <p className="text-xs text-white/75">
-                      Masuk dengan akun Microsoft atau buat profil Offline untuk mulai bermain.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('login')}
-                  className="px-6 py-3 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-sm font-bold text-white cursor-pointer"
-                >
-                  {activeAccount ? 'Kelola atau Ganti Akun' : 'Login Akun Sekarang'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'Mod & resource pack' && (
-            <div className="h-full xora-glass-card rounded-[24px] p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/20 pb-4">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white">Mod &amp; resource pack</h2>
-                  <p className="text-xs text-white/75 mt-0.5">
-                    Kelola mod, texture pack, shader, modpack, atau periksa file .jar / .zip lokal.
-                  </p>
-                </div>
-                <label className="px-4 py-2 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  Import .jar / .zip
-                  <input
-                    type="file"
-                    accept=".jar,.zip"
-                    multiple
-                    className="hidden"
-                    onChange={handleInspectArchive}
-                  />
-                </label>
-              </div>
-
-              {inspectedItems.length > 0 && (
-                <div className="space-y-2.5">
-                  <div className="text-[11px] font-semibold text-amber-200/90">
-                    Hasil Inspeksi Lokal ({inspectedItems.length})
-                  </div>
-                  <div className="flex gap-3 overflow-x-auto pb-1 xora-scroll">
-                    {inspectedItems.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className="min-w-[230px] max-w-[260px] rounded-2xl p-3.5 border border-white/25 flex items-start gap-3 shrink-0"
-                        style={{ background: ARCHIVE_GRADIENTS[idx % ARCHIVE_GRADIENTS.length] }}
+                <div className="xora-pill">
+                  <span className="min-w-0">
+                    <small className="block text-[10.5px] text-white/65">Bahasa</small>
+                    <b className="block text-sm font-bold text-white">Bahasa Antarmuka</b>
+                  </span>
+                  <div className="flex gap-1.5">
+                    {(['id', 'en'] as const).map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => void onUpdateSettings({ language: lang })}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase cursor-pointer transition-colors ${
+                          settings.language === lang
+                            ? 'bg-[var(--nx-accent)] text-white'
+                            : 'bg-white/15 text-white/80 hover:bg-white/25'
+                        }`}
                       >
-                        <div className="w-11 h-11 rounded-xl bg-black/35 border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
-                          {item.iconUrl ? (
-                            <img src={item.iconUrl} alt={item.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Boxes className="w-5 h-5 text-[#ffd27a]" aria-hidden="true" />
-                          )}
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="text-xs font-bold text-white truncate">{item.name}</div>
-                          <div className="text-[10px] font-mono text-amber-200/90 truncate">
-                            {item.kind} · {item.version}
-                          </div>
-                          <p className="text-[11px] text-white/80 line-clamp-2">{item.description}</p>
-                        </div>
-                      </div>
+                        {lang}
+                      </button>
                     ))}
                   </div>
                 </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {[
-                  { id: 'mods' as NexoraPageId, title: 'Mods Manager', desc: 'Fabric, Forge, NeoForge, Quilt', icon: Boxes },
-                  { id: 'resourcepacks' as NexoraPageId, title: 'Resource Packs', desc: 'Urutan options.txt & pack_format', icon: ImageIcon },
-                  { id: 'shaders' as NexoraPageId, title: 'Shader Manager', desc: 'Iris & OptiFine profile config', icon: Layers },
-                  { id: 'modpacks' as NexoraPageId, title: 'Modpack Manager', desc: 'Modrinth .mrpack & CurseForge', icon: Package },
-                  { id: 'downloads' as NexoraPageId, title: 'Download Manager', desc: `${downloads.length} tugas tercatat`, icon: Download },
-                  { id: 'installer' as NexoraPageId, title: 'Version Installer', desc: 'Pasang versi baru dari Mojang', icon: Library },
-                ].map((card) => {
-                  const Icon = card.icon;
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      onClick={() => onNavigate(card.id)}
-                      className="p-4 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-left transition-colors cursor-pointer flex items-start justify-between gap-3"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="inline-flex items-center gap-2 text-sm font-semibold text-white">
-                          <Icon className="w-4 h-4 text-[#ffb000] shrink-0" aria-hidden="true" />
-                          <span className="truncate">{card.title}</span>
-                        </div>
-                        <p className="text-xs text-white/75">{card.desc}</p>
-                      </div>
-                      <ArrowUpRight className="w-4 h-4 text-white/65 shrink-0 mt-0.5" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'Tampilan' && (
-            <div className="h-full xora-glass-card rounded-[24px] p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
-              <div className="border-b border-white/20 pb-4">
-                <h2 className="font-display text-xl font-bold text-white">Tampilan &amp; Kontrol</h2>
-                <p className="text-xs text-white/75 mt-0.5">
-                  Atur tampilan awal, bahasa, intensitas efek, overlay sentuh, dan info launcher.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3">
-                <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
-                  <div>
-                    <div className="text-sm font-semibold text-white">Overlay Kontrol Sentuh</div>
-                    <div className="text-xs text-white/70">Aktif otomatis saat bermain</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.showTouchOverlayDefault}
-                    onChange={(e) => onUpdateSettings({ showTouchOverlayDefault: e.target.checked })}
-                    className="w-5 h-5 accent-[#e85d00] cursor-pointer"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
-                  <div>
-                    <div className="text-sm font-semibold text-white">Tampilkan Layar Pembuka</div>
-                    <div className="text-xs text-white/70">Munculkan ringkasan awal saat startup</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.showWelcomeOnStartup}
-                    onChange={(e) => onUpdateSettings({ showWelcomeOnStartup: e.target.checked })}
-                    className="w-5 h-5 accent-[#e85d00] cursor-pointer"
-                  />
-                </label>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-white">Bahasa</span>
-                    <div className="flex gap-1.5">
-                      {(['id', 'en'] as const).map((lang) => (
-                        <button
-                          key={lang}
-                          type="button"
-                          onClick={() => onUpdateSettings({ language: lang })}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer border transition-colors ${
-                            settings.language === lang
-                              ? 'bg-[#e85d00] border-[#ffd27a]/65 text-white'
-                              : 'bg-white/10 border-white/15 text-white/80 hover:bg-white/20'
-                          }`}
-                        >
-                          {lang}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-white">Glow Efek</span>
-                    <select
-                      value={settings.glowIntensity}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          glowIntensity: e.target.value as LauncherSettings['glowIntensity'],
-                        })
-                      }
-                      className="h-8 px-2.5 rounded-lg bg-[#131318]/90 border border-white/25 text-xs text-white"
-                    >
-                      <option value="minimal">Minimal</option>
-                      <option value="subtle">Subtle</option>
-                      <option value="normal">Normal</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('controls')}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Gamepad2 className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                    Controls Editor
-                  </span>
-                  <ArrowUpRight className="w-4 h-4 text-white/65" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('logs')}
-                  className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                    Logs &amp; Crashes
-                  </span>
-                  <ArrowUpRight className="w-4 h-4 text-white/65" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSetupHidden(false)}
-                  className="sm:col-span-2 h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sm font-medium text-white flex items-center justify-between cursor-pointer"
-                >
-                  <span>Kelola &amp; Periksa Komponen (Siapkan Nexora)</span>
-                  <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
-                </button>
               </div>
 
               <button
                 type="button"
-                onClick={() => onNavigate('about')}
-                className="w-full p-4 rounded-2xl bg-black/25 hover:bg-black/35 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80 cursor-pointer text-left"
+                onClick={() => setSetupHidden(false)}
+                className="xora-pill hover:bg-white/20 cursor-pointer transition-colors"
               >
-                <div>
-                  <div className="font-bold text-white">Tentang Nexora Launcher V3</div>
-                  <div className="text-[11px] text-white/70 mt-0.5">
-                    Java Native Core Engine · com.nexora.launcher
-                  </div>
-                </div>
-                <span className="font-mono text-[11px] text-[#ffd27a]">{settings.deviceAbi}</span>
+                <span className="min-w-0">
+                  <small className="block text-[10.5px] text-white/65">Komponen Disk</small>
+                  <b className="block text-sm font-bold text-white">Kelola &amp; Periksa Komponen (Siapkan Nexora)</b>
+                </span>
+                <ArrowUpRight className="w-4 h-4 text-[#ffb000] shrink-0" aria-hidden="true" />
               </button>
             </div>
           )}
         </section>
+
+        {/* Authentic Prototype Dual-Panel Floating Overlays for File Manager, Multiplayer, and Daftar Versi */}
+        {overlayKind && (
+          <div className="xora-overlay" role="dialog" aria-modal="true">
+            <aside className="xora-overlay-aside">
+              <div className="flex items-center justify-between gap-2 w-full pb-1">
+                <h2 className="font-display text-base font-bold text-white truncate">
+                  {overlayKind === 'fm'
+                    ? 'File Manager'
+                    : overlayKind === 'mp'
+                      ? 'Multiplayer'
+                      : 'Daftar versi'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverlayKind(null);
+                    setOverlaySubPage(null);
+                    onNavigate('home');
+                  }}
+                  aria-label="Kembali ke Home"
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 inline-flex items-center justify-center text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {overlayKind === 'fm' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('mc-files')}
+                    className={`xora-overlay-aside-btn ${(overlaySubPage || 'mc-files') === 'mc-files' ? 'is-active' : ''}`}
+                  >
+                    <FolderOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Minecraft Files
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('files')}
+                    className={`xora-overlay-aside-btn ${overlaySubPage === 'files' ? 'is-active' : ''}`}
+                  >
+                    <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Kode Proyek Android
+                  </button>
+                </>
+              )}
+
+              {overlayKind === 'mp' && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('multiplayer')}
+                  className="xora-overlay-aside-btn is-active"
+                >
+                  <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  Server &amp; Ping Nyata
+                </button>
+              )}
+
+              {overlayKind === 'vl' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('versions')}
+                    className={`xora-overlay-aside-btn ${(overlaySubPage || 'versions') === 'versions' ? 'is-active' : ''}`}
+                  >
+                    <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Semua Versi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('instances')}
+                    className={`xora-overlay-aside-btn ${overlaySubPage === 'instances' ? 'is-active' : ''}`}
+                  >
+                    <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Instance Terpasang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('installer')}
+                    className={`xora-overlay-aside-btn ${overlaySubPage === 'installer' ? 'is-active' : ''}`}
+                  >
+                    <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Pasang Versi Baru
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOverlayKind(null);
+                  setOverlaySubPage(null);
+                  onNavigate('home');
+                }}
+                className="xora-overlay-aside-btn mt-auto"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Kembali ke Home
+              </button>
+
+              <div className="hidden sm:block text-[11px] text-white/60 px-1 pt-1 leading-snug">
+                {overlayKind === 'fm'
+                  ? '.minecraft · direktori nyata'
+                  : overlayKind === 'mp'
+                    ? 'Status server real-time'
+                    : 'Manifest resmi Mojang'}
+              </div>
+            </aside>
+
+            <section className="xora-overlay-main">
+              <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope">
+                {renderModule(
+                  overlaySubPage ||
+                    (overlayKind === 'fm'
+                      ? 'mc-files'
+                      : overlayKind === 'mp'
+                        ? 'multiplayer'
+                        : 'versions')
+                )}
+              </div>
+            </section>
+          </div>
+        )}
 
         {/* Real Component Setup Overlay (10 components, verified on disk) */}
         <XoraSetupOverlay
@@ -1986,39 +3432,31 @@ export function HomeDashboard({
           onStatusChange={() => {}}
         />
 
-        {/* Add Account Modal */}
+        {/* Add / Export / Import Account Modal (real Microsoft OAuth & real Offline only) */}
         {modalMode && (
           <div className="xora-modal" role="dialog" aria-modal="true">
             <div className="xora-modal-box">
               {modalMode === 'choose' && (
                 <>
-                  <b className="text-base text-white">Masuk dengan</b>
+                  <b className="text-base text-white">Tambahkan Akun</b>
                   <button
                     type="button"
-                    className="xora-btn flex-none"
+                    className="xora-btn xora-btn-primary flex-none"
                     onClick={() => {
-                      setExternalProvider('Microsoft');
-                      setModalMode('external');
+                      setModalMode(null);
+                      setActiveTab('Akun');
+                      setAkunManageOpen(true);
+                      setViewState('dash');
                     }}
                   >
-                    Microsoft
+                    Microsoft (OAuth2 Resmi)
                   </button>
                   <button
                     type="button"
                     className="xora-btn flex-none"
                     onClick={() => setModalMode('offline')}
                   >
-                    Offline
-                  </button>
-                  <button
-                    type="button"
-                    className="xora-btn flex-none"
-                    onClick={() => {
-                      setExternalProvider('Ely.by');
-                      setModalMode('external');
-                    }}
-                  >
-                    Ely.by
+                    Akun Offline (Lokal)
                   </button>
                   <button
                     type="button"
@@ -2038,15 +3476,16 @@ export function HomeDashboard({
                     maxLength={16}
                     value={offlineNameInput}
                     onChange={(e) => setOfflineNameInput(e.target.value)}
-                    placeholder="Nama pengguna"
+                    placeholder="Nama pengguna (3–16 karakter)"
                     className="px-3 py-2.5 rounded-xl border border-white/40 bg-black/40 text-sm text-white"
                   />
                   <button
                     type="button"
-                    className="xora-btn xora-btn-primary flex-none"
-                    onClick={handleCreateOfflineAccount}
+                    disabled={offlineSubmitting}
+                    className="xora-btn xora-btn-primary flex-none disabled:opacity-50"
+                    onClick={() => void handleCreateOfflineAccount()}
                   >
-                    Tambahkan
+                    {offlineSubmitting ? 'Menyimpan...' : 'Tambahkan'}
                   </button>
                   <button
                     type="button"
@@ -2058,27 +3497,265 @@ export function HomeDashboard({
                 </>
               )}
 
-              {modalMode === 'external' && (
+              {modalMode === 'export-acc' && (
                 <>
-                  <b className="text-base text-white">Autentikasi {externalProvider}</b>
-                  <p className="text-xs leading-relaxed text-white/85">
-                    Di Nexora Launcher, autentikasi dilakukan melalui halaman resmi {externalProvider} agar kredensial tetap aman.
+                  <b className="text-base text-white">Export akun</b>
+                  <p className="text-[11px] text-white/75">
+                    Hanya nama dan jenis akun, tanpa token atau kata sandi.
                   </p>
+                  <textarea
+                    rows={5}
+                    readOnly
+                    aria-label="Data akun JSON"
+                    value={JSON.stringify(
+                      savedAccounts.map((a) => ({ n: a.username, t: a.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline' })),
+                      null,
+                      2
+                    )}
+                    className="rounded-xl p-2.5 bg-black/45 border border-white/25 text-xs font-mono text-white"
+                  />
                   <button
                     type="button"
                     className="xora-btn xora-btn-primary flex-none"
                     onClick={() => {
+                      const json = JSON.stringify(
+                        savedAccounts.map((a) => ({ n: a.username, t: a.accountType === 'MICROSOFT' ? 'Microsoft' : 'Offline' }))
+                      );
+                      void navigator.clipboard?.writeText(json);
+                      onToast('ok', 'Daftar akun disalin ke clipboard');
                       setModalMode(null);
-                      setViewState('');
-                      onNavigate('login');
                     }}
                   >
-                    Buka Halaman Login
+                    Salin JSON
                   </button>
                   <button
                     type="button"
                     className="xora-btn flex-none"
                     onClick={() => setModalMode(null)}
+                  >
+                    Tutup
+                  </button>
+                </>
+              )}
+
+              {modalMode === 'import-acc' && (
+                <>
+                  <b className="text-base text-white">Import akun Offline</b>
+                  <p className="text-[11px] text-white/75">
+                    Tempel JSON hasil export. Hanya akun Offline baru yang dibuat di backend.
+                  </p>
+                  <textarea
+                    rows={5}
+                    value={importJsonText}
+                    onChange={(e) => setImportJsonText(e.target.value)}
+                    placeholder='[{"n":"Player1","t":"Offline"}]'
+                    aria-label="Data import akun"
+                    className="rounded-xl p-2.5 bg-black/45 border border-white/25 text-xs font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={offlineSubmitting}
+                    className="xora-btn xora-btn-primary flex-none disabled:opacity-50"
+                    onClick={async () => {
+                      setOfflineSubmitting(true);
+                      try {
+                        const parsed = JSON.parse(importJsonText);
+                        if (!Array.isArray(parsed)) throw new Error('Format harus berupa array JSON.');
+                        let created = 0;
+                        for (const item of parsed) {
+                          const uname = typeof item?.n === 'string' ? item.n.trim() : '';
+                          if (
+                            item?.t === 'Offline' &&
+                            /^\w{3,16}$/.test(uname) &&
+                            !savedAccounts.some((x) => x.username.toLowerCase() === uname.toLowerCase())
+                          ) {
+                            const res = await fetch('/api/accounts/offline', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ username: uname }),
+                            });
+                            if (res.ok) created++;
+                          }
+                        }
+                        await onRefreshAccounts();
+                        onToast(created > 0 ? 'ok' : 'info', `${created} akun Offline berhasil diimpor`);
+                        setModalMode(null);
+                      } catch (err) {
+                        onToast('error', err instanceof Error ? err.message : 'JSON tidak valid');
+                      } finally {
+                        setOfflineSubmitting(false);
+                      }
+                    }}
+                  >
+                    {offlineSubmitting ? 'Mengimpor...' : 'Import'}
+                  </button>
+                  <button
+                    type="button"
+                    className="xora-btn flex-none"
+                    onClick={() => setModalMode(null)}
+                  >
+                    Batal
+                  </button>
+                </>
+              )}
+
+              {modalMode === 'export-cfg' && (
+                <>
+                  <b className="text-base text-white">Ekspor pengaturan</b>
+                  <p className="text-[11px] text-white/75">
+                    Salin teks JSON berikut untuk mencadangkan pengaturan launcher dan tampilan.
+                  </p>
+                  <textarea
+                    rows={7}
+                    readOnly
+                    aria-label="JSON pengaturan"
+                    value={cfgJsonText}
+                    className="rounded-xl p-2.5 bg-black/45 border border-white/25 text-xs font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    className="xora-btn xora-btn-primary flex-none"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(cfgJsonText);
+                      onToast('ok', 'Pengaturan disalin ke clipboard');
+                      setModalMode(null);
+                    }}
+                  >
+                    Salin JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="xora-btn flex-none"
+                    onClick={() => setModalMode(null)}
+                  >
+                    Tutup
+                  </button>
+                </>
+              )}
+
+              {modalMode === 'import-cfg' && (
+                <>
+                  <b className="text-base text-white">Impor pengaturan</b>
+                  <p className="text-[11px] text-white/75">
+                    Tempel teks JSON hasil ekspor pengaturan.
+                  </p>
+                  <textarea
+                    rows={7}
+                    value={cfgJsonText}
+                    onChange={(e) => setCfgJsonText(e.target.value)}
+                    placeholder='{"settings":{...},"appearance":{...}}'
+                    aria-label="JSON impor pengaturan"
+                    className="rounded-xl p-2.5 bg-black/45 border border-white/25 text-xs font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    className="xora-btn xora-btn-primary flex-none"
+                    onClick={async () => {
+                      try {
+                        const parsed = JSON.parse(cfgJsonText) as {
+                          settings?: Partial<LauncherSettings>;
+                          appearance?: Partial<AppearancePrefs>;
+                        };
+                        if (!parsed || (typeof parsed.settings !== 'object' && typeof parsed.appearance !== 'object')) {
+                          throw new Error('Format JSON pengaturan tidak valid.');
+                        }
+                        if (parsed.settings && typeof parsed.settings === 'object') {
+                          const s = parsed.settings;
+                          const patch: Partial<LauncherSettings> = {};
+                          if (typeof s.defaultRamMb === 'number') patch.defaultRamMb = s.defaultRamMb;
+                          if (typeof s.resolutionWidth === 'number') patch.resolutionWidth = s.resolutionWidth;
+                          if (typeof s.resolutionHeight === 'number') patch.resolutionHeight = s.resolutionHeight;
+                          if (typeof s.fullscreenOnLaunch === 'boolean') patch.fullscreenOnLaunch = s.fullscreenOnLaunch;
+                          if (s.defaultRuntimeId && ['internal-8', 'internal-17', 'internal-21', 'internal-25'].includes(s.defaultRuntimeId)) {
+                            patch.defaultRuntimeId = s.defaultRuntimeId;
+                          }
+                          if (typeof s.defaultRendererId === 'string') patch.defaultRendererId = s.defaultRendererId;
+                          if (typeof s.extraJvmArgs === 'string') patch.extraJvmArgs = s.extraJvmArgs;
+                          if (typeof s.keepProcessAliveOnReturn === 'boolean') patch.keepProcessAliveOnReturn = s.keepProcessAliveOnReturn;
+                          if (typeof s.hideLauncherDuringGame === 'boolean') patch.hideLauncherDuringGame = s.hideLauncherDuringGame;
+                          if (typeof s.showTouchOverlayDefault === 'boolean') patch.showTouchOverlayDefault = s.showTouchOverlayDefault;
+                          if (typeof s.showWelcomeOnStartup === 'boolean') patch.showWelcomeOnStartup = s.showWelcomeOnStartup;
+                          if (typeof s.downloadConcurrency === 'number') patch.downloadConcurrency = s.downloadConcurrency;
+                          if (typeof s.allowExperimentalJava25 === 'boolean') patch.allowExperimentalJava25 = s.allowExperimentalJava25;
+                          if (s.language === 'id' || s.language === 'en') patch.language = s.language;
+                          if (Object.keys(patch).length > 0) {
+                            await onUpdateSettings(patch);
+                          }
+                        }
+                        if (parsed.appearance && typeof parsed.appearance === 'object') {
+                          const a = parsed.appearance;
+                          const apPatch: Partial<AppearancePrefs> = {};
+                          if (typeof a.accentColor === 'string') apPatch.accentColor = a.accentColor;
+                          if (typeof a.blurPx === 'number') apPatch.blurPx = Math.max(0, Math.min(25, a.blurPx));
+                          if (a.animSpeed && ['normal', 'fast', 'calm', 'off'].includes(a.animSpeed)) {
+                            apPatch.animSpeed = a.animSpeed;
+                          }
+                          if (Object.keys(apPatch).length > 0) {
+                            onUpdateAppearance(apPatch);
+                          }
+                        }
+                        onToast('ok', 'Pengaturan berhasil diterapkan');
+                        setModalMode(null);
+                      } catch (err) {
+                        onToast('error', err instanceof Error ? err.message : 'Teks JSON tidak valid');
+                      }
+                    }}
+                  >
+                    Terapkan
+                  </button>
+                  <button
+                    type="button"
+                    className="xora-btn flex-none"
+                    onClick={() => setModalMode(null)}
+                  >
+                    Batal
+                  </button>
+                </>
+              )}
+
+              {modalMode === 'pad-bind' && editingPadIdx !== null && (
+                <>
+                  <b className="text-base text-white">Atur tombol {PAD_KEYS[editingPadIdx]}</b>
+                  <p className="text-[11px] text-white/75">
+                    Pilih aksi tombol untuk mode {padSide === 'game' ? 'Dalam game' : 'Dalam menu'}.
+                  </p>
+                  <select
+                    value={padDraftKey}
+                    onChange={(e) => setPadDraftKey(e.target.value)}
+                    aria-label="Pilih tombol gamepad"
+                    className="px-3 py-2.5 rounded-xl border border-white/35 bg-black/55 text-sm text-white"
+                  >
+                    {PAD_KEY_OPTIONS.map((opt) => (
+                      <option key={opt || '__none'} value={opt} className="bg-[#1b1b22] text-white">
+                        {opt || 'Tidak ada'}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="xora-btn xora-btn-primary flex-none"
+                    onClick={() => {
+                      const next = {
+                        game: [...padMap.game],
+                        menu: [...padMap.menu],
+                      };
+                      next[padSide][editingPadIdx] = padDraftKey;
+                      setPadMap(next);
+                      saveGamepadMap(next);
+                      showToast(`Tombol ${PAD_KEYS[editingPadIdx]} disimpan`);
+                      setEditingPadIdx(null);
+                      setModalMode(null);
+                    }}
+                  >
+                    Simpan
+                  </button>
+                  <button
+                    type="button"
+                    className="xora-btn flex-none"
+                    onClick={() => {
+                      setEditingPadIdx(null);
+                      setModalMode(null);
+                    }}
                   >
                     Batal
                   </button>

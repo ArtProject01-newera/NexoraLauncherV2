@@ -370,7 +370,7 @@ export function XoraSetupOverlay({
                 key={comp.id}
                 className={`xora-part min-h-[104px] py-2.5 px-3 justify-between gap-1.5 ${
                   ok ? 'is-ok' : ''
-                } ${failed ? 'border-red-400/50 bg-red-950/35' : ''} ${
+                } ${failed ? 'border-red-400/50 bg-red-500/14' : ''} ${
                   needsUpdate ? 'border-[#ffb000]/50' : ''
                 }`}
               >
@@ -446,7 +446,7 @@ export function XoraSetupOverlay({
                         type="button"
                         disabled={!comp.compatible}
                         onClick={() => handleInstallOne(comp.id)}
-                        className="h-7 px-2.5 rounded-lg bg-[#e85d00] hover:bg-[#ff6e0d] disabled:opacity-40 text-[10px] font-bold text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        className="h-7 px-2.5 rounded-lg bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] disabled:opacity-40 text-[10px] font-bold text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <Download className="w-3 h-3" aria-hidden="true" />
                         <span>{needsUpdate ? 'Perbarui' : 'Instal'}</span>
@@ -554,7 +554,7 @@ export function XoraSetupOverlay({
               value={mcVersion}
               disabled={installingAny}
               onChange={(e) => setMcVersion(e.target.value)}
-              className="bg-[#1b1b22] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
+              className="bg-[#202027] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
             >
               {MC_PRESETS.map((v) => (
                 <option key={v} value={v}>
@@ -571,7 +571,7 @@ export function XoraSetupOverlay({
               value={abi}
               disabled={installingAny}
               onChange={(e) => setAbi(e.target.value === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a')}
-              className="bg-[#1b1b22] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
+              className="bg-[#202027] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
             >
               <option value="arm64-v8a">arm64-v8a (64-bit)</option>
               <option value="armeabi-v7a">armeabi-v7a (32-bit)</option>
@@ -594,7 +594,7 @@ export function XoraSetupOverlay({
         </div>
 
         {(requestError || (compat?.warnings && compat.warnings.length > 0)) && (
-          <div className="text-left rounded-xl bg-amber-950/35 border border-[#ffb000]/30 p-2.5 space-y-1">
+          <div className="text-left rounded-xl bg-amber-500/14 border border-[#ffb000]/30 p-2.5 space-y-1">
             {requestError && (
               <p className="text-[10.5px] text-red-200 flex items-start gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-300" aria-hidden="true" />
@@ -673,7 +673,7 @@ export function XoraSetupOverlay({
           type="button"
           disabled={!allReady || installingAny}
           onClick={handleEnterClick}
-          className="py-3 px-4 rounded-[30px] bg-[#e85d00] hover:bg-[#ff6e0d] disabled:bg-white/15 disabled:text-white/45 disabled:cursor-not-allowed font-extrabold text-[15px] text-white cursor-pointer transition-colors"
+          className="py-3 px-4 rounded-[30px] bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] disabled:bg-white/15 disabled:text-white/45 disabled:cursor-not-allowed font-extrabold text-[15px] text-white cursor-pointer transition-colors"
         >
           Masuk ke Nexora
         </button>

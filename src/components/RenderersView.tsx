@@ -40,7 +40,7 @@ function statusColor(status: RendererEvaluation['compatibilityStatus']): string 
     case 'incompatible':
       return 'text-red-400';
     case 'not_installed':
-      return 'text-slate-400';
+      return 'text-[#A5A5AE]';
   }
 }
 
@@ -175,14 +175,14 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
       {/* Header & Source Jump Links */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold text-slate-100">Multi Graphics Renderer Engine</h2>
-          <p className="text-sm text-slate-400 max-w-2xl">
+          <h2 className="text-lg font-semibold text-white">Multi Graphics Renderer Engine</h2>
+          <p className="text-sm text-[#A5A5AE] max-w-2xl">
             7 backend modular (Krypton Wrapper, GL4ES, Kopper Zink, MobileGlues, VirGLRenderer, Freedreno, Panfrost) dengan deteksi GPU/Vulkan otomatis hingga Minecraft Java Edition 1.21.4.
           </p>
         </div>
 
         {onOpenFile && (
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 shrink-0 font-mono">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-[#A5A5AE] shrink-0 font-mono">
             <button
               type="button"
               onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/renderer/RendererManager.kt')}
@@ -214,17 +214,17 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
           role="status"
           className={`px-4 py-3 rounded-lg border text-xs leading-5 flex items-start justify-between gap-4 ${
             feedback.kind === 'error'
-              ? 'border-red-900/70 bg-red-950/30 text-red-200'
+              ? 'border-red-500/35 bg-red-500/12 text-red-200'
               : feedback.kind === 'success'
-                ? 'border-emerald-900/70 bg-emerald-950/30 text-emerald-200'
-                : 'border-slate-700 bg-[#0f1623] text-slate-200'
+                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200'
+                : 'border-white/12 bg-[#202027]/72 backdrop-blur-md text-white'
           }`}
         >
           <span>{feedback.message}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-slate-400 hover:text-slate-200 shrink-0 cursor-pointer"
+            className="text-[#A5A5AE] hover:text-white shrink-0 cursor-pointer"
             aria-label="Tutup pesan"
           >
             <X className="w-4 h-4" />
@@ -233,10 +233,10 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
       )}
 
       {/* GPU Profile Selector & Target Minecraft Version */}
-      <section className="border border-slate-800 rounded-xl bg-[#0f1623] p-6 space-y-5">
+      <section className="nx-card p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="flex-1 space-y-1.5">
-            <label htmlFor="gpu-profile-select" className="text-xs font-medium text-slate-300 block">
+            <label htmlFor="gpu-profile-select" className="text-xs font-medium text-white/85 block">
               Profil Deteksi GPU &amp; Driver
             </label>
             <select
@@ -246,7 +246,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                 setProfileId(e.target.value);
                 setVerifiedDetail(null);
               }}
-              className="w-full max-w-xl bg-[#0b0f17] border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-400"
+              className="w-full max-w-xl bg-black/35 border border-white/12 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-400"
             >
               {snapshot?.profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -257,8 +257,8 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-slate-300">Target Minecraft Java</div>
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0b0f17] border border-slate-800 rounded-lg">
+            <div className="text-xs font-medium text-white/85">Target Minecraft Java</div>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-black/35 border border-white/10 rounded-lg">
               {MC_VERSION_OPTIONS.map((ver) => (
                 <button
                   key={ver}
@@ -267,7 +267,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                   className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     mcVersion === ver
                       ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'text-slate-400 hover:text-slate-200'
+                      : 'text-[#A5A5AE] hover:text-white'
                   }`}
                 >
                   {ver}
@@ -279,34 +279,34 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
 
         {/* Detected GPU Capabilities Grid */}
         {profile && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 pt-4 border-t border-slate-800/80 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 pt-4 border-t border-white/10 text-xs">
             <div>
-              <div className="text-slate-500">GPU Vendor</div>
-              <div className="text-slate-100 font-medium mt-0.5 capitalize">{profile.gpuVendor}</div>
+              <div className="text-[#A5A5AE]">GPU Vendor</div>
+              <div className="text-white font-medium mt-0.5 capitalize">{profile.gpuVendor}</div>
             </div>
             <div>
-              <div className="text-slate-500">GPU Model</div>
-              <div className="text-slate-100 font-mono mt-0.5">{profile.gpuModel}</div>
+              <div className="text-[#A5A5AE]">GPU Model</div>
+              <div className="text-white font-mono mt-0.5">{profile.gpuModel}</div>
             </div>
             <div>
-              <div className="text-slate-500">OpenGL ES</div>
-              <div className="text-slate-100 font-mono mt-0.5">
+              <div className="text-[#A5A5AE]">OpenGL ES</div>
+              <div className="text-white font-mono mt-0.5">
                 {profile.glesMajor > 0 ? `ES ${profile.glesMajor}.${profile.glesMinor}` : 'Unavailable'}
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Vulkan Support</div>
+              <div className="text-[#A5A5AE]">Vulkan Support</div>
               <div className={`font-mono mt-0.5 ${profile.vulkanSupported ? 'text-emerald-400' : 'text-amber-400'}`}>
                 {profile.vulkanSupported ? `Vulkan ${profile.vulkanApiVersion}` : 'No Vulkan'}
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Driver</div>
-              <div className="text-slate-200 mt-0.5">{profile.driverName}</div>
+              <div className="text-[#A5A5AE]">Driver</div>
+              <div className="text-white mt-0.5">{profile.driverName}</div>
             </div>
             <div>
-              <div className="text-slate-500">ABI / Mode</div>
-              <div className="text-slate-200 font-mono mt-0.5">
+              <div className="text-[#A5A5AE]">ABI / Mode</div>
+              <div className="text-white font-mono mt-0.5">
                 {profile.androidAbi} · {profile.simulated ? 'Simulasi' : 'Host'}
               </div>
             </div>
@@ -315,28 +315,28 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
 
         {/* Vulkan Extensions & Special Flags */}
         {profile && (
-          <div className="pt-3 border-t border-slate-800/60 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 font-mono">
+          <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#A5A5AE] font-mono">
             <span>
-              EGL: <strong className="text-slate-200">{profile.eglVersion}</strong>
+              EGL: <strong className="text-white">{profile.eglVersion}</strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
               Turnip ICD:{' '}
-              <strong className={profile.hasTurnipIcd ? 'text-emerald-400' : 'text-slate-500'}>
+              <strong className={profile.hasTurnipIcd ? 'text-emerald-400' : 'text-[#A5A5AE]'}>
                 {profile.hasTurnipIcd ? 'available' : 'absent'}
               </strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
               VirGL Socket:{' '}
-              <strong className={profile.hasVirglSocket ? 'text-emerald-400' : 'text-slate-500'}>
+              <strong className={profile.hasVirglSocket ? 'text-emerald-400' : 'text-[#A5A5AE]'}>
                 {profile.hasVirglSocket ? 'active' : 'absent'}
               </strong>
             </span>
             <span aria-hidden="true">·</span>
             <span className="break-all">
               Vulkan Extensions:{' '}
-              <strong className="text-slate-300">
+              <strong className="text-white/85">
                 {profile.vulkanExtensions.length > 0 ? profile.vulkanExtensions.join(', ') : 'none'}
               </strong>
             </span>
@@ -347,11 +347,11 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
       {/* Auto-Detection & Active Renderer Settings Summary (Landscape 2-Col) */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Auto Detection Result */}
-        <div className="border border-slate-800 rounded-xl bg-[#0f1623] p-6 space-y-4">
+        <div className="nx-card p-6 space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="text-xs text-emerald-400 font-medium">Auto Detection Engine</div>
-              <h3 className="text-lg font-semibold text-slate-100 mt-1">
+              <h3 className="text-lg font-semibold text-white mt-1">
                 {loading && !auto ? 'Menganalisis GPU…' : auto?.selectedRendererName || '—'}
               </h3>
             </div>
@@ -359,7 +359,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
               type="button"
               onClick={() => loadSnapshot(profileId, mcVersion)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-200 border border-slate-700 rounded-md hover:bg-slate-800 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-white border border-white/12 rounded-md hover:bg-white/[0.06] cursor-pointer shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Re-detect
@@ -368,19 +368,19 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
 
           {auto && (
             <div className="space-y-3 text-xs">
-              <div className="text-slate-300">
-                Driver direkomendasikan: <strong className="text-slate-100">{auto.recommendedDriver}</strong>
+              <div className="text-white/85">
+                Driver direkomendasikan: <strong className="text-white">{auto.recommendedDriver}</strong>
               </div>
-              <ul className="space-y-1 text-slate-400 leading-5">
+              <ul className="space-y-1 text-[#A5A5AE] leading-5">
                 {auto.reasons.map((r, i) => (
                   <li key={i}>• {r}</li>
                 ))}
               </ul>
               {auto.rejected.length > 0 && (
-                <div className="pt-3 border-t border-slate-800/80 space-y-1">
+                <div className="pt-3 border-t border-white/10 space-y-1">
                   <div className="text-amber-400 font-medium">Diblokir otomatis untuk GPU ini:</div>
                   {auto.rejected.map((rej, i) => (
-                    <div key={i} className="text-slate-400 leading-5">
+                    <div key={i} className="text-[#A5A5AE] leading-5">
                       × {rej}
                     </div>
                   ))}
@@ -391,10 +391,10 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
         </div>
 
         {/* Renderer Settings Readout (Requested Fields) */}
-        <div className="border border-slate-800 rounded-xl bg-[#0f1623] p-6 space-y-4">
+        <div className="nx-card p-6 space-y-4">
           <div>
-            <div className="text-xs text-slate-400 font-medium">Renderer Settings</div>
-            <h3 className="text-lg font-semibold text-slate-100 mt-1">
+            <div className="text-xs text-[#A5A5AE] font-medium">Renderer Settings</div>
+            <h3 className="text-lg font-semibold text-white mt-1">
               {selectedEval ? `${selectedEval.spec.displayName} (Dipilih)` : `${activeSettingsEval?.spec.displayName || '—'} (Rekomendasi)`}
             </h3>
           </div>
@@ -402,37 +402,37 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
           {activeSettingsEval && profile && (
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs">
               <div>
-                <dt className="text-slate-500">Nama Renderer</dt>
-                <dd className="text-slate-100 font-medium mt-0.5">{activeSettingsEval.spec.displayName}</dd>
+                <dt className="text-[#A5A5AE]">Nama Renderer</dt>
+                <dd className="text-white font-medium mt-0.5">{activeSettingsEval.spec.displayName}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Versi Renderer</dt>
-                <dd className="text-slate-100 font-mono mt-0.5">
+                <dt className="text-[#A5A5AE]">Versi Renderer</dt>
+                <dd className="text-white font-mono mt-0.5">
                   v{activeSettingsEval.installedVersion || activeSettingsEval.spec.latestVersion}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">OpenGL Version</dt>
-                <dd className="text-slate-100 font-mono mt-0.5">{activeSettingsEval.spec.targetOpenGlVersion}</dd>
+                <dt className="text-[#A5A5AE]">OpenGL Version</dt>
+                <dd className="text-white font-mono mt-0.5">{activeSettingsEval.spec.targetOpenGlVersion}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">GPU</dt>
-                <dd className="text-slate-100 mt-0.5">{profile.gpuModel}</dd>
+                <dt className="text-[#A5A5AE]">GPU</dt>
+                <dd className="text-white mt-0.5">{profile.gpuModel}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Driver</dt>
-                <dd className="text-slate-100 mt-0.5">{activeSettingsEval.driverSummary}</dd>
+                <dt className="text-[#A5A5AE]">Driver</dt>
+                <dd className="text-white mt-0.5">{activeSettingsEval.driverSummary}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Compatibility Status</dt>
+                <dt className="text-[#A5A5AE]">Compatibility Status</dt>
                 <dd className={`font-medium mt-0.5 ${statusColor(activeSettingsEval.compatibilityStatus)}`}>
                   {statusLabel(activeSettingsEval.compatibilityStatus)} ·{' '}
                   {activeSettingsEval.libraryLoaded ? 'Loaded' : 'Library not loaded'}
                 </dd>
               </div>
-              <div className="sm:col-span-2 pt-2 border-t border-slate-800/80">
-                <dt className="text-slate-500">Rekomendasi</dt>
-                <dd className="text-slate-200 mt-0.5 leading-5">{activeSettingsEval.recommendation}</dd>
+              <div className="sm:col-span-2 pt-2 border-t border-white/10">
+                <dt className="text-[#A5A5AE]">Rekomendasi</dt>
+                <dd className="text-white mt-0.5 leading-5">{activeSettingsEval.recommendation}</dd>
               </div>
             </dl>
           )}
@@ -450,13 +450,13 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
       {/* All 7 Modular Renderer Backends Grid */}
       <section className="space-y-4">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold text-slate-200">Modular Renderer Backends (7)</h3>
-          <span className="text-xs text-slate-500 tabular-nums">Target: Minecraft 1.0 – 1.21.4</span>
+          <h3 className="text-sm font-semibold text-white">Modular Renderer Backends (7)</h3>
+          <span className="text-xs text-[#A5A5AE] tabular-nums">Target: Minecraft 1.0 – 1.21.4</span>
         </div>
 
-        <div className="overflow-x-auto border border-slate-800 rounded-xl bg-[#0f1623]">
+        <div className="overflow-x-auto nx-card">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 text-slate-400">
+            <thead className="border-b border-white/10 text-[#A5A5AE]">
               <tr>
                 <th className="py-3 px-4 font-medium">Renderer &amp; Upstream</th>
                 <th className="py-3 px-4 font-medium">OpenGL / Driver</th>
@@ -465,28 +465,28 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                 <th className="py-3 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80">
+            <tbody className="divide-y divide-white/[0.08]">
               {snapshot?.evaluations.map((ev) => {
                 const isBusy = busyId === ev.spec.id;
                 const isRecommended = auto?.selectedRendererId === ev.spec.id;
                 return (
-                  <tr key={ev.spec.id} className="align-top hover:bg-slate-800/20">
+                  <tr key={ev.spec.id} className="align-top hover:bg-white/[0.06]/20">
                     <td className="py-4 px-4 space-y-1 min-w-[260px]">
                       <div className="flex flex-wrap items-center gap-x-2">
-                        <span className="text-sm font-semibold text-slate-100">{ev.spec.displayName}</span>
-                        <span className="font-mono text-slate-400">v{ev.installedVersion || ev.spec.latestVersion}</span>
+                        <span className="text-sm font-semibold text-white">{ev.spec.displayName}</span>
+                        <span className="font-mono text-[#A5A5AE]">v{ev.installedVersion || ev.spec.latestVersion}</span>
                         {isRecommended && <span className="text-emerald-400 font-medium">· Rekomendasi</span>}
                         {ev.isDefault && <span className="text-sky-400 font-medium">· Default</span>}
                       </div>
-                      <p className="text-slate-400 leading-5 max-w-md">{ev.spec.description}</p>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                      <p className="text-[#A5A5AE] leading-5 max-w-md">{ev.spec.description}</p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#A5A5AE]">
                         <span>{ev.spec.license}</span>
                         <span aria-hidden="true">·</span>
                         <a
                           href={ev.spec.upstreamRepo}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-slate-300 hover:text-emerald-300"
+                          className="inline-flex items-center gap-1 text-white/85 hover:text-emerald-300"
                         >
                           Upstream Repo
                           <ExternalLink className="w-3 h-3" />
@@ -497,27 +497,27 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                     </td>
 
                     <td className="py-4 px-4 space-y-1 whitespace-nowrap">
-                      <div className="font-mono text-slate-200">{ev.spec.targetOpenGlVersion}</div>
-                      <div className="text-slate-400">{ev.driverSummary}</div>
+                      <div className="font-mono text-white">{ev.spec.targetOpenGlVersion}</div>
+                      <div className="text-[#A5A5AE]">{ev.driverSummary}</div>
                     </td>
 
                     <td className="py-4 px-4 space-y-1 font-mono tabular-nums whitespace-nowrap">
-                      <div className="text-slate-200">
+                      <div className="text-white">
                         {ev.spec.minMcVersion} – {ev.spec.maxMcVersion}
                       </div>
-                      <div className="text-slate-500">{ev.spec.supportedAbis.join(', ')}</div>
+                      <div className="text-[#A5A5AE]">{ev.spec.supportedAbis.join(', ')}</div>
                     </td>
 
                     <td className="py-4 px-4 space-y-1 min-w-[200px]">
                       <div className={`font-medium ${statusColor(ev.compatibilityStatus)}`}>
                         {statusLabel(ev.compatibilityStatus)}
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-[#A5A5AE]">
                         {ev.installed ? 'Terdaftar' : 'Belum terpasang'} ·{' '}
                         {ev.libraryLoaded ? 'dlopen OK' : 'Belum dimuat'}
                       </div>
                       {ev.reasons[0] && (
-                        <div className="text-[11px] text-slate-500 leading-4">{ev.reasons[0]}</div>
+                        <div className="text-[11px] text-[#A5A5AE] leading-4">{ev.reasons[0]}</div>
                       )}
                     </td>
 
@@ -539,7 +539,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                               type="button"
                               onClick={() => handleSelect(ev, false)}
                               disabled={isBusy || ev.compatibilityStatus === 'incompatible'}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-200 border border-slate-700 hover:bg-slate-800 rounded-md cursor-pointer disabled:opacity-40"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-white border border-white/12 hover:bg-white/[0.06] rounded-md cursor-pointer disabled:opacity-40"
                             >
                               <Check className="w-3 h-3" />
                               {ev.selected ? 'Selected' : 'Select'}
@@ -548,7 +548,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                               type="button"
                               onClick={() => handleSelect(ev, true)}
                               disabled={isBusy || ev.compatibilityStatus === 'incompatible'}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-200 border border-slate-700 hover:bg-slate-800 rounded-md cursor-pointer disabled:opacity-40"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-white border border-white/12 hover:bg-white/[0.06] rounded-md cursor-pointer disabled:opacity-40"
                               title="Set sebagai default"
                             >
                               <Star className="w-3 h-3" />
@@ -558,7 +558,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                               type="button"
                               onClick={() => handleInstallOrUpdate(ev)}
                               disabled={isBusy}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 border border-slate-800 hover:bg-slate-800 rounded-md cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-white/85 border border-white/10 hover:bg-white/[0.06] rounded-md cursor-pointer"
                             >
                               Update
                             </button>
@@ -566,7 +566,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                               type="button"
                               onClick={() => handleRemove(ev)}
                               disabled={isBusy}
-                              className="inline-flex items-center justify-center p-1.5 text-red-300 border border-slate-800 hover:border-red-900/70 hover:bg-red-950/30 rounded-md cursor-pointer"
+                              className="inline-flex items-center justify-center p-1.5 text-red-300 border border-white/10 hover:border-red-500/35 hover:bg-red-500/12 rounded-md cursor-pointer"
                               aria-label={`Hapus ${ev.spec.displayName}`}
                             >
                               <Trash2 className="w-3 h-3" />
@@ -577,7 +577,7 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
                           type="button"
                           onClick={() => handleVerify(ev)}
                           disabled={isBusy}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-300 border border-slate-800 hover:bg-slate-800 rounded-md cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-white/85 border border-white/10 hover:bg-white/[0.06] rounded-md cursor-pointer"
                         >
                           <ShieldCheck className="w-3 h-3" />
                           Verify
@@ -594,34 +594,34 @@ export function RenderersView({ onOpenFile }: RenderersViewProps) {
 
       {/* Verification Inspection Drawer */}
       {verifiedDetail && (
-        <section className="border border-slate-800 rounded-xl bg-[#0b0f17] p-5 space-y-3 text-xs">
-          <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-3">
+        <section className="border border-white/10 rounded-xl bg-black/35 p-5 space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3">
             <div>
-              <div className="text-slate-400">Hasil Verifikasi &amp; Env Vars</div>
-              <div className="text-base font-semibold text-slate-100 mt-0.5">
+              <div className="text-[#A5A5AE]">Hasil Verifikasi &amp; Env Vars</div>
+              <div className="text-base font-semibold text-white mt-0.5">
                 {verifiedDetail.spec.displayName} ({verifiedDetail.spec.primaryLibraryName})
               </div>
             </div>
             <button
               type="button"
               onClick={() => setVerifiedDetail(null)}
-              className="text-slate-400 hover:text-slate-200 cursor-pointer"
+              className="text-[#A5A5AE] hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <div className="text-slate-400 font-medium">Atribusi &amp; Catatan Kompatibilitas</div>
-              <div className="text-slate-200">{verifiedDetail.spec.attribution}</div>
-              <div className="text-slate-400">Lisensi: {verifiedDetail.spec.license}</div>
+              <div className="text-[#A5A5AE] font-medium">Atribusi &amp; Catatan Kompatibilitas</div>
+              <div className="text-white">{verifiedDetail.spec.attribution}</div>
+              <div className="text-[#A5A5AE]">Lisensi: {verifiedDetail.spec.license}</div>
               {verifiedDetail.reasons.map((r, idx) => (
-                <div key={idx} className="text-slate-300">• {r}</div>
+                <div key={idx} className="text-white/85">• {r}</div>
               ))}
             </div>
             <div className="space-y-1.5">
-              <div className="text-slate-400 font-medium">Environment Variables</div>
-              <pre className="p-3 rounded-lg bg-[#0f1623] border border-slate-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+              <div className="text-[#A5A5AE] font-medium">Environment Variables</div>
+              <pre className="p-3 rounded-lg bg-[#202027]/72 backdrop-blur-md border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto">
                 {Object.entries(verifiedDetail.spec.envVars)
                   .map(([k, v]) => `${k}=${v}`)
                   .join('\n')}

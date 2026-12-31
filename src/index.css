@@ -106,42 +106,47 @@
   }
 }
 
-.nx-glass {
-  background: var(--nx-surface);
+.nx-card {
+  background: rgba(32, 32, 39, 0.72);
   backdrop-filter: blur(18px) saturate(135%);
   -webkit-backdrop-filter: blur(18px) saturate(135%);
-  border: 1px solid var(--nx-border);
-  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  box-shadow: 0 12px 28px -20px rgba(0, 0, 0, 0.85);
 }
 
-.nx-glass-elevated {
-  background: var(--nx-surface-elevated);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+.nx-card-selected {
+  background: color-mix(in srgb, var(--nx-accent) 16%, rgba(32, 32, 39, 0.82));
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  border: 1px solid color-mix(in srgb, var(--nx-accent) 72%, rgba(255, 255, 255, 0.15));
+  border-radius: 16px;
   box-shadow:
-    0 20px 50px -26px rgba(0, 0, 0, 0.9),
-    0 0 36px -20px rgba(232, 93, 0, var(--nx-glow-strength));
+    0 12px 28px -18px rgba(0, 0, 0, 0.85),
+    0 0 0 1px color-mix(in srgb, var(--nx-accent) 32%, transparent);
 }
 
+.nx-btn-primary,
 .xora-btn-primary {
   background: linear-gradient(135deg, color-mix(in srgb, var(--nx-accent) 82%, #ffb000) 0%, var(--nx-accent) 60%, color-mix(in srgb, var(--nx-accent) 82%, #000000) 100%);
   color: #ffffff;
   border: 1px solid rgba(255, 176, 0, 0.42);
   box-shadow:
-    0 12px 30px -12px color-mix(in srgb, var(--nx-accent) 65%, transparent),
+    0 10px 24px -12px color-mix(in srgb, var(--nx-accent) 65%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
   transition: transform calc(180ms * var(--nx-anim-mult)) var(--nx-ease), filter calc(180ms * var(--nx-anim-mult)) var(--nx-ease), box-shadow calc(180ms * var(--nx-anim-mult)) var(--nx-ease);
 }
 
+.nx-btn-primary:hover:not(:disabled),
 .xora-btn-primary:hover:not(:disabled) {
   filter: brightness(1.09);
   transform: translateY(-1px);
   box-shadow:
-    0 16px 38px -12px color-mix(in srgb, var(--nx-accent) 78%, transparent),
+    0 14px 32px -12px color-mix(in srgb, var(--nx-accent) 78%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
+.nx-btn-primary:active:not(:disabled),
 .xora-btn-primary:active:not(:disabled) {
   transform: translateY(0px) scale(0.985);
 }
@@ -885,12 +890,12 @@
 }
 
 .xora-btn-primary {
-  background: #ff6500;
+  background: var(--nx-accent);
   border-color: rgba(255, 176, 0, 0.45);
 }
 
 .xora-btn-primary:hover {
-  background: #ff781c;
+  filter: brightness(1.08);
 }
 
 /* First-time Setup Overlay */
@@ -1088,96 +1093,1083 @@
   }
 }
 
-/* Unified Nexora V3 Frosted-Glass Workspace Shell */
-.xora-substage {
-  position: relative;
-  min-height: 100dvh;
-  width: 100%;
-  background: var(--nx-bg);
-  display: flex;
-  flex-direction: column;
-  padding: clamp(8px, 1.4vw, 18px);
-  overflow-x: hidden;
+/* Unified Prototype Workspace Helpers: .akun 2x2 Grid, .gopt Icon Rail, .hub Grid, Browse Rail, Dual-Panel Overlays */
+.xora-stage[data-overlay="true"] .xora-chip,
+.xora-stage[data-overlay="true"] .xora-acc-drawer {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
-.xora-substage-bg {
-  position: fixed;
-  inset: -36px;
-  background-image: var(--nx-wallpaper-url);
-  background-size: cover;
-  background-position: center;
-  filter: blur(var(--nx-wallpaper-blur)) brightness(0.36) saturate(1.18);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.xora-substage-frame {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  flex: 1;
+.xora-acc-menu-btn {
+  flex: none;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 12px;
-  min-height: 0;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease, border-color 150ms ease;
 }
 
-.xora-subnav {
-  background: rgba(32, 32, 39, 0.72);
-  backdrop-filter: blur(22px) saturate(1.42);
-  -webkit-backdrop-filter: blur(22px) saturate(1.42);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
-  border-radius: 22px;
+.xora-acc-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 210, 122, 0.35);
 }
 
-.xora-subview-card {
-  background: rgba(32, 32, 39, 0.74);
-  backdrop-filter: blur(24px) saturate(1.38);
-  -webkit-backdrop-filter: blur(24px) saturate(1.38);
+.xora-acc-menu-btn:active {
+  transform: scale(0.97);
+}
+
+.xora-acc-menu-ic {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  border-radius: 11px;
+  background: var(--nx-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(232, 93, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Prototype Note Banner */
+.xora-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(255, 176, 0, 0.24);
+  border: 1px solid rgba(255, 210, 122, 0.32);
+  font-size: 12px;
+  color: #fff8e6;
+}
+
+/* Prototype Setting Row (.st) & Animated Switch (.sw) */
+.xora-st {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
-  border-radius: 26px;
+  text-align: left;
+  transition: background-color 150ms ease, transform 150ms ease;
 }
 
-.nx-v3-sidebar {
-  background: rgba(32, 32, 39, 0.72);
-  backdrop-filter: blur(24px) saturate(1.45);
-  -webkit-backdrop-filter: blur(24px) saturate(1.45);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.42);
-  border-radius: 26px;
+.xora-st:is(button):hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
-.nx-v3-nav-item {
+.xora-st:is(button):active {
+  transform: scale(0.985);
+}
+
+.xora-sw-track {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: background-color 0.25s ease;
+}
+
+.xora-sw-track::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.3s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+[aria-checked="true"] > .xora-sw-track,
+.xora-sw-track.is-on {
+  background: var(--nx-accent);
+  border-color: rgba(255, 210, 122, 0.45);
+}
+
+[aria-checked="true"] > .xora-sw-track::after,
+.xora-sw-track.is-on::after {
+  transform: translateX(18px);
+}
+
+/* Prototype Dual-Color RAM Bar (.mem) */
+.xora-mem {
+  position: relative;
+  height: 8px;
+  margin: 6px 0 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  display: flex;
+}
+
+.xora-mem-alloc {
+  height: 100%;
+  background: var(--nx-accent);
+  transition: width 0.2s ease;
+}
+
+.xora-mem-head {
+  height: 100%;
+  background: #ffb000;
+  transition: width 0.2s ease;
+}
+
+/* Prototype Accordion (.ac) & Radio Circles (.rb) */
+.xora-ac {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.xora-ac-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.xora-ac-toggle {
+  flex: 1;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.xora-ac-list {
+  padding: 4px 8px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xora-rb {
   width: 100%;
-  min-height: 38px;
-  padding: 0 12px;
-  border-radius: 13px;
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.78);
-  border: 1px solid transparent;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
-  cursor: pointer;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 10px;
   text-align: left;
-}
-
-.nx-v3-nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 700;
   color: #ffffff;
+  cursor: pointer;
+  transition: background-color 140ms ease;
 }
 
-.nx-v3-nav-item.is-active {
+.xora-rb:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.xora-rb-dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  transition: border-color 160ms ease;
+}
+
+.xora-rb[aria-checked="true"] .xora-rb-dot {
+  border-color: #ff8a00;
+  background: radial-gradient(#ff8a00 4.5px, transparent 5.5px);
+}
+
+/* Prototype Radio Grid (.st.rg) */
+.xora-rg {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 10px 12px;
+}
+
+.xora-rg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+  margin-top: 6px;
+}
+
+/* Prototype Stepper Button inside .st range rows */
+.xora-step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.xora-step-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Prototype Java Runtime List (.jv) & About Rows (.abt) */
+.xora-jv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.xora-jv-bar button {
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.xora-jv-bar button:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.xora-jv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.xora-jv-row.is-active {
+  background: color-mix(in srgb, var(--nx-accent) 28%, rgba(255, 255, 255, 0.1));
+  border-color: rgba(255, 176, 0, 0.55);
+}
+
+/* Prototype Gamepad Chips & Colored Button Icons (.chips, .pk) */
+.xora-chips {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+
+.xora-chips button {
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  font-weight: 700;
+  font-size: 12px;
+  color: #fff;
+  cursor: pointer;
+}
+
+.xora-chips button.is-on {
   background: var(--nx-accent);
-  border-color: rgba(255, 176, 0, 0.45);
+  border-color: var(--nx-accent);
+}
+
+.xora-pk {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.48);
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  font: 800 11px system-ui, sans-serif;
+  color: #fff;
+}
+
+.xora-pk.kA { color: #7ee08a; }
+.xora-pk.kB { color: #ff7a70; }
+.xora-pk.kX { color: #7cb8ff; }
+.xora-pk.kY { color: #ffe066; }
+.xora-pk.kLB,
+.xora-pk.kRB {
+  width: 34px;
+  height: 23px;
+  border-radius: 11px 11px 6px 6px;
+  font-size: 10px;
+}
+.xora-pk.kLT,
+.xora-pk.kRT {
+  width: 30px;
+  height: 28px;
+  border-radius: 7px 7px 13px 13px;
+  font-size: 10px;
+}
+
+.xora-pad-mark {
+  background: #8a6d00;
   color: #ffffff;
+  border-radius: 999px;
+  padding: 2px 9px;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Prototype Frosted Pill Card (.pill) */
+.xora-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.xora-akun-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.xora-akun-cell {
+  min-height: 0;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  animation: xora-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.xora-akun-cell:nth-child(2) { animation-delay: 0.06s; }
+.xora-akun-cell:nth-child(3) { animation-delay: 0.12s; }
+.xora-akun-cell:nth-child(4) { animation-delay: 0.18s; }
+
+.xora-ak-plus {
+  flex: none;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--nx-accent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(232, 93, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition: transform 150ms ease, filter 150ms ease;
+  cursor: pointer;
+}
+
+.xora-ak-plus:hover {
+  filter: brightness(1.08);
+  transform: scale(1.04);
+}
+
+.xora-ak-plus:active {
+  transform: scale(0.96);
+}
+
+.xora-gopt {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  grid-template-rows: 100%;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+.xora-gr {
+  border-radius: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.xora-gr-btn {
+  flex: 1 0 auto;
+  min-height: 54px;
+  border-radius: 13px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 6px 4px;
+  color: rgba(255, 255, 255, 0.8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, transform 150ms ease;
+}
+
+.xora-gr-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.xora-gr-btn.is-active {
+  background: var(--nx-accent);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(232, 93, 0, 0.35);
+}
+
+.xora-gr-btn:active {
+  transform: scale(0.95);
+}
+
+.xora-gc {
+  border-radius: 22px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xora-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(84px, 1fr);
+  gap: 12px;
+}
+
+.xora-hub-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: background-color 160ms ease, border-color 160ms ease, transform 140ms ease;
+  cursor: pointer;
+}
+
+.xora-hub-card:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 210, 122, 0.42);
+}
+
+.xora-hub-card:active {
+  transform: scale(0.98);
+}
+
+/* Prototype Mod & Resource Pack Browser (.browse) */
+.xora-browse {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 176px;
+  grid-template-rows: 42px minmax(0, 1fr);
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  border-radius: 24px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.xora-browse.is-single {
+  grid-template-columns: 74px minmax(0, 1fr);
+}
+
+.xora-browse-rail {
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.xora-browse-rail button {
+  flex: 1 0 auto;
+  min-height: 50px;
+  border-radius: 14px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 6px 4px;
+  color: rgba(255, 255, 255, 0.85);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.xora-browse-rail button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.xora-browse-rail button.is-active {
+  background: var(--nx-accent);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(232, 93, 0, 0.35);
+}
+
+.xora-browse-top {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xora-browse-top-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+
+.xora-browse-top-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.xora-browse-top-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.xora-browse-top-btn.is-primary {
+  background: var(--nx-accent);
+}
+
+.xora-browse-top-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.xora-browse-res {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+.xora-browse-it {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 70px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.xora-browse-it:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 210, 122, 0.38);
+}
+
+.xora-browse-it:active {
+  transform: scale(0.99);
+}
+
+.xora-browse-it-icon {
+  flex: none;
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.xora-browse-flt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.xora-browse-flt input,
+.xora-browse-flt label {
+  flex: none;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(0, 0, 0, 0.34);
+  color: #ffffff;
+}
+
+.xora-browse-flt input {
+  padding: 9px 10px;
+  font-size: 12px;
+  outline: none;
+}
+
+.xora-browse-flt input::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.xora-browse-flt label {
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+  display: block;
+}
+
+.xora-browse-flt select {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
   font-weight: 600;
-  box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--nx-accent) 70%, transparent);
+  color: #ffffff;
+  outline: none;
+  cursor: pointer;
+  margin-top: 1px;
+}
+
+.xora-browse-flt select option {
+  color: #131318;
+  background: #ffffff;
+}
+
+/* Prototype Mod Detail View (.gal, .info, .dbar) */
+.xora-modview-gal {
+  position: relative;
+  flex: 1;
+  min-height: 150px;
+  border-radius: 18px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.xora-modview-gal img {
+  width: 106px;
+  height: 106px;
+  border-radius: 18px;
+  object-fit: cover;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.xora-modview-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.xora-modview-nav:hover {
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.xora-modview-info {
+  flex: none;
+  border-radius: 18px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xora-modview-dbar {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.xora-modview-dbar select {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 14px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.xora-modview-dbar select option {
+  color: #131318;
+  background: #ffffff;
+}
+
+.xora-modview-get {
+  flex: 1;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 24px;
+  background: var(--nx-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: filter 140ms ease, opacity 140ms ease;
+}
+
+.xora-modview-get:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.xora-modview-get:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .xora-browse {
+    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .xora-browse-flt {
+    grid-column: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    overflow-x: auto;
+  }
+  .xora-browse-flt input,
+  .xora-browse-flt label {
+    width: auto;
+    min-width: 125px;
+    flex: 1 1 125px;
+  }
+}
+
+
+/* Prototype Dual-Panel Floating Frosted-Glass Overlay (#fm, #mp, #vl) */
+.xora-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px;
+  background: rgba(16, 12, 16, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.xora-overlay-aside {
+  border-radius: 26px;
+  padding: 18px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  animation: xora-fm-l 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.xora-overlay-aside-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: left;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 140ms ease;
+}
+
+.xora-overlay-aside-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.xora-overlay-aside-btn.is-active {
+  background: var(--nx-accent);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(232, 93, 0, 0.38);
+}
+
+.xora-overlay-main {
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: rgba(36, 24, 28, 0.82);
+  backdrop-filter: blur(20px) saturate(1.38);
+  -webkit-backdrop-filter: blur(20px) saturate(1.38);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.52);
+  transform-origin: left center;
+  animation: xora-fm-r 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+}
+
+@keyframes xora-fm-l {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+@keyframes xora-fm-r {
+  from {
+    opacity: 0;
+    transform: translateX(-34px) scale(0.95, 1);
+  }
+}
+
+/* Portrait Mobile Layout (Android Chrome portrait / narrow screens) */
+@media (max-width: 680px) and (orientation: portrait), (max-width: 620px) {
+  .xora-stage[data-state="set"] .xora-banner,
+  .xora-stage[data-state="ver"] .xora-banner {
+    left: 10px;
+    top: 10px;
+    width: calc(100% - 20px);
+    height: 36%;
+    border-radius: 18px;
+  }
+
+  .xora-stage[data-state="set"] .xora-cap,
+  .xora-stage[data-state="ver"] .xora-cap {
+    left: 18px;
+    top: calc(36% - 58px);
+    width: calc(100% - 36px);
+    height: 54px;
+    padding-right: 6px;
+  }
+
+  .xora-stage[data-state="set"] .xora-play-btn,
+  .xora-stage[data-state="ver"] .xora-play-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .xora-stage[data-state="set"] .xora-panel,
+  .xora-stage[data-state="ver"] .xora-panel {
+    left: 10px;
+    top: calc(36% + 20px);
+    width: calc(100% - 20px);
+    height: calc(64% - 30px);
+    border-radius: 20px;
+  }
+
+  .xora-stage[data-state="set"] .xora-gear,
+  .xora-stage[data-state="ver"] .xora-gear {
+    left: calc(100% - 62px);
+    top: calc(36% + 30px);
+    width: 40px;
+    height: 40px;
+  }
+
+  .xora-stage[data-state="set"] .xora-ptitle,
+  .xora-stage[data-state="ver"] .xora-ptitle {
+    left: 26px;
+    top: calc(36% + 40px);
+    width: auto;
+    text-align: left;
+  }
+
+  .xora-stage[data-state="set"] .xora-panel nav,
+  .xora-stage[data-state="ver"] .xora-panel nav {
+    padding-top: 62px;
+  }
+
+  /* Dash state: sleek top horizontal frosted nav bar + full-width workspace */
+  .xora-stage[data-state="dash"] .xora-panel {
+    left: 10px;
+    top: 10px;
+    width: calc(100% - 20px);
+    height: 62px;
+    border-radius: 18px;
+  }
+
+  .xora-stage[data-state="dash"] .xora-gear {
+    left: 18px;
+    top: 19px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .xora-stage[data-state="dash"] .xora-ptitle {
+    display: none;
+  }
+
+  .xora-stage[data-state="dash"] .xora-panel nav {
+    padding: 8px 10px 8px 64px !important;
+    flex-direction: row !important;
+    align-items: center;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 6px !important;
+  }
+
+  .xora-stage[data-state="dash"] .xora-menu-btn {
+    height: 44px;
+    padding: 0 12px;
+    font-size: 12px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .xora-dash {
+    left: 10px;
+    top: 82px;
+    width: calc(100% - 20px);
+    height: calc(100% - 92px);
+  }
+
+  .xora-akun-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+  }
+
+  .xora-gopt {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .xora-gr {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px;
+  }
+
+  .xora-gr-btn {
+    flex: 0 0 auto;
+    min-width: 68px;
+    min-height: 50px;
+    padding: 6px 8px;
+  }
+
+  .xora-browse {
+    grid-template-columns: 1fr;
+    grid-template-rows: 44px auto minmax(0, 1fr);
+  }
+
+  .xora-browse-rail {
+    grid-row: 2;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .xora-browse-rail button {
+    flex: 0 0 auto;
+    min-width: 64px;
+    min-height: 48px;
+    padding: 4px 8px;
+  }
+
+  .xora-hub-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .xora-acc-drawer {
+    left: -100%;
+    width: min(320px, calc(100% - 20px));
+  }
+
+  .xora-stage[data-state="acc"] .xora-acc-drawer {
+    left: 10px;
+  }
+
+  .xora-setup {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding: 10px;
+  }
+
+  .xora-overlay {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .xora-overlay-aside {
+    padding: 10px 12px;
+    border-radius: 18px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .xora-overlay-aside-btn {
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+
+  .xora-overlay-main {
+    border-radius: 18px;
+  }
 }
 
 .nx-v3-row {

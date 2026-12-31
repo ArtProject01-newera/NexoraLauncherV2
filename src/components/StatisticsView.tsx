@@ -161,7 +161,7 @@ export function StatisticsView({ instances, onPlayInstance }: StatisticsViewProp
       </div>
 
       {sessions.length === 0 ? (
-        <div className="rounded-2xl bg-black/25 border border-white/10 py-14 px-6 text-center space-y-2.5">
+        <div className="nx-card py-14 px-6 text-center space-y-2.5">
           <BarChart3 className="w-7 h-7 text-white/35 mx-auto" aria-hidden="true" />
           <p className="text-sm text-white/90">Belum ada statistik sesi tercatat.</p>
           <p className="text-xs text-[#A5A5AE] max-w-md mx-auto">
@@ -172,7 +172,7 @@ export function StatisticsView({ instances, onPlayInstance }: StatisticsViewProp
         <>
           {/* Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-4">
+            <section className="nx-card p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white">Distribusi Sesi Hari Ini</h2>
                 <span className="text-xs text-[#A5A5AE] font-mono tabular-nums">
@@ -198,7 +198,7 @@ export function StatisticsView({ instances, onPlayInstance }: StatisticsViewProp
               </div>
             </section>
 
-            <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-3">
+            <section className="nx-card p-5 space-y-3">
               <h2 className="text-sm font-semibold text-white">Tren 7 Hari Terakhir</h2>
               <svg viewBox="0 0 300 144" className="w-full h-[140px]" role="img" aria-label="Grafik tren sesi 7 hari">
                 <line x1="10" y1="120" x2="290" y2="120" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
@@ -223,7 +223,7 @@ export function StatisticsView({ instances, onPlayInstance }: StatisticsViewProp
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-3">
+            <section className="nx-card p-5 space-y-3">
               <h2 className="text-sm font-semibold text-white">Versi Paling Sering Dimainkan</h2>
               <div className="space-y-2">
                 {stats.topVersions.map((v) => (
@@ -249,7 +249,7 @@ export function StatisticsView({ instances, onPlayInstance }: StatisticsViewProp
               </div>
             </section>
 
-            <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-3">
+            <section className="nx-card p-5 space-y-3">
               <h2 className="text-sm font-semibold text-white">Sesi Terbaru</h2>
               <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                 {sessions.slice(0, 15).map((s) => (

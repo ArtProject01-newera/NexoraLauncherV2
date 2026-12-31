@@ -40,7 +40,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
 
   return (
     <div className="space-y-6 nx-page-enter">
-      <div className="rounded-3xl bg-black/25 border border-white/12 p-6 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start gap-6">
+      <div className="nx-card p-6 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start gap-6">
         <div className="p-4 rounded-3xl xora-glass shrink-0">
           <NexoraLogo size={64} />
         </div>
@@ -82,7 +82,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-3">
+        <section className="nx-card p-5 space-y-3">
           <h2 className="font-display text-base font-bold text-white">Pustaka &amp; Teknologi</h2>
           <div className="space-y-2">
             {LIBRARIES.map((lib) => (
@@ -94,7 +94,7 @@ export function AboutView({ onNavigate }: AboutViewProps) {
           </div>
         </section>
 
-        <section className="rounded-2xl bg-black/25 border border-white/10 p-5 space-y-3">
+        <section className="nx-card p-5 space-y-3">
           <h2 className="font-display text-base font-bold text-white">Modul Teknis &amp; Sumber Android</h2>
           <p className="text-xs text-[#A5A5AE] leading-relaxed">
             Inspeksi langsung arsitektur native Kotlin/C++, Java Engine, dan file Gradle Android (<span className="font-mono text-white/80">com.nexora.launcher</span>).

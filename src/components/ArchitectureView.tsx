@@ -38,15 +38,15 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
       {/* ABI Isolation Matrix */}
       <section className="space-y-4">
         <div>
-          <h2 className="text-lg font-semibold text-zinc-100">ABI Isolation Matrix</h2>
-          <p className="mt-1 text-sm text-zinc-400">
+          <h2 className="text-lg font-semibold text-white">ABI Isolation Matrix</h2>
+          <p className="mt-1 text-sm text-[#A5A5AE]">
             Universal APK packaging is disabled in Gradle so 32-bit and 64-bit native libraries never mix.
           </p>
         </div>
 
-        <div className="overflow-x-auto border border-white/10 rounded-xl bg-[#0f1015]">
+        <div className="overflow-x-auto nx-card">
           <table className="w-full text-sm text-left">
-            <thead className="border-b border-white/10 text-xs text-zinc-400">
+            <thead className="border-b border-white/10 text-xs text-[#A5A5AE]">
               <tr>
                 <th className="py-3 px-4 font-medium">Property</th>
                 <th className="py-3 px-4 font-medium">armeabi-v7a (ARMv7 32-bit)</th>
@@ -55,39 +55,39 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
             </thead>
             <tbody className="divide-y divide-white/10 font-mono text-xs tabular-nums">
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">Primary Engine</td>
-                <td className="py-3 px-4 text-zinc-200">Pure Java / Kotlin + Android API</td>
-                <td className="py-3 px-4 text-zinc-200">Pure Java / Kotlin + Android API</td>
+                <td className="py-3 px-4 font-sans text-white/85">Primary Engine</td>
+                <td className="py-3 px-4 text-white">Pure Java / Kotlin + Android API</td>
+                <td className="py-3 px-4 text-white">Pure Java / Kotlin + Android API</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">ELF e_machine</td>
-                <td className="py-3 px-4 text-zinc-200">40 (EM_ARM)</td>
-                <td className="py-3 px-4 text-zinc-200">183 (EM_AARCH64)</td>
+                <td className="py-3 px-4 font-sans text-white/85">ELF e_machine</td>
+                <td className="py-3 px-4 text-white">40 (EM_ARM)</td>
+                <td className="py-3 px-4 text-white">183 (EM_AARCH64)</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">versionCode Offset</td>
-                <td className="py-3 px-4 text-zinc-200">+1000</td>
-                <td className="py-3 px-4 text-zinc-200">+2000</td>
+                <td className="py-3 px-4 font-sans text-white/85">versionCode Offset</td>
+                <td className="py-3 px-4 text-white">+1000</td>
+                <td className="py-3 px-4 text-white">+2000</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">RAM Cap Guardrail</td>
-                <td className="py-3 px-4 text-zinc-200">1536 MB max</td>
-                <td className="py-3 px-4 text-zinc-200">8192 MB max</td>
+                <td className="py-3 px-4 font-sans text-white/85">RAM Cap Guardrail</td>
+                <td className="py-3 px-4 text-white">1536 MB max</td>
+                <td className="py-3 px-4 text-white">8192 MB max</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">CMake Renderer Flags</td>
-                <td className="py-3 px-4 text-zinc-200">-marm -mfpu=neon -mfloat-abi=softfp</td>
-                <td className="py-3 px-4 text-zinc-200">-march=armv8-a</td>
+                <td className="py-3 px-4 font-sans text-white/85">CMake Renderer Flags</td>
+                <td className="py-3 px-4 text-white">-marm -mfpu=neon -mfloat-abi=softfp</td>
+                <td className="py-3 px-4 text-white">-march=armv8-a</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">Compatible Renderers</td>
-                <td className="py-3 px-4 text-zinc-200">gl4es</td>
-                <td className="py-3 px-4 text-zinc-200">gl4es, mobileglues, kopper_zink, freedreno, panfrost</td>
+                <td className="py-3 px-4 font-sans text-white/85">Compatible Renderers</td>
+                <td className="py-3 px-4 text-white">gl4es</td>
+                <td className="py-3 px-4 text-white">gl4es, mobileglues, kopper_zink, freedreno, panfrost</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-sans text-zinc-300">Page Size Alignment</td>
-                <td className="py-3 px-4 text-zinc-200">16384 bytes (-z max-page-size)</td>
-                <td className="py-3 px-4 text-zinc-200">16384 bytes (-z max-page-size)</td>
+                <td className="py-3 px-4 font-sans text-white/85">Page Size Alignment</td>
+                <td className="py-3 px-4 text-white">16384 bytes (-z max-page-size)</td>
+                <td className="py-3 px-4 text-white">16384 bytes (-z max-page-size)</td>
               </tr>
             </tbody>
           </table>
@@ -97,13 +97,13 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
       {/* Pure Java Engine Natif Modules */}
       <section className="space-y-4">
         <div>
-          <h2 className="text-lg font-semibold text-zinc-100">Pure Java Engine Modules (8)</h2>
-          <p className="mt-1 text-sm text-zinc-400">
+          <h2 className="text-lg font-semibold text-white">Pure Java Engine Modules (8)</h2>
+          <p className="mt-1 text-sm text-[#A5A5AE]">
             Seluruh modul inti NEXORA Launcher kini ditulis murni dengan Kotlin/Java dan Android APIs. Klik modul untuk membuka source code.
           </p>
         </div>
 
-        <div className="border border-orange-500/25 rounded-xl overflow-hidden bg-[#101016] divide-y divide-white/10">
+        <div className="border border-[var(--nx-accent)]/25 rounded-xl overflow-hidden bg-[#181820]/85 divide-y divide-white/10">
           {JAVA_ENGINE_MODULES.map((mod, idx) => (
             <button
               key={mod.name}
@@ -111,11 +111,11 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
               onClick={() => onOpenFile(mod.path)}
               className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-6 text-left hover:bg-orange-500/10 transition-colors cursor-pointer"
             >
-              <span className="font-mono text-xs text-orange-400/80 tabular-nums w-6 shrink-0">
+              <span className="font-mono text-xs text-[#FFB000]/80 tabular-nums w-6 shrink-0">
                 {String(idx + 1).padStart(2, '0')}
               </span>
-              <span className="font-mono text-xs text-orange-300 w-52 shrink-0">{mod.name}</span>
-              <span className="text-xs text-zinc-300 flex-1">{mod.role}</span>
+              <span className="font-mono text-xs text-[#FFB000] w-52 shrink-0">{mod.name}</span>
+              <span className="text-xs text-white/85 flex-1">{mod.role}</span>
             </button>
           ))}
         </div>
@@ -124,17 +124,17 @@ export function ArchitectureView({ onOpenFile }: ArchitectureViewProps) {
       {/* Build Commands */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-lg font-semibold text-zinc-100">Separate ABI Build Commands (JDK 17 + Gradle)</h2>
+          <h2 className="text-lg font-semibold text-white">Separate ABI Build Commands (JDK 17 + Gradle)</h2>
           <button
             type="button"
             onClick={handleCopyCommands}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 border border-white/15 rounded-lg hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white border border-white/15 rounded-lg hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copiedCmd ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedCmd ? 'Copied' : 'Copy Commands'}
           </button>
         </div>
-        <pre className="p-4 border border-white/10 rounded-xl bg-[#0b0b10] font-mono text-xs text-zinc-200 overflow-x-auto leading-6">
+        <pre className="p-4 border border-white/10 rounded-xl bg-black/35 font-mono text-xs text-white overflow-x-auto leading-6">
           {BUILD_COMMANDS}
         </pre>
       </section>

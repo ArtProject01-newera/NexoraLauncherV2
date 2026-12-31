@@ -176,14 +176,14 @@ export function VersionInstallerView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
           <h1 className="font-display text-2xl font-semibold text-white">Version Installer</h1>
-          <p className="text-sm text-zinc-400 mt-1">
+          <p className="text-sm text-[#A5A5AE] mt-1">
             Buat instance terisolasi langsung dari manifest resmi Mojang dan pasang mod loader resmi.
           </p>
         </div>
         <button
           type="button"
           onClick={loadMetadata}
-          className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-white inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingDetail ? 'animate-spin' : ''}`} aria-hidden="true" />
           Muat Ulang Metadata
@@ -192,21 +192,21 @@ export function VersionInstallerView({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Form Column */}
-        <section className="lg:col-span-2 nx-glass rounded-2xl p-6 space-y-5">
+        <section className="lg:col-span-2 nx-card p-5 sm:p-6 space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-zinc-300">Nama Instance</span>
+              <span className="text-xs font-medium text-white/85">Nama Instance</span>
               <input
                 type="text"
                 value={instanceName}
                 onChange={(e) => setInstanceName(e.target.value)}
                 placeholder="Contoh: Survival 1.21.4 Fabric"
-                className="w-full h-11 px-3.5 rounded-xl bg-[#0b0b10] border border-white/10 text-sm text-white"
+                className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/10 text-sm text-white"
               />
             </label>
 
             <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-zinc-300">Versi Minecraft Java (Mojang Resmi)</span>
+              <span className="text-xs font-medium text-white/85">Versi Minecraft Java (Mojang Resmi)</span>
               <select
                 value={mcVersion}
                 onChange={(e) => {
@@ -214,7 +214,7 @@ export function VersionInstallerView({
                   setMcVersion(next);
                   setInstanceName(`Nexora ${next} ${loader}`);
                 }}
-                className="w-full h-11 px-3.5 rounded-xl bg-[#0b0b10] border border-white/10 text-sm text-white tabular-nums"
+                className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/10 text-sm text-white tabular-nums"
               >
                 {versions.length === 0 ? (
                   <option value={mcVersion}>{mcVersion}</option>
@@ -231,7 +231,7 @@ export function VersionInstallerView({
 
           {/* Loader selection */}
           <div className="space-y-2">
-            <span className="text-xs font-medium text-zinc-300">Pilih Mod Loader</span>
+            <span className="text-xs font-medium text-white/85">Pilih Mod Loader</span>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {LOADERS.map((item) => {
                 const active = loader === item.id;
@@ -245,8 +245,8 @@ export function VersionInstallerView({
                     }}
                     className={`h-10 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-orange-600/20 border-orange-500/60 text-orange-200'
-                        : 'bg-[#0b0b10] border-white/10 text-zinc-400 hover:text-white'
+                        ? 'bg-[var(--nx-accent)]/18 border-[var(--nx-accent)]/60 text-white'
+                        : 'bg-black/35 border-white/10 text-[#A5A5AE] hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -258,13 +258,13 @@ export function VersionInstallerView({
 
           {loader !== 'vanilla' && (
             <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-zinc-300">
+              <span className="text-xs font-medium text-white/85">
                 Versi {loader.charAt(0).toUpperCase() + loader.slice(1)} Resmi
               </span>
               <select
                 value={selectedLoaderVersion}
                 onChange={(e) => setSelectedLoaderVersion(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-[#0b0b10] border border-white/10 text-sm text-white font-mono"
+                className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/10 text-sm text-white font-mono"
               >
                 {loaderVersions.length === 0 ? (
                   <option value="">Otomatis (versi stabil terbaru)</option>
@@ -306,16 +306,16 @@ export function VersionInstallerView({
               )}
               {installing ? 'Memasang...' : 'Install Instance'}
             </button>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-[#A5A5AE]">
               Mengunduh metadata resmi &amp; mencatat ke Download Manager.
             </span>
           </div>
         </section>
 
         {/* Live Metadata Summary */}
-        <section className="nx-glass rounded-2xl p-6 space-y-4">
+        <section className="nx-card p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2 text-white font-display font-semibold">
-            <Layers className="w-4 h-4 text-orange-400" aria-hidden="true" />
+            <Layers className="w-4 h-4 text-[#FFB000]" aria-hidden="true" />
             Rincian Metadata Resmi
           </div>
 
@@ -328,34 +328,34 @@ export function VersionInstallerView({
           ) : detail ? (
             <dl className="space-y-3 text-xs">
               <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
-                <dt className="text-zinc-400">Main Class</dt>
-                <dd className="text-zinc-100 font-mono text-right truncate max-w-[180px]">{detail.mainClass}</dd>
+                <dt className="text-[#A5A5AE]">Main Class</dt>
+                <dd className="text-white font-mono text-right truncate max-w-[180px]">{detail.mainClass}</dd>
               </div>
               <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
-                <dt className="text-zinc-400">Java Runtime</dt>
-                <dd className="text-orange-300 font-mono tabular-nums">
+                <dt className="text-[#A5A5AE]">Java Runtime</dt>
+                <dd className="text-[#FFB000] font-mono tabular-nums">
                   {runtimeInfo?.recommendedRuntimeId || `Java ${detail.javaVersion?.majorVersion || 21}`}
                 </dd>
               </div>
               <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
-                <dt className="text-zinc-400">Library Kompatibel</dt>
-                <dd className="text-zinc-100 font-mono tabular-nums">
+                <dt className="text-[#A5A5AE]">Library Kompatibel</dt>
+                <dd className="text-white font-mono tabular-nums">
                   {detail.librariesSummary.compatible} / {detail.librariesSummary.total}
                 </dd>
               </div>
               <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
-                <dt className="text-zinc-400">Ukuran Client JAR</dt>
-                <dd className="text-zinc-100 font-mono tabular-nums">
+                <dt className="text-[#A5A5AE]">Ukuran Client JAR</dt>
+                <dd className="text-white font-mono tabular-nums">
                   {detail.client ? `${(detail.client.size / (1024 * 1024)).toFixed(2)} MB` : '—'}
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-zinc-400">Manifest SHA-1</dt>
-                <dd className="text-zinc-300 font-mono">{detail.manifestSha1.slice(0, 12)}...</dd>
+                <dt className="text-[#A5A5AE]">Manifest SHA-1</dt>
+                <dd className="text-white/85 font-mono">{detail.manifestSha1.slice(0, 12)}...</dd>
               </div>
             </dl>
           ) : (
-            <p className="text-xs text-zinc-500">Pilih versi Minecraft untuk memeriksa manifest Mojang.</p>
+            <p className="text-xs text-[#A5A5AE]">Pilih versi Minecraft untuk memeriksa manifest Mojang.</p>
           )}
         </section>
       </div>

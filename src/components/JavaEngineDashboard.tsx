@@ -95,27 +95,27 @@ export function JavaEngineDashboard({
   return (
     <div className="space-y-6">
       {/* Primary Java Engine Hero Card */}
-      <section className="nx-glass-elevated rounded-2xl border border-white/10 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <section className="nx-card p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-2.5 max-w-2xl">
-          <div className="inline-flex items-center gap-2 text-xs font-mono text-orange-300">
+          <div className="inline-flex items-center gap-2 text-xs font-mono text-[#FFB000]">
             <Cpu className="w-4 h-4" aria-hidden="true" />
             <span>NEXORA JAVA ENGINE NATIF · KOTLIN + JNI + OPENJDK ANDROID</span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight">
             Java Game Engine untuk Minecraft Java Edition
           </h1>
-          <p className="text-sm text-zinc-300 leading-relaxed">
+          <p className="text-sm text-white/85 leading-relaxed">
             Arsitektur peluncuran utama telah bermigrasi dari Rust Engine ke{' '}
             <button
               type="button"
               onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaGameLaunchManager.kt')}
-              className="font-mono text-orange-300 underline decoration-orange-500/40 hover:text-orange-200 cursor-pointer"
+              className="font-mono text-[#FFB000] underline decoration-orange-500/40 hover:text-[#FFD27A] cursor-pointer"
             >
               JavaGameLaunchManager.kt
             </button>{' '}
             yang memuat manifest Mojang, menggabungkan profil Fabric/Forge/NeoForge/Quilt, memeriksa runtime Java Android,
-            dan memanggil <span className="font-mono text-zinc-100">dlopen(libjvm.so)</span> +{' '}
-            <span className="font-mono text-zinc-100">JNI_CreateJavaVM</span> lewat jembatan grafis OpenGL ES.
+            dan memanggil <span className="font-mono text-white">dlopen(libjvm.so)</span> +{' '}
+            <span className="font-mono text-white">JNI_CreateJavaVM</span> lewat jembatan grafis OpenGL ES.
           </p>
         </div>
 
@@ -124,7 +124,7 @@ export function JavaEngineDashboard({
             <select
               value={activeInstance?.id || ''}
               onChange={(e) => onSelectInstance(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-zinc-100 min-w-[230px]"
+              className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white min-w-[230px]"
               aria-label="Pilih instance aktif"
             >
               {instances.map((inst) => (
@@ -147,7 +147,7 @@ export function JavaEngineDashboard({
       </section>
 
       {/* Honest Container Notice */}
-      <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 px-4 py-3 flex items-start gap-3 text-xs text-amber-100/90">
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-start gap-3 text-xs text-amber-100/90">
         <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
         <p className="leading-relaxed">
           Status jujur: workbench web ini mengelola manifest Mojang resmi, mod loader, instance, resource pack, shader, dan modpack secara nyata.
@@ -157,8 +157,8 @@ export function JavaEngineDashboard({
 
       {/* Live Engine Status Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="nx-glass rounded-xl border border-white/10 p-4 space-y-1.5">
-          <div className="text-[11px] text-zinc-400">Versi Aktif</div>
+        <div className="nx-card p-4 space-y-1.5">
+          <div className="text-[11px] text-[#A5A5AE]">Versi Aktif</div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-base font-semibold text-white truncate">
               {activeInstance ? `MC ${activeInstance.versionId}` : 'Belum ada instance'}
@@ -169,37 +169,37 @@ export function JavaEngineDashboard({
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
             )}
           </div>
-          <div className="text-[11px] text-zinc-400">
+          <div className="text-[11px] text-[#A5A5AE]">
             {installedRec
               ? `Terinstal & terverifikasi (${installedRec.librariesCount} libs)`
               : 'Belum diunduh di Version Manager'}
           </div>
         </div>
 
-        <div className="nx-glass rounded-xl border border-white/10 p-4 space-y-1.5">
-          <div className="text-[11px] text-zinc-400">Mod Loader</div>
+        <div className="nx-card p-4 space-y-1.5">
+          <div className="text-[11px] text-[#A5A5AE]">Mod Loader</div>
           <div className="text-base font-semibold text-white capitalize truncate">
             {activeInstance?.modLoader || 'vanilla'}
           </div>
-          <div className="text-[11px] text-zinc-400 font-mono truncate">
+          <div className="text-[11px] text-[#A5A5AE] font-mono truncate">
             {activeInstance?.modLoaderVersion || 'Tanpa loader (Vanilla)'}
           </div>
         </div>
 
-        <div className="nx-glass rounded-xl border border-white/10 p-4 space-y-1.5">
-          <div className="text-[11px] text-zinc-400">Java Runtime &amp; ABI</div>
+        <div className="nx-card p-4 space-y-1.5">
+          <div className="text-[11px] text-[#A5A5AE]">Java Runtime &amp; ABI</div>
           <div className="text-base font-semibold text-white truncate">
             {installedRec?.recommendedRuntimeId || settings.defaultRuntimeId}
           </div>
-          <div className="text-[11px] text-zinc-400 font-mono">
+          <div className="text-[11px] text-[#A5A5AE] font-mono">
             {settings.deviceAbi} · RAM {activeInstance?.maxMemoryMb ?? settings.defaultRamMb} MB
           </div>
         </div>
 
-        <div className="nx-glass rounded-xl border border-white/10 p-4 space-y-1.5">
-          <div className="text-[11px] text-zinc-400">Renderer &amp; Akun</div>
+        <div className="nx-card p-4 space-y-1.5">
+          <div className="text-[11px] text-[#A5A5AE]">Renderer &amp; Akun</div>
           <div className="text-base font-semibold text-white truncate">{activeRenderer}</div>
-          <div className="text-[11px] text-zinc-400 truncate">
+          <div className="text-[11px] text-[#A5A5AE] truncate">
             {activeAccount ? `${activeAccount.username} (${activeAccount.accountType})` : 'Belum login akun'}
           </div>
         </div>
@@ -212,7 +212,7 @@ export function JavaEngineDashboard({
           <button
             type="button"
             onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/JavaRuntimeManager.kt')}
-            className="text-xs font-mono text-zinc-400 hover:text-orange-300 cursor-pointer"
+            className="text-xs font-mono text-[#A5A5AE] hover:text-[#FFB000] cursor-pointer"
           >
             Lihat source Java Engine →
           </button>
@@ -226,11 +226,11 @@ export function JavaEngineDashboard({
                 key={m.id}
                 type="button"
                 onClick={() => onNavigate(m.id)}
-                className="nx-glass rounded-xl border border-white/10 hover:border-orange-500/45 p-4 text-left space-y-2 transition-colors cursor-pointer group"
+                className="nx-card hover:border-[var(--nx-accent)]/55 p-4 text-left space-y-2 transition-colors cursor-pointer group"
               >
-                <Icon className="w-5 h-5 text-orange-400 group-hover:text-orange-300" aria-hidden="true" />
+                <Icon className="w-5 h-5 text-[#FFB000] group-hover:text-[#FFB000]" aria-hidden="true" />
                 <div className="text-sm font-medium text-white">{m.title}</div>
-                <p className="text-[11px] text-zinc-400 leading-snug">{m.desc}</p>
+                <p className="text-[11px] text-[#A5A5AE] leading-snug">{m.desc}</p>
               </button>
             );
           })}

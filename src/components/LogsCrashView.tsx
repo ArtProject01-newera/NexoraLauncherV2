@@ -205,7 +205,7 @@ export function LogsCrashView() {
                     {entry.level}
                   </span>
                   <span className="text-white/55 shrink-0">[{entry.source}]</span>
-                  <span className="text-zinc-100 break-words">{entry.message}</span>
+                  <span className="text-white break-words">{entry.message}</span>
                 </div>
               ))}
             </div>
@@ -214,7 +214,7 @@ export function LogsCrashView() {
       ) : (
         <section className="space-y-3">
           {filteredCrashes.length === 0 ? (
-            <div className="rounded-2xl bg-black/25 border border-white/10 py-14 text-center space-y-2">
+            <div className="nx-card py-14 text-center space-y-2">
               <AlertTriangle className="w-6 h-6 text-white/35 mx-auto" aria-hidden="true" />
               <p className="text-sm text-white/85">Belum ada laporan crash tercatat.</p>
             </div>
@@ -231,7 +231,7 @@ export function LogsCrashView() {
                 </div>
                 <p className="text-xs text-red-300">{c.reason}</p>
                 {c.excerpt && (
-                  <pre className="p-3 rounded-xl bg-black/50 border border-white/10 text-[11px] font-mono text-zinc-200 overflow-x-auto max-h-48">
+                  <pre className="p-3 rounded-xl bg-black/50 border border-white/10 text-[11px] font-mono text-white overflow-x-auto max-h-48">
                     {c.excerpt}
                   </pre>
                 )}

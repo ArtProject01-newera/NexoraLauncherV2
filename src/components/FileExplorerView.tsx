@@ -92,18 +92,18 @@ export function FileExplorerView({
   }, [detail]);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 border border-slate-800 rounded-lg overflow-hidden bg-[#0f1623] min-h-[640px]">
+    <div className="grid grid-cols-1 lg:grid-cols-12 border border-white/10 rounded-lg overflow-hidden bg-[#202027]/72 backdrop-blur-md min-h-[640px]">
       {/* File List Rail */}
-      <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col">
-        <div className="p-4 border-b border-slate-800 space-y-3">
+      <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col">
+        <div className="p-4 border-b border-white/10 space-y-3">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <Search className="w-4 h-4 text-[#A5A5AE] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter source files..."
-              className="w-full bg-[#0b0f17] border border-slate-800 rounded-md pl-9 pr-3 py-2 text-sm text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/70"
+              className="w-full bg-black/35 border border-white/10 rounded-md pl-9 pr-3 py-2 text-sm text-white placeholder:text-[#A5A5AE] focus:outline-none focus:border-emerald-500/70"
             />
           </div>
 
@@ -116,7 +116,7 @@ export function FileExplorerView({
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   layer === item.id
                     ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                    : 'text-[#A5A5AE] hover:text-white hover:bg-white/[0.06]/70'
                 }`}
               >
                 {item.label}
@@ -125,17 +125,17 @@ export function FileExplorerView({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto max-h-[580px] divide-y divide-slate-800/60">
+        <div className="flex-1 overflow-y-auto max-h-[580px] divide-y divide-white/[0.08]">
           {loading && (
             <div className="p-4 space-y-2">
               {[0, 1, 2, 3, 4, 5].map((i) => (
-                <div key={i} className="h-9 rounded bg-slate-800/50 animate-pulse" />
+                <div key={i} className="h-9 rounded bg-white/[0.06] animate-pulse" />
               ))}
             </div>
           )}
 
           {!loading && filteredFiles.length === 0 && (
-            <div className="p-6 text-sm text-slate-400">
+            <div className="p-6 text-sm text-[#A5A5AE]">
               No files match this filter.
             </div>
           )}
@@ -151,11 +151,11 @@ export function FileExplorerView({
                   className={`w-full text-left px-4 py-2.5 transition-colors cursor-pointer ${
                     active
                       ? 'bg-emerald-500/10 text-emerald-200'
-                      : 'text-slate-300 hover:bg-slate-800/40'
+                      : 'text-white/85 hover:bg-white/[0.06]/40'
                   }`}
                 >
                   <div className="font-mono text-xs truncate">{file.path}</div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
+                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#A5A5AE] tabular-nums">
                     <span>{file.language}</span>
                     <span aria-hidden="true">·</span>
                     <span>{file.lines} lines</span>
@@ -169,14 +169,14 @@ export function FileExplorerView({
       </aside>
 
       {/* Code Viewer */}
-      <section className="lg:col-span-8 flex flex-col min-w-0 bg-[#0b0f17]">
-        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-4 bg-[#0f1623]">
+      <section className="lg:col-span-8 flex flex-col min-w-0 bg-black/35">
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-4 bg-[#202027]/72 backdrop-blur-md">
           <div className="min-w-0">
-            <div className="font-mono text-xs text-slate-200 truncate">
+            <div className="font-mono text-xs text-white truncate">
               {selectedPath || 'Select a file to inspect'}
             </div>
             {detail && (
-              <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+              <div className="mt-0.5 text-[11px] text-[#A5A5AE] tabular-nums">
                 {detail.layer} · {detail.lines} lines · {formatBytes(detail.sizeBytes)}
               </div>
             )}
@@ -187,7 +187,7 @@ export function FileExplorerView({
               type="button"
               onClick={handleCopy}
               disabled={!detail}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 rounded-md hover:bg-slate-800 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white border border-white/12 rounded-md hover:bg-white/[0.06] transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Copied' : 'Copy'}
@@ -196,7 +196,7 @@ export function FileExplorerView({
               type="button"
               onClick={handleDownloadSingle}
               disabled={!detail}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 border border-slate-700 rounded-md hover:bg-slate-800 transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white border border-white/12 rounded-md hover:bg-white/[0.06] transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Save
@@ -206,7 +206,7 @@ export function FileExplorerView({
 
         <div className="flex-1 overflow-auto max-h-[600px]">
           {fileLoading && (
-            <div className="p-6 text-sm text-slate-400">Loading source file...</div>
+            <div className="p-6 text-sm text-[#A5A5AE]">Loading source file...</div>
           )}
 
           {fileError && (
@@ -214,10 +214,10 @@ export function FileExplorerView({
           )}
 
           {!fileLoading && !fileError && detail && (
-            <pre className="py-4 text-xs leading-5 font-mono text-slate-200">
+            <pre className="py-4 text-xs leading-5 font-mono text-white">
               {codeLines.map((line, index) => (
-                <div key={index} className="flex hover:bg-slate-800/30 px-4">
-                  <span className="w-10 pr-4 text-right select-none text-slate-600 tabular-nums shrink-0">
+                <div key={index} className="flex hover:bg-white/[0.06]/30 px-4">
+                  <span className="w-10 pr-4 text-right select-none text-white/40 tabular-nums shrink-0">
                     {index + 1}
                   </span>
                   <span className="whitespace-pre flex-1">{line || ' '}</span>

@@ -272,17 +272,17 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
   return (
     <div className="space-y-6">
       {/* Honest Environment Banner */}
-      <div className="rounded-lg border border-amber-500/30 bg-[#0f1623] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="rounded-lg border border-amber-500/30 bg-[#202027]/72 backdrop-blur-md p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-slate-100">
+            <h2 className="text-sm font-semibold text-white">
               Real JVM Launch Engine — Tidak Ada Simulasi Minecraft
             </h2>
-            <p className="text-xs text-slate-400 max-w-3xl">
-              Kode Android/Java/C++ asli di bawah memanggil <span className="font-mono text-slate-200">dlopen(libjvm.so)</span>,{' '}
-              <span className="font-mono text-slate-200">JNI_CreateJavaVM</span>, dan{' '}
-              <span className="font-mono text-slate-200">mainClass.main(String[])</span>. Container web Linux x64 ini tidak
+            <p className="text-xs text-[#A5A5AE] max-w-3xl">
+              Kode Android/Java/C++ asli di bawah memanggil <span className="font-mono text-white">dlopen(libjvm.so)</span>,{' '}
+              <span className="font-mono text-white">JNI_CreateJavaVM</span>, dan{' '}
+              <span className="font-mono text-white">mainClass.main(String[])</span>. Container web Linux x64 ini tidak
               memiliki bionic runtime atau JAR Minecraft resmi, sehingga tombol launch menolak eksekusi secara jujur.
             </p>
           </div>
@@ -293,7 +293,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
               key={s.path}
               type="button"
               onClick={() => onOpenFile(s.path)}
-              className="px-2.5 py-1.5 text-xs font-mono text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-mono text-white/85 bg-[#181820]/85 hover:bg-white/[0.06] border border-white/12 rounded-md cursor-pointer whitespace-nowrap"
             >
               {s.label}
             </button>
@@ -305,8 +305,8 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
         <div
           className={`rounded-md border px-4 py-2.5 text-xs ${
             banner.kind === 'error'
-              ? 'border-red-500/40 bg-red-950/30 text-red-200'
-              : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+              ? 'border-red-500/40 bg-red-500/12 text-red-200'
+              : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
           }`}
         >
           {banner.text}
@@ -316,11 +316,11 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
       {/* Main 2-column Workbench Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Isolated Game Instances */}
-        <section className="lg:col-span-4 rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-4">
+        <section className="lg:col-span-4 rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Isolated Game Instances</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className="text-sm font-semibold text-white">Isolated Game Instances</h3>
+              <p className="text-xs text-[#A5A5AE]">
                 {instances.length} instance · mods/resourcepacks/config terpisah
               </p>
             </div>
@@ -335,29 +335,29 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
           </div>
 
           {showCreate && (
-            <form onSubmit={handleCreateInstance} className="space-y-3 rounded-md border border-slate-800 bg-[#0b0f17] p-3">
+            <form onSubmit={handleCreateInstance} className="space-y-3 rounded-md border border-white/10 bg-black/35 p-3">
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-400 block">Nama Instance</label>
+                <label className="text-[11px] text-[#A5A5AE] block">Nama Instance</label>
                 <input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Contoh: Survival 1.20.4"
                   required
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-emerald-400"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white focus:outline-none focus:border-emerald-400"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">Versi MC</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">Versi MC</label>
                   <input
                     value={newVersion}
                     onChange={(e) => setNewVersion(e.target.value)}
                     placeholder="1.21.4"
-                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-900 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-emerald-400"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#181820]/85 border border-white/12 rounded text-white focus:outline-none focus:border-emerald-400"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">RAM Maks (MB)</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">RAM Maks (MB)</label>
                   <input
                     type="number"
                     min={512}
@@ -365,17 +365,17 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                     step={256}
                     value={newRam}
                     onChange={(e) => setNewRam(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-slate-900 border border-slate-700 rounded text-slate-100 focus:outline-none focus:border-emerald-400"
+                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-[#181820]/85 border border-white/12 rounded text-white focus:outline-none focus:border-emerald-400"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">JVM Slot</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">JVM Slot</label>
                   <select
                     value={newRuntime}
                     onChange={(e) => setNewRuntime(e.target.value)}
-                    className="w-full px-2 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100"
+                    className="w-full px-2 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white"
                   >
                     {RUNTIME_OPTIONS.map((o) => (
                       <option key={o.id} value={o.id}>{o.label}</option>
@@ -383,11 +383,11 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">Renderer</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">Renderer</label>
                   <select
                     value={newRenderer}
                     onChange={(e) => setNewRenderer(e.target.value)}
-                    className="w-full px-2 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100"
+                    className="w-full px-2 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white"
                   >
                     {RENDERER_OPTIONS.map((o) => (
                       <option key={o.id} value={o.id}>{o.label}</option>
@@ -397,25 +397,25 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">Lebar (px)</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">Lebar (px)</label>
                   <input
                     type="number"
                     min={640}
                     max={3840}
                     value={newWidth}
                     onChange={(e) => setNewWidth(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-slate-900 border border-slate-700 rounded text-slate-100"
+                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-[#181820]/85 border border-white/12 rounded text-white"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400 block">Tinggi (px)</label>
+                  <label className="text-[11px] text-[#A5A5AE] block">Tinggi (px)</label>
                   <input
                     type="number"
                     min={360}
                     max={2160}
                     value={newHeight}
                     onChange={(e) => setNewHeight(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-slate-900 border border-slate-700 rounded text-slate-100"
+                    className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-[#181820]/85 border border-white/12 rounded text-white"
                   />
                 </div>
               </div>
@@ -423,7 +423,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                 <button
                   type="button"
                   onClick={() => setShowCreate(false)}
-                  className="px-3 py-1.5 text-xs text-slate-300 hover:text-slate-100 cursor-pointer"
+                  className="px-3 py-1.5 text-xs text-white/85 hover:text-white cursor-pointer"
                 >
                   Batal
                 </button>
@@ -447,14 +447,14 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   onClick={() => setSelectedInstanceId(inst.id)}
                   className={`rounded-md border p-3 transition-colors cursor-pointer ${
                     active
-                      ? 'border-emerald-400/70 bg-slate-900'
-                      : 'border-slate-800 bg-[#0b0f17] hover:border-slate-700'
+                      ? 'border-emerald-400/70 bg-[#181820]/85'
+                      : 'border-white/10 bg-black/35 hover:border-white/12'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-slate-100 truncate">{inst.name}</div>
-                      <div className="mt-0.5 text-xs text-slate-400 tabular-nums">
+                      <div className="text-sm font-medium text-white truncate">{inst.name}</div>
+                      <div className="mt-0.5 text-xs text-[#A5A5AE] tabular-nums">
                         MC {inst.versionId} · {inst.maxMemoryMb} MB · {inst.width}×{inst.height}
                       </div>
                     </div>
@@ -465,12 +465,12 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                         void handleDeleteInstance(inst.id);
                       }}
                       title="Hapus instance"
-                      className="p-1 text-slate-500 hover:text-red-400 cursor-pointer"
+                      className="p-1 text-[#A5A5AE] hover:text-red-400 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
-                  <div className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-slate-500 truncate">
+                  <div className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-[#A5A5AE] truncate">
                     <FolderOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
                     <span className="truncate">{inst.gameDir}</span>
                   </div>
@@ -483,14 +483,14 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
         {/* Right: Launch Controls, Preflight & Inspector */}
         <section className="lg:col-span-8 space-y-5">
           {/* Controls */}
-          <div className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-4">
+          <div className="rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-400 block">Akun Peluncuran</label>
+                <label className="text-[11px] text-[#A5A5AE] block">Akun Peluncuran</label>
                 <select
                   value={accountUuid}
                   onChange={(e) => setAccountUuid(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white"
                 >
                   <option value="">(Tidak ada akun aktif)</option>
                   {allAccounts.map((a) => (
@@ -501,11 +501,11 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-400 block">OpenJDK Slot</label>
+                <label className="text-[11px] text-[#A5A5AE] block">OpenJDK Slot</label>
                 <select
                   value={runtimeOverride}
                   onChange={(e) => setRuntimeOverride(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white"
                 >
                   {RUNTIME_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
@@ -513,11 +513,11 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-400 block">Graphics Renderer</label>
+                <label className="text-[11px] text-[#A5A5AE] block">Graphics Renderer</label>
                 <select
                   value={rendererOverride}
                   onChange={(e) => setRendererOverride(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded text-slate-100"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#181820]/85 border border-white/12 rounded text-white"
                 >
                   {RENDERER_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
@@ -526,8 +526,8 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-white/85">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -553,7 +553,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   type="button"
                   onClick={() => void runPreflight()}
                   disabled={busy || !selectedInstanceId}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-md cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 rounded-md cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   Cek Preflight
@@ -571,7 +571,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   type="button"
                   onClick={() => void handleStop(false)}
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-white/85 bg-[#181820]/85 hover:bg-white/[0.06] border border-white/12 rounded-md cursor-pointer"
                 >
                   <Square className="w-3 h-3" aria-hidden="true" />
                   Stop
@@ -580,7 +580,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   type="button"
                   onClick={() => void handleStop(true)}
                   disabled={busy}
-                  className="px-3 py-1.5 text-xs text-red-300 bg-slate-900 hover:bg-red-950/40 border border-red-500/40 rounded-md cursor-pointer"
+                  className="px-3 py-1.5 text-xs text-red-300 bg-[#181820]/85 hover:bg-red-500/15 border border-red-500/40 rounded-md cursor-pointer"
                 >
                   Force Stop
                 </button>
@@ -590,9 +590,9 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
 
           {/* Preflight Check Matrix */}
           {preflight && (
-            <div className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-3">
+            <div className="rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-100">Preflight Validation (9-Step Flow)</h3>
+                <h3 className="text-sm font-semibold text-white">Preflight Validation (9-Step Flow)</h3>
                 <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
                   {preflight.installedVersionSummary && (
                     <span className={preflight.installedVersionSummary.installed ? 'text-emerald-400' : 'text-red-400'}>
@@ -609,7 +609,7 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                   </span>
                 </div>
               </div>
-              <div className="divide-y divide-slate-800">
+              <div className="divide-y divide-white/[0.08]">
                 {preflight.checks.map((chk) => (
                   <div key={chk.name} className="py-2 flex items-start justify-between gap-4 text-xs">
                     <div className="flex items-start gap-2.5">
@@ -623,8 +623,8 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
                       )}
                       <div>
-                        <div className="font-medium text-slate-200">{chk.name}</div>
-                        <div className="text-slate-400">{chk.detail}</div>
+                        <div className="font-medium text-white">{chk.name}</div>
+                        <div className="text-[#A5A5AE]">{chk.detail}</div>
                       </div>
                     </div>
                     <span
@@ -646,50 +646,50 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
 
           {/* Resolved Launch Spec */}
           {cfg && (
-            <div className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-4">
+            <div className="rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-100">Konfigurasi Peluncuran Terhitung</h3>
-                <span className="text-xs text-slate-400 tabular-nums">
+                <h3 className="text-sm font-semibold text-white">Konfigurasi Peluncuran Terhitung</h3>
+                <span className="text-xs text-[#A5A5AE] tabular-nums">
                   {cfg.runtimeId} (Java {cfg.javaMajor}) · LWJGL {cfg.lwjgl.lwjglVersion} · {cfg.resolution.width}×{cfg.resolution.height}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 space-y-1">
-                  <div className="text-[11px] text-slate-400">JVM Startup</div>
-                  <div className="font-mono text-slate-200 break-all">JAVA_HOME={cfg.javaHome}</div>
-                  <div className="font-mono text-slate-400 break-all">libjvm={cfg.libjvmPath}</div>
-                  <div className="font-mono text-slate-400 break-all">mainClass={cfg.mainClass}</div>
+                <div className="rounded-md border border-white/10 bg-black/35 p-3 space-y-1">
+                  <div className="text-[11px] text-[#A5A5AE]">JVM Startup</div>
+                  <div className="font-mono text-white break-all">JAVA_HOME={cfg.javaHome}</div>
+                  <div className="font-mono text-[#A5A5AE] break-all">libjvm={cfg.libjvmPath}</div>
+                  <div className="font-mono text-[#A5A5AE] break-all">mainClass={cfg.mainClass}</div>
                 </div>
-                <div className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 space-y-1">
-                  <div className="text-[11px] text-slate-400">Akun &amp; LWJGL</div>
-                  <div className="text-slate-200">
+                <div className="rounded-md border border-white/10 bg-black/35 p-3 space-y-1">
+                  <div className="text-[11px] text-[#A5A5AE]">Akun &amp; LWJGL</div>
+                  <div className="text-white">
                     {cfg.account.username} · {cfg.account.accountType} · userType={cfg.account.userType}
                   </div>
-                  <div className="font-mono text-slate-400 break-all">UUID={cfg.account.uuid}</div>
-                  <div className="font-mono text-slate-400">
+                  <div className="font-mono text-[#A5A5AE] break-all">UUID={cfg.account.uuid}</div>
+                  <div className="font-mono text-[#A5A5AE]">
                     {cfg.rendererName} · {cfg.lwjgl.openalLibrary} (OpenSL ES)
                   </div>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="text-[11px] text-slate-400">JVM Arguments ({cfg.jvmArgs.length})</div>
-                <pre className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap break-all">
+                <div className="text-[11px] text-[#A5A5AE]">JVM Arguments ({cfg.jvmArgs.length})</div>
+                <pre className="rounded-md border border-white/10 bg-black/35 p-3 text-[11px] font-mono text-white/85 overflow-x-auto whitespace-pre-wrap break-all">
                   {cfg.jvmArgs.join('\n')}
                 </pre>
               </div>
 
               <div className="space-y-2">
-                <div className="text-[11px] text-slate-400">Game Arguments ({cfg.gameArgs.length})</div>
-                <pre className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap break-all">
+                <div className="text-[11px] text-[#A5A5AE]">Game Arguments ({cfg.gameArgs.length})</div>
+                <pre className="rounded-md border border-white/10 bg-black/35 p-3 text-[11px] font-mono text-white/85 overflow-x-auto whitespace-pre-wrap break-all">
                   {cfg.gameArgs.join(' ')}
                 </pre>
               </div>
 
               <div className="space-y-2">
-                <div className="text-[11px] text-slate-400">Renderer &amp; OpenAL Environment</div>
-                <pre className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 text-[11px] font-mono text-slate-300 overflow-x-auto">
+                <div className="text-[11px] text-[#A5A5AE]">Renderer &amp; OpenAL Environment</div>
+                <pre className="rounded-md border border-white/10 bg-black/35 p-3 text-[11px] font-mono text-white/85 overflow-x-auto">
                   {Object.entries(cfg.envVars)
                     .map(([k, v]) => `${k}=${v}`)
                     .join('\n')}
@@ -699,15 +699,15 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
           )}
 
           {/* Process & Log Console */}
-          <div className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-3">
+          <div className="rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-100">Process Management &amp; Log Collector</h3>
-              <div className="text-xs text-slate-400 font-mono tabular-nums">
+              <h3 className="text-sm font-semibold text-white">Process Management &amp; Log Collector</h3>
+              <div className="text-xs text-[#A5A5AE] font-mono tabular-nums">
                 state={processState?.state || 'idle'} · exitCode={processState?.exitCode ?? '—'} · crash=
                 {processState?.crashDetected ? 'true' : 'false'}
               </div>
             </div>
-            <pre className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 text-[11px] font-mono text-slate-300 max-h-48 overflow-y-auto whitespace-pre-wrap">
+            <pre className="rounded-md border border-white/10 bg-black/35 p-3 text-[11px] font-mono text-white/85 max-h-48 overflow-y-auto whitespace-pre-wrap">
               {processState && processState.logs.length > 0
                 ? processState.logs.join('\n')
                 : 'Belum ada stdout/stderr dari proses JVM. Klik "Panggil JVM Asli" untuk melihat penolakan preflight jujur.'}
@@ -718,11 +718,11 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
 
       {/* 6 Honest On-Device Tests */}
       {preflight && (
-        <section className="rounded-lg border border-slate-800 bg-[#0f1623] p-4 space-y-3">
+        <section className="rounded-lg border border-white/10 bg-[#202027]/72 backdrop-blur-md p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Checklist Pengujian Perangkat Android (6 Skenario)</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className="text-sm font-semibold text-white">Checklist Pengujian Perangkat Android (6 Skenario)</h3>
+              <p className="text-xs text-[#A5A5AE]">
                 Status jujur: tidak ada skenario menu utama, dunia, atau kontrol yang diklaim lulus tanpa perangkat Android &amp; JVM aktif.
               </p>
             </div>
@@ -730,14 +730,14 @@ export function LaunchEngineView({ onOpenFile, initialInstanceId }: LaunchEngine
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {preflight.onDeviceTests.map((t) => (
-              <div key={t.id} className="rounded-md border border-slate-800 bg-[#0b0f17] p-3 space-y-1">
+              <div key={t.id} className="rounded-md border border-white/10 bg-black/35 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-200 tabular-nums">
+                  <span className="text-xs font-medium text-white tabular-nums">
                     {t.id}. {t.name}
                   </span>
                   <span className="text-[10px] font-mono uppercase text-amber-400 shrink-0">{t.status}</span>
                 </div>
-                <p className="text-[11px] text-slate-400">{t.detail}</p>
+                <p className="text-[11px] text-[#A5A5AE]">{t.detail}</p>
               </div>
             ))}
           </div>

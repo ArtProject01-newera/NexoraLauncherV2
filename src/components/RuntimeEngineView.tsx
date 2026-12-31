@@ -71,7 +71,7 @@ function statusDisplay(status: RuntimeAbiMatrixEntryView['status']): { label: st
     case 'failed':
       return { label: 'Failed', color: 'text-red-400' };
     default:
-      return { label: 'Not Installed', color: 'text-slate-400' };
+      return { label: 'Not Installed', color: 'text-[#A5A5AE]' };
   }
 }
 
@@ -84,7 +84,7 @@ function stepBadge(status: ValidationStepView['status']): string {
     case 'host_only':
       return 'text-sky-300';
     default:
-      return 'text-slate-500';
+      return 'text-[#A5A5AE]';
   }
 }
 
@@ -246,11 +246,11 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">
+            <h2 className="text-lg font-semibold text-white">
               Java Runtime Manager (Java 8, 17, 21, 25 · Dual ABI)
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Penyimpanan terpisah per ABI (<span className="font-mono text-slate-300">runtime/java&lt;ver&gt;/&lt;abi&gt;/</span>) dengan validasi archive, checksum, ELF class/machine, native library, dan permission.
+            <p className="mt-1 text-sm text-[#A5A5AE]">
+              Penyimpanan terpisah per ABI (<span className="font-mono text-white/85">runtime/java&lt;ver&gt;/&lt;abi&gt;/</span>) dengan validasi archive, checksum, ELF class/machine, native library, dan permission.
             </p>
           </div>
 
@@ -262,7 +262,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             >
               JavaRuntimeManager.kt
             </button>
-            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="text-white/30" aria-hidden="true">·</span>
             <button
               type="button"
               onClick={() => onOpenFile('native-graphics/src/nexora_jvm_host.cpp')}
@@ -270,7 +270,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             >
               nexora_jvm_host.cpp
             </button>
-            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="text-white/30" aria-hidden="true">·</span>
             <button
               type="button"
               onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/javaengine/RealSetupManager.kt')}
@@ -283,7 +283,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
 
         {/* Filter & refresh toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 bg-[#0b0f17] border border-slate-800 rounded-lg text-xs">
+          <div className="inline-flex items-center gap-1 p-1 bg-black/35 border border-white/10 rounded-lg text-xs">
             {([
               { id: 'all', label: 'Semua ABI (8 slot)' },
               { id: 'arm64-v8a', label: 'arm64-v8a (64-bit)' },
@@ -296,7 +296,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                 className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
                   filterAbi === tab.id
                     ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-[#A5A5AE] hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -308,7 +308,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             type="button"
             disabled={matrixLoading}
             onClick={() => void loadMatrix(mcVersion)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-[#0f1623] hover:bg-slate-800 text-xs text-slate-200 disabled:opacity-50 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-white/12 bg-[#202027]/72 backdrop-blur-md hover:bg-white/[0.06] text-xs text-white disabled:opacity-50 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${matrixLoading ? 'animate-spin' : ''}`} />
             <span>Segarkan Status</span>
@@ -316,7 +316,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
         </div>
 
         {actionError && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/40 bg-red-950/30 text-xs text-red-200">
+          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/40 bg-red-500/12 text-xs text-red-200">
             <AlertTriangle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
             <span className="flex-1 break-words">{actionError}</span>
             <button
@@ -332,7 +332,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {visibleMatrix.length === 0 && (
-            <div className="col-span-full p-8 border border-slate-800 rounded-lg bg-[#0f1623] text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+            <div className="col-span-full p-8 border border-white/10 rounded-lg bg-[#202027]/72 backdrop-blur-md text-center text-xs text-[#A5A5AE] flex items-center justify-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
               <span>Memeriksa semua runtime Java 8, 17, 21, 25 pada kedua ABI…</span>
             </div>
@@ -349,19 +349,19 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             return (
               <div
                 key={key}
-                className={`border rounded-lg bg-[#0f1623] p-4 space-y-3 ${
+                className={`border rounded-lg bg-[#202027]/72 backdrop-blur-md p-4 space-y-3 ${
                   installed
                     ? 'border-emerald-500/35'
                     : failed
                       ? 'border-red-500/45'
-                      : 'border-slate-800'
+                      : 'border-white/10'
                 }`}
               >
                 {/* Header row */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-slate-100">
+                      <span className="text-sm font-semibold text-white">
                         Java {entry.majorVersion}
                       </span>
                       <span className="font-mono text-[11px] text-emerald-300">
@@ -373,7 +373,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                         {badge.label}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 truncate" title={entry.storageDir}>
+                    <div className="mt-0.5 text-[11px] font-mono text-[#A5A5AE] truncate" title={entry.storageDir}>
                       {entry.storageDir}
                     </div>
                   </div>
@@ -415,7 +415,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                           <button
                             type="button"
                             onClick={() => void handleVerify(entry)}
-                            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-xs text-white inline-flex items-center gap-1 cursor-pointer"
                           >
                             <ShieldCheck className="w-3 h-3 text-emerald-400" />
                             <span>Verify</span>
@@ -425,7 +425,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                           <button
                             type="button"
                             onClick={() => void handleDelete(entry)}
-                            className="px-2 py-1 rounded bg-slate-800/80 hover:bg-red-950/70 border border-slate-700 hover:border-red-500/40 text-xs text-slate-300 hover:text-red-300 inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2 py-1 rounded bg-white/[0.08] hover:bg-red-500/22 border border-white/12 hover:border-red-500/40 text-xs text-white/85 hover:text-red-300 inline-flex items-center gap-1 cursor-pointer"
                             title={`Hapus Java ${entry.majorVersion} (${entry.abi})`}
                           >
                             <Trash2 className="w-3 h-3" />
@@ -438,28 +438,28 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                 </div>
 
                 {/* Metrics row */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-[#0b0f17] border border-slate-800/80 rounded-md p-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-black/35 border border-white/10 rounded-md p-2.5">
                   <div>
-                    <div className="text-slate-500">Version</div>
-                    <div className="font-mono text-slate-200 truncate" title={entry.releaseVersion || entry.version}>
+                    <div className="text-[#A5A5AE]">Version</div>
+                    <div className="font-mono text-white truncate" title={entry.releaseVersion || entry.version}>
                       {entry.releaseVersion || entry.version}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Size</div>
-                    <div className="font-mono text-slate-200 tabular-nums">
+                    <div className="text-[#A5A5AE]">Size</div>
+                    <div className="font-mono text-white tabular-nums">
                       {entry.downloadSizeBytes > 0 ? formatBytes(entry.downloadSizeBytes) : 'Saat unduh'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Native Libs</div>
-                    <div className={`font-mono tabular-nums ${installed && entry.nativeLibsOk === entry.nativeLibsTotal ? 'text-emerald-400' : 'text-slate-300'}`}>
+                    <div className="text-[#A5A5AE]">Native Libs</div>
+                    <div className={`font-mono tabular-nums ${installed && entry.nativeLibsOk === entry.nativeLibsTotal ? 'text-emerald-400' : 'text-white/85'}`}>
                       {entry.nativeLibsOk}/{entry.nativeLibsTotal}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Validation</div>
-                    <div className={`font-medium ${entry.testPassed === true ? 'text-emerald-400' : entry.testPassed === false ? 'text-red-400' : 'text-slate-400'}`}>
+                    <div className="text-[#A5A5AE]">Validation</div>
+                    <div className={`font-medium ${entry.testPassed === true ? 'text-emerald-400' : entry.testPassed === false ? 'text-red-400' : 'text-[#A5A5AE]'}`}>
                       {entry.testPassed === true
                         ? entry.testMode === 'android-jvm'
                           ? 'JVM OK'
@@ -473,7 +473,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
 
                 {/* Progress bar */}
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+                  <div className="flex items-center justify-between text-[11px] text-[#A5A5AE] tabular-nums">
                     <span>
                       {running
                         ? `${entry.statusLabel} ${entry.progressPct}%`
@@ -493,7 +493,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                           : ''}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                     <div
                       className={`h-full transition-all duration-150 ${
                         failed ? 'bg-red-500' : installed ? 'bg-emerald-400' : 'bg-amber-400'
@@ -505,21 +505,21 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
 
                 {/* Error or verification note */}
                 {entry.error && (
-                  <p className="text-[11px] text-red-300 bg-red-950/30 border border-red-500/30 rounded px-2.5 py-1.5 leading-snug break-words">
+                  <p className="text-[11px] text-red-300 bg-red-500/12 border border-red-500/30 rounded px-2.5 py-1.5 leading-snug break-words">
                     {entry.error}
                   </p>
                 )}
                 {!entry.error && entry.runtimeTestNote && (
-                  <p className="text-[11px] text-slate-400 leading-snug">{entry.runtimeTestNote}</p>
+                  <p className="text-[11px] text-[#A5A5AE] leading-snug">{entry.runtimeTestNote}</p>
                 )}
 
                 {/* Expandable 9-step validation detail */}
                 {entry.validationSteps.length > 0 && (
-                  <div className="border-t border-slate-800/80 pt-2">
+                  <div className="border-t border-white/10 pt-2">
                     <button
                       type="button"
                       onClick={() => setExpandedKey(isExpanded ? null : key)}
-                      className="text-[11px] text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                      className="text-[11px] text-[#A5A5AE] hover:text-white inline-flex items-center gap-1 cursor-pointer"
                     >
                       {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       <span>9-Step Validation Details</span>
@@ -528,7 +528,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                       <ul className="mt-2 space-y-1 text-[11px] font-mono">
                         {entry.validationSteps.map((step) => (
                           <li key={step.key} className="flex items-start justify-between gap-2">
-                            <span className="text-slate-300 shrink-0">{step.label}</span>
+                            <span className="text-white/85 shrink-0">{step.label}</span>
                             <span className={`${stepBadge(step.status)} text-right break-words`}>
                               [{step.status.toUpperCase()}] {step.detail}
                             </span>
@@ -547,16 +547,16 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
       {/* Smart Automatic Selection & Compatible Manual Override */}
       <section className="space-y-4">
         <div>
-          <h2 className="text-lg font-semibold text-slate-100">Smart Java Selection &amp; JVM Launch Spec</h2>
-          <p className="mt-1 text-sm text-slate-400">
+          <h2 className="text-lg font-semibold text-white">Smart Java Selection &amp; JVM Launch Spec</h2>
+          <p className="mt-1 text-sm text-[#A5A5AE]">
             Memilih Java otomatis dari metadata resmi Minecraft atau aturan versi (≤1.16.5 → Java 8, 1.17–1.20.4 → Java 17, 1.20.5–1.21.11 → Java 21, 25+ → Java 25). Pemilihan manual tetap memeriksa kompatibilitas.
           </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 p-5 border border-slate-800 rounded-lg bg-[#0f1623] space-y-5">
+          <div className="lg:col-span-5 p-5 border border-white/10 rounded-lg bg-[#202027]/72 backdrop-blur-md space-y-5">
             <div className="space-y-2">
-              <label htmlFor="mc-version-input" className="block text-xs font-medium text-slate-300">
+              <label htmlFor="mc-version-input" className="block text-xs font-medium text-white/85">
                 Minecraft Version
               </label>
               <input
@@ -564,7 +564,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                 type="text"
                 value={mcVersion}
                 onChange={(e) => setMcVersion(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-slate-800 rounded-md px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-emerald-500/70"
+                className="w-full bg-black/35 border border-white/10 rounded-md px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/70"
               />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {QUICK_VERSIONS.map((ver) => (
@@ -575,7 +575,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                     className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors cursor-pointer ${
                       mcVersion === ver
                         ? 'bg-emerald-500/15 text-emerald-300'
-                        : 'bg-slate-800/60 text-slate-400 hover:text-slate-200'
+                        : 'bg-white/[0.07] text-[#A5A5AE] hover:text-white'
                     }`}
                   >
                     {ver}
@@ -585,8 +585,8 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             </div>
 
             <div className="space-y-2">
-              <span className="block text-xs font-medium text-slate-300">Target Device ABI</span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0b0f17] border border-slate-800 rounded-lg">
+              <span className="block text-xs font-medium text-white/85">Target Device ABI</span>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-black/35 border border-white/10 rounded-lg">
                 {(['arm64-v8a', 'armeabi-v7a'] as const).map((option) => (
                   <button
                     key={option}
@@ -595,7 +595,7 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                     className={`py-1.5 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer ${
                       abi === option
                         ? 'bg-emerald-500/15 text-emerald-300'
-                        : 'text-slate-400 hover:text-slate-200'
+                        : 'text-[#A5A5AE] hover:text-white'
                     }`}
                   >
                     {option}
@@ -605,14 +605,14 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="manual-java-select" className="block text-xs font-medium text-slate-300">
+              <label htmlFor="manual-java-select" className="block text-xs font-medium text-white/85">
                 Java Runtime Selection
               </label>
               <select
                 id="manual-java-select"
                 value={manualOverride}
                 onChange={(e) => setManualOverride(e.target.value)}
-                className="w-full bg-[#0b0f17] border border-slate-800 rounded-md px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500/70"
+                className="w-full bg-black/35 border border-white/10 rounded-md px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500/70"
               >
                 <option value="auto">Auto (Smart Selection)</option>
                 <option value="internal-8">Manual: Java 8 (internal-8)</option>
@@ -624,8 +624,8 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
 
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <label htmlFor="heap-slider" className="font-medium text-slate-300">Requested Max Heap (-Xmx)</label>
-                <span className="font-mono text-slate-100 tabular-nums">{heapMaxMb} MB</span>
+                <label htmlFor="heap-slider" className="font-medium text-white/85">Requested Max Heap (-Xmx)</label>
+                <span className="font-mono text-white tabular-nums">{heapMaxMb} MB</span>
               </div>
               <input
                 id="heap-slider"
@@ -640,13 +640,13 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
             </div>
           </div>
 
-          <div className="lg:col-span-7 p-5 border border-slate-800 rounded-lg bg-[#0b0f17] space-y-4">
-            {loading && !resolved && <div className="text-sm text-slate-400">Resolving compatibility...</div>}
+          <div className="lg:col-span-7 p-5 border border-white/10 rounded-lg bg-black/35 space-y-4">
+            {loading && !resolved && <div className="text-sm text-[#A5A5AE]">Resolving compatibility...</div>}
             {resolved && (
               <>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-800">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-white/10">
                   <div>
-                    <div className="text-xs text-slate-400">
+                    <div className="text-xs text-[#A5A5AE]">
                       {resolved.manualOverride ? 'Selected Slot (Manual Override)' : resolved.recommendedByMetadata ? 'Selected Slot (From Mojang Metadata)' : 'Recommended Slot (Smart Auto)'}
                     </div>
                     <div className="text-xl font-mono font-semibold text-emerald-300 mt-0.5">
@@ -668,28 +668,28 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                   </div>
                 </div>
 
-                <p className={`text-xs leading-5 ${resolved.overrideCompatible === false ? 'text-red-300' : resolved.overrideWarning ? 'text-amber-300' : 'text-slate-300'}`}>
+                <p className={`text-xs leading-5 ${resolved.overrideCompatible === false ? 'text-red-300' : resolved.overrideWarning ? 'text-amber-300' : 'text-white/85'}`}>
                   {resolved.reason}
                 </p>
 
                 <dl className="space-y-2.5 text-xs font-mono">
                   <div>
-                    <dt className="font-sans text-slate-500">JAVA_HOME</dt>
-                    <dd className="text-slate-200 break-all mt-0.5">{resolved.javaHome}</dd>
+                    <dt className="font-sans text-[#A5A5AE]">JAVA_HOME</dt>
+                    <dd className="text-white break-all mt-0.5">{resolved.javaHome}</dd>
                   </div>
                   <div>
-                    <dt className="font-sans text-slate-500">LD_LIBRARY_PATH</dt>
-                    <dd className="text-slate-200 break-all mt-0.5">{resolved.ldLibraryPath}</dd>
+                    <dt className="font-sans text-[#A5A5AE]">LD_LIBRARY_PATH</dt>
+                    <dd className="text-white break-all mt-0.5">{resolved.ldLibraryPath}</dd>
                   </div>
                   <div>
-                    <dt className="font-sans text-slate-500">Clamped Heap (ABI Limit: {resolved.heapCapMb} MB)</dt>
-                    <dd className="text-slate-200 tabular-nums mt-0.5">
+                    <dt className="font-sans text-[#A5A5AE]">Clamped Heap (ABI Limit: {resolved.heapCapMb} MB)</dt>
+                    <dd className="text-white tabular-nums mt-0.5">
                       -Xms{resolved.heapMinMb}M · -Xmx{resolved.heapMaxMb}M
                     </dd>
                   </div>
                   <div>
-                    <dt className="font-sans text-slate-500">JVM Arguments</dt>
-                    <dd className="mt-1 p-3 rounded border border-slate-800 bg-[#0f1623] text-slate-200 leading-5 overflow-x-auto whitespace-pre-wrap">
+                    <dt className="font-sans text-[#A5A5AE]">JVM Arguments</dt>
+                    <dd className="mt-1 p-3 rounded border border-white/10 bg-[#202027]/72 backdrop-blur-md text-white leading-5 overflow-x-auto whitespace-pre-wrap">
                       {resolved.jvmArgs.join('\n')}
                     </dd>
                   </div>

@@ -292,7 +292,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
   return (
     <div className="space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#111827] border border-slate-800 rounded-lg p-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4">
         <div className="flex flex-wrap items-center gap-3">
           <select
             value={activePreset?.id || ''}
@@ -301,7 +301,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
               if (found) setActivePreset(found);
               setSelectedBtnId(null);
             }}
-            className="bg-[#0b0f17] border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+            className="bg-black/35 border border-white/12 rounded-md px-3 py-1.5 text-xs text-white"
           >
             {presets.map((p) => (
               <option key={p.id} value={p.id}>
@@ -310,12 +310,12 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             ))}
           </select>
 
-          <div className="inline-flex rounded-md border border-slate-700 bg-[#0b0f17] p-0.5 text-xs">
+          <div className="inline-flex rounded-md border border-white/12 bg-black/35 p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setEditMode(true)}
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded cursor-pointer ${
-                editMode ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-slate-300'
+                editMode ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-white/85'
               }`}
             >
               <Edit3 className="w-3.5 h-3.5" /> Edit Layout
@@ -324,7 +324,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
               type="button"
               onClick={() => setEditMode(false)}
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded cursor-pointer ${
-                !editMode ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-slate-300'
+                !editMode ? 'bg-emerald-400 text-[#04130d] font-semibold' : 'text-white/85'
               }`}
             >
               <Play className="w-3.5 h-3.5" /> Tes Kontrol
@@ -336,14 +336,14 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
           <button
             type="button"
             onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/input/InputBridge.kt')}
-            className="text-xs text-slate-400 hover:text-emerald-300 px-1.5 cursor-pointer"
+            className="text-xs text-[#A5A5AE] hover:text-emerald-300 px-1.5 cursor-pointer"
           >
             InputBridge.kt
           </button>
           <button
             type="button"
             onClick={() => onOpenFile('app/src/main/java/com/nexora/launcher/input/GamepadHandler.kt')}
-            className="text-xs text-slate-400 hover:text-emerald-300 px-1.5 cursor-pointer"
+            className="text-xs text-[#A5A5AE] hover:text-emerald-300 px-1.5 cursor-pointer"
           >
             GamepadHandler.kt
           </button>
@@ -361,7 +361,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-slate-700 text-slate-200 hover:border-slate-500 rounded-md cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-white/12 text-white hover:border-white/25 rounded-md cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" /> Import JSON
           </button>
@@ -369,7 +369,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             <a
               href={`/api/controls/presets/${encodeURIComponent(activePreset.id)}/export`}
               download={`nexora-controls-${activePreset.id}.json`}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-slate-700 text-slate-200 hover:border-slate-500 rounded-md"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-white/12 text-white hover:border-white/25 rounded-md"
             >
               <Download className="w-3.5 h-3.5" /> Export JSON
             </a>
@@ -392,7 +392,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               : banner.kind === 'error'
               ? 'bg-red-500/10 border-red-500/30 text-red-200'
-              : 'bg-slate-800 border-slate-700 text-slate-200'
+              : 'bg-white/[0.06] border-white/12 text-white'
           }`}
         >
           {banner.text}
@@ -407,7 +407,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             onPointerMove={handleCanvasPointerMove}
             onPointerUp={handleCanvasPointerUp}
             onPointerLeave={handleCanvasPointerUp}
-            className="relative w-full aspect-video rounded-lg border border-slate-700 overflow-hidden select-none bg-[#090d14]"
+            className="relative w-full aspect-video rounded-lg border border-white/12 overflow-hidden select-none bg-black/45"
             style={{
               backgroundImage:
                 'radial-gradient(circle at 50% 45%, rgba(16,185,129,0.08), transparent 55%), linear-gradient(to right, rgba(51,65,85,0.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(51,65,85,0.22) 1px, transparent 1px)',
@@ -415,7 +415,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             }}
           >
             {/* Crosshair indicator in center */}
-            <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-slate-600 text-lg font-light">
+            <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-white/40 text-lg font-light">
               +
             </div>
 
@@ -428,7 +428,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
             )}
 
             {/* Mode Badge */}
-            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-[10px] font-mono text-slate-300 pointer-events-none">
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-[#181820]/90 border border-white/12 text-[10px] font-mono text-white/85 pointer-events-none">
               {editMode ? 'EDIT MODE · Geser tombol / tarik sudut kanan-bawah untuk resize' : 'TEST MODE · Klik/sentuh untuk uji input GLFW (anti-duplikat)'}
             </div>
 
@@ -497,13 +497,13 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                       : isToggled
                       ? 'border border-emerald-400 bg-emerald-500/30 text-emerald-200'
                       : isPad
-                      ? 'border border-dashed border-slate-500/70 bg-slate-800/35 text-slate-400'
-                      : 'border border-slate-500/80 bg-slate-900/75 text-slate-100 hover:border-emerald-300'
+                      ? 'border border-dashed border-white/25 bg-white/[0.05] text-[#A5A5AE]'
+                      : 'border border-white/25 bg-[#181820]/80 text-white hover:border-emerald-300'
                   } ${editMode ? 'cursor-move' : 'cursor-pointer'}`}
                 >
                   {isJoy ? (
                     <div className="relative w-full h-full flex items-center justify-center">
-                      <span className="text-[9px] text-slate-300">{b.label}</span>
+                      <span className="text-[9px] text-white/85">{b.label}</span>
                       <div
                         className="absolute w-7 h-7 rounded-full bg-emerald-400/50 border border-emerald-300"
                         style={{ transform: `translate(${joyVec.x * 22}px, ${joyVec.y * 22}px)` }}
@@ -538,14 +538,14 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
 
             {/* Virtual Keyboard Overlay */}
             {virtualKbOpen && (
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[92%] bg-slate-950/95 border border-slate-700 rounded-md p-2 flex flex-wrap justify-center gap-1 z-40">
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[92%] bg-[#131318]/95 border border-white/12 rounded-md p-2 flex flex-wrap justify-center gap-1 z-40">
                 {KEY_LIBRARY.slice(0, 22).map((k) => (
                   <button
                     key={k.label}
                     type="button"
                     onMouseDown={() => dispatchInput(`key:${k.code}`, k.label, true, 'virtual_keyboard')}
                     onMouseUp={() => dispatchInput(`key:${k.code}`, k.label, false, 'virtual_keyboard')}
-                    className="px-2 py-1 text-[10px] font-mono rounded bg-slate-800 border border-slate-600 text-slate-100 hover:bg-emerald-500/30 cursor-pointer"
+                    className="px-2 py-1 text-[10px] font-mono rounded bg-white/[0.06] border border-white/15 text-white hover:bg-emerald-500/30 cursor-pointer"
                   >
                     {k.label}
                   </button>
@@ -563,9 +563,9 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
 
           {/* Live Test Event Log + Quick Toggles */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-2.5">
+            <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-white flex items-center gap-1.5">
                   <Keyboard className="w-3.5 h-3.5 text-emerald-400" /> Kontrol Virtual &amp; Joystick
                 </h3>
                 <div className="flex items-center gap-2 text-[11px]">
@@ -573,7 +573,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                     type="button"
                     onClick={() => setVirtualKbOpen((v) => !v)}
                     className={`px-2 py-0.5 rounded border cursor-pointer ${
-                      virtualKbOpen ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-slate-400'
+                      virtualKbOpen ? 'border-emerald-400 text-emerald-300' : 'border-white/12 text-[#A5A5AE]'
                     }`}
                   >
                     Virtual KB
@@ -582,14 +582,14 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                     type="button"
                     onClick={() => setVirtualMouseActive((v) => !v)}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer ${
-                      virtualMouseActive ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-slate-400'
+                      virtualMouseActive ? 'border-emerald-400 text-emerald-300' : 'border-white/12 text-[#A5A5AE]'
                     }`}
                   >
                     <Mouse className="w-3 h-3" /> Virtual Mouse
                   </button>
                 </div>
               </div>
-              <div className="flex items-center gap-3 text-[11px] text-slate-400">
+              <div className="flex items-center gap-3 text-[11px] text-[#A5A5AE]">
                 <span>Uji Joystick:</span>
                 <input
                   type="range"
@@ -610,25 +610,25 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   className="flex-1 accent-emerald-400"
                 />
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-[#A5A5AE]">
                 Sumber input dipisahkan per ID (`touch_overlay`, `virtual_keyboard`, `hw_keyboard`, `hw_mouse`, `gamepad_*`) sehingga tidak terjadi input ganda atau gangguan ke keyboard/mouse fisik.
               </div>
             </div>
 
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-2">
+            <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-200">Log Event Input (Deduplicated)</h3>
+                <h3 className="text-xs font-semibold text-white">Log Event Input (Deduplicated)</h3>
                 <button
                   type="button"
                   onClick={() => setEventLog([])}
-                  className="text-[10px] text-slate-500 hover:text-slate-300 cursor-pointer"
+                  className="text-[10px] text-[#A5A5AE] hover:text-white cursor-pointer"
                 >
                   Bersihkan
                 </button>
               </div>
-              <div className="h-24 overflow-y-auto font-mono text-[10px] text-slate-400 bg-[#0b0f17] border border-slate-800 rounded p-2 space-y-0.5">
+              <div className="h-24 overflow-y-auto font-mono text-[10px] text-[#A5A5AE] bg-black/35 border border-white/10 rounded p-2 space-y-0.5">
                 {eventLog.length === 0 ? (
-                  <p className="text-slate-600">Masuk ke Test Mode lalu tekan tombol untuk melihat event GLFW.</p>
+                  <p className="text-white/40">Masuk ke Test Mode lalu tekan tombol untuk melihat event GLFW.</p>
                 ) : (
                   eventLog.map((line, i) => <div key={i}>{line}</div>)
                 )}
@@ -640,9 +640,9 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
         {/* Right Inspector: Selected Button + Preset + Gamepad */}
         <div className="xl:col-span-4 space-y-4">
           {/* Custom Button Editor */}
-          <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-3">
+          <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Custom Controls</h3>
+              <h3 className="text-sm font-semibold text-white">Custom Controls</h3>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -667,15 +667,15 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
               <div className="space-y-2.5 text-xs">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-slate-400">Label</span>
+                    <span className="text-[#A5A5AE]">Label</span>
                     <input
                       value={selectedBtn.label}
                       onChange={(e) => updateButton(selectedBtn.id, { label: e.target.value })}
-                      className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                      className="w-full bg-black/35 border border-white/12 rounded px-2 py-1 text-white"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-slate-400">Aksi / Key</span>
+                    <span className="text-[#A5A5AE]">Aksi / Key</span>
                     <select
                       value={`${selectedBtn.kind}:${selectedBtn.glfwKeycode}`}
                       onChange={(e) => {
@@ -688,7 +688,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                           label: lib?.label || selectedBtn.label,
                         });
                       }}
-                      className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                      className="w-full bg-black/35 border border-white/12 rounded px-2 py-1 text-white"
                     >
                       {KEY_LIBRARY.map((k) => (
                         <option key={`${k.kind}:${k.code}`} value={`${k.kind}:${k.code}`}>
@@ -701,7 +701,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-slate-400">Lebar ({selectedBtn.widthDp}dp)</span>
+                    <span className="text-[#A5A5AE]">Lebar ({selectedBtn.widthDp}dp)</span>
                     <input
                       type="range"
                       min={28}
@@ -712,7 +712,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-slate-400">Tinggi ({selectedBtn.heightDp}dp)</span>
+                    <span className="text-[#A5A5AE]">Tinggi ({selectedBtn.heightDp}dp)</span>
                     <input
                       type="range"
                       min={28}
@@ -726,7 +726,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-slate-400">Transparansi ({Math.round(selectedBtn.opacity * 100)}%)</span>
+                    <span className="text-[#A5A5AE]">Transparansi ({Math.round(selectedBtn.opacity * 100)}%)</span>
                     <input
                       type="range"
                       min={0.1}
@@ -738,7 +738,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-slate-400">Ukuran ({selectedBtn.scale.toFixed(1)}x)</span>
+                    <span className="text-[#A5A5AE]">Ukuran ({selectedBtn.scale.toFixed(1)}x)</span>
                     <input
                       type="range"
                       min={0.5}
@@ -751,12 +751,12 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   </label>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-400">
+                <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-[#A5A5AE]">
                   <div>X: {(selectedBtn.xNorm * 100).toFixed(1)}%</div>
                   <div>Y: {(selectedBtn.yNorm * 100).toFixed(1)}%</div>
                 </div>
 
-                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-white/85">
                   <input
                     type="checkbox"
                     checked={selectedBtn.toggleMode}
@@ -767,25 +767,25 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                 </label>
               </div>
             ) : (
-              <p className="text-xs text-slate-500">Pilih tombol di kanvas landscape untuk mengatur posisi, ukuran, transparansi, atau aksi.</p>
+              <p className="text-xs text-[#A5A5AE]">Pilih tombol di kanvas landscape untuk mengatur posisi, ukuran, transparansi, atau aksi.</p>
             )}
           </div>
 
           {/* Preset Settings */}
           {activePreset && (
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
-              <h3 className="text-sm font-semibold text-slate-100">Pengaturan Preset</h3>
+            <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 space-y-3 text-xs">
+              <h3 className="text-sm font-semibold text-white">Pengaturan Preset</h3>
               <label className="space-y-1 block">
-                <span className="text-slate-400">Nama Preset</span>
+                <span className="text-[#A5A5AE]">Nama Preset</span>
                 <input
                   value={presetNameInput}
                   onChange={(e) => setPresetNameInput(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+                  className="w-full bg-black/35 border border-white/12 rounded px-2.5 py-1.5 text-white"
                 />
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
-                  <span className="text-slate-400">Opasitas Global ({Math.round(activePreset.globalOpacity * 100)}%)</span>
+                  <span className="text-[#A5A5AE]">Opasitas Global ({Math.round(activePreset.globalOpacity * 100)}%)</span>
                   <input
                     type="range"
                     min={0.15}
@@ -797,7 +797,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-400">Skala Global ({activePreset.globalScale.toFixed(1)}x)</span>
+                  <span className="text-[#A5A5AE]">Skala Global ({activePreset.globalScale.toFixed(1)}x)</span>
                   <input
                     type="range"
                     min={0.5}
@@ -814,7 +814,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSavePreset(true)}
-                  className="flex-1 px-2.5 py-1.5 rounded border border-slate-700 text-slate-200 hover:border-emerald-400 cursor-pointer"
+                  className="flex-1 px-2.5 py-1.5 rounded border border-white/12 text-white hover:border-emerald-400 cursor-pointer"
                 >
                   Simpan Sebagai Baru
                 </button>
@@ -834,16 +834,16 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
 
           {/* Gamepad Support */}
           {activePreset && (
-            <div className="bg-[#111827] border border-slate-800 rounded-lg p-4 space-y-3 text-xs">
-              <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+            <div className="bg-[#202027]/72 backdrop-blur-md border border-white/10 rounded-lg p-4 space-y-3 text-xs">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
                 <Gamepad2 className="w-4 h-4 text-emerald-400" /> Gamepad &amp; Controller
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#A5A5AE]">
                 Mendukung Bluetooth, USB, PlayStation (DualShock/DualSense), Xbox, dan Generic HID.
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
-                  <span className="text-slate-400">Tipe Controller</span>
+                  <span className="text-[#A5A5AE]">Tipe Controller</span>
                   <select
                     value={activePreset.gamepad.controllerType}
                     onChange={(e) =>
@@ -855,7 +855,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                         },
                       })
                     }
-                    className="w-full bg-[#0b0f17] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                    className="w-full bg-black/35 border border-white/12 rounded px-2 py-1 text-white"
                   >
                     <option value="auto">Auto Detect</option>
                     <option value="xbox">Xbox</option>
@@ -864,7 +864,7 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-400">Deadzone ({activePreset.gamepad.deadzone.toFixed(2)})</span>
+                  <span className="text-[#A5A5AE]">Deadzone ({activePreset.gamepad.deadzone.toFixed(2)})</span>
                   <input
                     type="range"
                     min={0.05}
@@ -881,16 +881,16 @@ export function ControlsView({ onOpenFile }: ControlsViewProps) {
                   />
                 </label>
               </div>
-              <div className="bg-[#0b0f17] border border-slate-800 rounded p-2.5 text-[11px] space-y-1">
+              <div className="bg-black/35 border border-white/10 rounded p-2.5 text-[11px] space-y-1">
                 {gamepads.length === 0 ? (
-                  <p className="text-slate-500">Belum ada controller terhubung. Tekan tombol pada controller Bluetooth/USB untuk mendeteksi.</p>
+                  <p className="text-[#A5A5AE]">Belum ada controller terhubung. Tekan tombol pada controller Bluetooth/USB untuk mendeteksi.</p>
                 ) : (
                   gamepads.map((gp) => (
                     <div key={gp.index} className="space-y-0.5">
                       <div className="text-emerald-300 font-medium truncate">
                         [{gp.family}] {gp.id}
                       </div>
-                      <div className="font-mono text-slate-400">
+                      <div className="font-mono text-[#A5A5AE]">
                         Axes: [{gp.axes.join(', ')}] · Pressed: [{gp.pressedButtons.join(', ') || '—'}]
                       </div>
                     </div>
