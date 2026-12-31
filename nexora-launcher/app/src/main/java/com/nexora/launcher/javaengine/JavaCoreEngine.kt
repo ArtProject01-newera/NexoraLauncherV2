@@ -66,6 +66,11 @@ object JavaCoreEngine {
         }
     }
 
+    fun supportedAbis(): List<String> =
+        Build.SUPPORTED_ABIS?.toList().orEmpty().filter { it == "arm64-v8a" || it == "armeabi-v7a" }
+
+    fun isAndroid8OrNewer(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
     fun isInitialized(): Boolean = initialized.get()
 
     fun requireBaseDir(): File = baseDir
@@ -73,6 +78,8 @@ object JavaCoreEngine {
 
     fun requireCacheDir(): File = cacheDir
         ?: throw IllegalStateException("JavaCoreEngine cacheDir not initialized yet.")
+
+    fun runtimeRootDir(): File = JavaRuntimeManager.resolveRuntimeRoot(requireBaseDir())
 
     fun init(base: File, cache: File): String {
         baseDir = base
@@ -83,6 +90,9 @@ object JavaCoreEngine {
             "minecraft/versions",
             "minecraft/libraries",
             "minecraft/assets",
+            "minecraft/assets/indexes",
+            "minecraft/assets/objects",
+            "minecraft/assets/log_configs",
             "minecraft/mods",
             "minecraft/resourcepacks",
             "minecraft/shaderpacks",
@@ -99,9 +109,15 @@ object JavaCoreEngine {
             "files/natives",
             "files/config"
         ).forEach { File(base, it).mkdirs() }
+        // Canonical per-version, per-ABI isolated runtime directories (shared with RealSetupManager & JavaRuntimeManager)
+        for (major in listOf(8, 17, 21, 25)) {
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                File(base, "files/runtime/java$major/$abi").mkdirs()
+            }
+        }
         File(cache, "downloads").mkdirs()
         initialized.set(true)
-        appendLog("[JAVA-ENGINE] Initialized XORA $ENGINE_VERSION (abi=${targetAbi()})")
+        appendLog("[JAVA-ENGINE] Initialized XORA $ENGINE_VERSION (abi=${targetAbi()}, sdk=${Build.VERSION.SDK_INT})")
         return JSONObject()
             .put("ok", true)
             .put("engine", "java-native")
@@ -189,7 +205,14 @@ object JavaCoreEngine {
         val keys = patch.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            current.put(k, patch.get(k))
+            if (k == "defaultRuntimeId") {
+                val rawRt = patch.optString(k, "")
+                val normalized = JavaRuntimeManager.normalizeRuntimeId(rawRt)
+                    ?: throw IllegalArgumentException("defaultRuntimeId tidak valid: '$rawRt'. Gunakan internal-8, internal-17, internal-21, atau internal-25.")
+                current.put(k, normalized)
+            } else {
+                current.put(k, patch.get(k))
+            }
         }
         val abiCap = if (targetAbi() == "armeabi-v7a") 1536 else 8192
         val maxRam = current.optInt("maxMemoryMb", 2048).coerceIn(512, abiCap)
@@ -269,12 +292,40 @@ object JavaCoreEngine {
     }
 
     fun scanContent(category: String): String {
+        if (category.equals("runtimes", ignoreCase = true)) {
+            val rtManager = JavaRuntimeManager.forBaseDir(requireBaseDir())
+            val dir = rtManager.canonicalRuntimeRoot()
+            val items = JSONArray()
+            rtManager.detectAvailableRuntimes(includeUnverified = true).forEach { spec ->
+                items.put(
+                    JSONObject()
+                        .put("name", "${spec.id} (${spec.targetAbi})")
+                        .put("id", spec.id)
+                        .put("abi", spec.targetAbi)
+                        .put("path", spec.runtimeRootDir.absolutePath)
+                        .put("libjvmPath", spec.libjvmFile.absolutePath)
+                        .put("isDirectory", true)
+                        .put("installed", spec.installed)
+                        .put("active", spec.isRunnable)
+                        .put("jvmVerified", spec.jvmVerified)
+                        .put("status", spec.status.name)
+                        .put("error", spec.errorReason ?: JSONObject.NULL)
+                        .put("sizeBytes", spec.libjvmFile.length())
+                        .put("lastModified", spec.libjvmFile.lastModified())
+                )
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("category", category)
+                .put("directory", dir.absolutePath)
+                .put("items", items)
+                .toString()
+        }
         val dir = when (category.lowercase()) {
             "mods" -> File(requireBaseDir(), "minecraft/mods")
             "resourcepacks" -> File(requireBaseDir(), "minecraft/resourcepacks")
             "shaderpacks" -> File(requireBaseDir(), "minecraft/shaderpacks")
             "modpacks" -> File(requireBaseDir(), "minecraft/modpacks")
-            "runtimes" -> File(requireBaseDir(), "runtime")
             else -> File(requireBaseDir(), "minecraft")
         }
         val items = JSONArray()

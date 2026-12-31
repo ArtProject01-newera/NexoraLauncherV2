@@ -322,8 +322,39 @@ std::string format_dlopen_error(const char* lib_path, const char* raw_err) {
     return std::string("dlopen failed for ") + lib_path + ": " + err;
 }
 
-void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_path) {
-    // Android 10-15 Bionic ignores runtime setenv("LD_LIBRARY_PATH", ...) after process startup.
+const char* jni_rc_name(jint rc) {
+    switch (rc) {
+        case JNI_OK: return "JNI_OK";
+        case JNI_ERR: return "JNI_ERR";
+        case JNI_EDETACHED: return "JNI_EDETACHED";
+        case JNI_EVERSION: return "JNI_EVERSION";
+        case JNI_ENOMEM: return "JNI_ENOMEM";
+        case JNI_EEXIST: return "JNI_EEXIST";
+        case JNI_EINVAL: return "JNI_EINVAL";
+        default: return "JNI_UNKNOWN";
+    }
+}
+
+bool validate_java_home_dir(const char* java_home, char* out_err, size_t out_err_size) {
+    if (!java_home || java_home[0] == '\0') {
+        copy_str(out_err, out_err_size, "JAVA_HOME is empty");
+        return false;
+    }
+    if (::access(java_home, F_OK) != 0) {
+        std::string msg = std::string("JAVA_HOME directory not found: ") + java_home;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    if (::access(java_home, R_OK | X_OK) != 0) {
+        std::string msg = std::string("Permission denied accessing JAVA_HOME: ") + java_home;
+        copy_str(out_err, out_err_size, msg.c_str());
+        return false;
+    }
+    return true;
+}
+
+std::string preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_path) {
+    // Android 8-15 Bionic ignores runtime setenv("LD_LIBRARY_PATH", ...) after process startup.
     // Pre-loading sibling OpenJDK libraries by absolute path guarantees DT_NEEDED resolution
     // across Java 8, 17, 21, and 25 on both ARMv7 and ARM64.
     std::vector<std::string> dirs;
@@ -365,14 +396,34 @@ void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_pa
         "libfontmanager.so",
         "liblcms.so"
     };
+    const char* critical[] = {
+        "libc++_shared.so",
+        "libjli.so",
+        "libverify.so",
+        "libjava.so"
+    };
+    std::string preload_errors;
     for (const char* libname : order) {
         for (const auto& dir : dirs) {
             std::string candidate = dir + "/" + libname;
             if (::access(candidate.c_str(), R_OK) == 0) {
+                dlerror();
                 void* h = dlopen(candidate.c_str(), RTLD_NOW | RTLD_GLOBAL);
                 if (!h) {
                     const char* e = dlerror();
-                    JVM_LOGE("Optional preload warning for %s: %s", candidate.c_str(), e ? e : "unknown");
+                    const char* reason = e ? e : "unknown";
+                    JVM_LOGE("Preload error for %s: %s", candidate.c_str(), reason);
+                    bool is_critical = false;
+                    for (const char* c : critical) {
+                        if (std::strcmp(libname, c) == 0) {
+                            is_critical = true;
+                            break;
+                        }
+                    }
+                    if (is_critical) {
+                        if (!preload_errors.empty()) preload_errors += "; ";
+                        preload_errors += std::string(libname) + ": " + reason;
+                    }
                 } else {
                     JVM_LOGI("Preloaded %s", candidate.c_str());
                 }
@@ -380,6 +431,7 @@ void preload_jvm_sibling_libs(const char* ld_library_path, const char* libjvm_pa
             }
         }
     }
+    return preload_errors;
 }
 #endif
 
@@ -550,19 +602,27 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     }
 
     char elf_err[512] = {};
+    if (!validate_java_home_dir(spec.java_home.c_str(), elf_err, sizeof(elf_err))) {
+        append_log("NEXORA", elf_err);
+        finish_process(NEXORA_PROC_CRASHED, -8, elf_err);
+        return;
+    }
     if (!validate_elf_for_host(spec.libjvm_path.c_str(), elf_err, sizeof(elf_err))) {
         append_log("NEXORA", elf_err);
         finish_process(NEXORA_PROC_CRASHED, -9, elf_err);
         return;
     }
 
-    preload_jvm_sibling_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
+    std::string preload_errors = preload_jvm_sibling_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
 
     dlerror();
     void* handle = dlopen(spec.libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
         std::string msg = format_dlopen_error(spec.libjvm_path.c_str(), dl_err);
+        if (!preload_errors.empty()) {
+            msg += " [preload errors: " + preload_errors + "]";
+        }
         append_log("NEXORA", msg);
         finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
         return;
@@ -612,8 +672,9 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     JNIEnv* jvm_env = nullptr;
     jint rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
     if (rc != JNI_OK || !vm || !jvm_env) {
-        std::string msg = "JNI_CreateJavaVM failed with code " + std::to_string(rc);
+        std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
         append_log("NEXORA", msg);
+        dlclose(handle);
         finish_process(NEXORA_PROC_CRASHED, static_cast<int32_t>(rc), msg.c_str());
         return;
     }
@@ -732,18 +793,25 @@ extern "C" bool nexora_jvm_host_probe(
     );
     return false;
 #else
+    if (!validate_java_home_dir(java_home, out_result->error, sizeof(out_result->error))) {
+        JVM_LOGE("Pre-flight JAVA_HOME failed for %s: %s", java_home ? java_home : "", out_result->error);
+        return false;
+    }
     if (!validate_elf_for_host(libjvm_path, out_result->error, sizeof(out_result->error))) {
         JVM_LOGE("Pre-flight validation failed for %s: %s", libjvm_path, out_result->error);
         return false;
     }
 
-    preload_jvm_sibling_libs(ld_library_path, libjvm_path);
+    std::string preload_errors = preload_jvm_sibling_libs(ld_library_path, libjvm_path);
 
     dlerror();
     void* handle = dlopen(libjvm_path, RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         const char* dl_err = dlerror();
         std::string msg = format_dlopen_error(libjvm_path, dl_err);
+        if (!preload_errors.empty()) {
+            msg += " [preload errors: " + preload_errors + "]";
+        }
         copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
         JVM_LOGE("dlopen failed for %s: %s", libjvm_path, out_result->error);
         return false;
@@ -794,9 +862,10 @@ extern "C" bool nexora_jvm_host_probe(
     JNIEnv* jvm_env = nullptr;
     jint rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
     if (rc != JNI_OK || !vm || !jvm_env) {
-        std::string msg = "JNI_CreateJavaVM returned error code " + std::to_string(rc);
+        std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
         copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
         JVM_LOGE("%s", msg.c_str());
+        dlclose(handle);
         return false;
     }
 

@@ -731,16 +731,85 @@ export class WebInstanceStore {
     // Inspect real downloaded Mojang artifacts in .nexora-minecraft if available
     const installedRecord = params.versionManager?.getInstalledRecord(instance.versionId) || null;
     let clientJarPresent = false;
+    let versionJsonPresent = false;
+    let assetIndexPresent = false;
+    let loggingConfigPresent = true;
+    let loggingConfigDiskPath: string | null = null;
+    let loggingConfigArgTemplate: string | null = null;
+    let missingArtifactDetails: string[] = [];
     let realLibrariesPreview: string[] = [];
     let realNativesDir = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/versions/${instance.versionId}/natives/arm64-v8a`;
     let realAssetsRoot = `/storage/emulated/0/Android/data/com.nexora.launcher/files/minecraft/assets`;
 
     if (params.minecraftDir && installedRecord) {
       const safeBase = path.resolve(params.minecraftDir);
+      const versionJsonPath = path.resolve(safeBase, 'versions', installedRecord.versionId, `${installedRecord.versionId}.json`);
       const jarPath = path.resolve(safeBase, 'versions', installedRecord.versionId, `${installedRecord.versionId}.jar`);
-      if (jarPath.startsWith(safeBase + path.sep) && fs.existsSync(jarPath)) {
-        clientJarPresent = true;
+      if (versionJsonPath.startsWith(safeBase + path.sep) && fs.existsSync(versionJsonPath)) {
+        versionJsonPresent = true;
+      } else {
+        missingArtifactDetails.push(`versions/${installedRecord.versionId}/${installedRecord.versionId}.json`);
       }
+
+      if (jarPath.startsWith(safeBase + path.sep) && fs.existsSync(jarPath)) {
+        const jarStat = fs.statSync(jarPath);
+        const expectedSize = installedRecord.clientJarSize || 0;
+        if (jarStat.size > 0 && (expectedSize === 0 || jarStat.size === expectedSize)) {
+          clientJarPresent = true;
+        } else {
+          missingArtifactDetails.push(`versions/${installedRecord.versionId}/${installedRecord.versionId}.jar (ukuran tidak cocok)`);
+        }
+      } else {
+        missingArtifactDetails.push(`versions/${installedRecord.versionId}/${installedRecord.versionId}.jar`);
+      }
+
+      const idxPath = path.resolve(safeBase, 'assets', 'indexes', `${installedRecord.assetIndexId}.json`);
+      if (idxPath.startsWith(safeBase + path.sep) && fs.existsSync(idxPath)) {
+        try {
+          JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+          assetIndexPresent = true;
+        } catch {
+          missingArtifactDetails.push(`assets/indexes/${installedRecord.assetIndexId}.json (JSON korup)`);
+        }
+      } else {
+        missingArtifactDetails.push(`assets/indexes/${installedRecord.assetIndexId}.json`);
+      }
+
+      // Check logging config from installed record or version JSON
+      let logFileId = installedRecord.loggingConfigId || null;
+      let logFileSize = installedRecord.loggingConfigSize || 0;
+      loggingConfigArgTemplate = installedRecord.loggingConfigArgument || null;
+      if (!logFileId && versionJsonPresent) {
+        try {
+          const parsedMeta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
+          const lf = parsedMeta?.logging?.client?.file;
+          if (lf?.id) {
+            logFileId = path.basename(String(lf.id));
+            logFileSize = Number(lf.size || 0);
+            loggingConfigArgTemplate = String(parsedMeta?.logging?.client?.argument || '-Dlog4j.configurationFile=${path}');
+          }
+        } catch {
+          // handled by version JSON check
+        }
+      }
+      if (logFileId) {
+        const safeLogName = path.basename(logFileId);
+        const candidate = path.resolve(safeBase, 'assets', 'log_configs', safeLogName);
+        if (candidate.startsWith(safeBase + path.sep) && fs.existsSync(candidate)) {
+          const st = fs.statSync(candidate);
+          if (st.size > 0 && (logFileSize === 0 || st.size === logFileSize)) {
+            loggingConfigPresent = true;
+            loggingConfigDiskPath = candidate;
+          } else {
+            loggingConfigPresent = false;
+            missingArtifactDetails.push(`assets/log_configs/${safeLogName} (ukuran tidak cocok)`);
+          }
+        } else {
+          loggingConfigPresent = false;
+          missingArtifactDetails.push(`assets/log_configs/${safeLogName}`);
+        }
+      }
+
       const nativesCandidate = path.resolve(safeBase, 'versions', installedRecord.versionId, 'natives', installedRecord.deviceAbi);
       if (nativesCandidate.startsWith(safeBase + path.sep)) {
         realNativesDir = nativesCandidate;
@@ -751,24 +820,48 @@ export class WebInstanceStore {
         `libraries/ (${installedRecord.librariesCount} artifact resmi Mojang)`,
         `natives/${installedRecord.deviceAbi}/ (${installedRecord.nativesCount} file native)`,
       ];
+      if (logFileId) {
+        realLibrariesPreview.push(`assets/log_configs/${path.basename(logFileId)}`);
+      }
     }
 
-    // Step 1: Minecraft installation check
-    const installOk = Boolean(installedRecord && clientJarPresent && installedRecord.integrityStatus === 'installed');
+    const assetsComplete = Boolean(
+      installedRecord &&
+        installedRecord.assetScope === 'full' &&
+        (installedRecord.assetsTotalInIndex === 0 || installedRecord.assetsDownloaded > 0) &&
+        installedRecord.integrityStatus === 'installed'
+    );
+
+    // Step 1: Minecraft installation check (ALL required files verified before Play)
+    const installOk = Boolean(
+      installedRecord &&
+        versionJsonPresent &&
+        clientJarPresent &&
+        assetIndexPresent &&
+        loggingConfigPresent &&
+        assetsComplete &&
+        installedRecord.corruptedFiles.length === 0 &&
+        installedRecord.integrityStatus === 'installed'
+    );
     let step1Status: LaunchStepItem['status'] = 'fail';
     let step1Detail = `Versi Minecraft ${instance.versionId} belum diunduh melalui Version Manager.`;
     if (installedRecord) {
-      if (clientJarPresent && installedRecord.integrityStatus === 'installed') {
+      if (installOk) {
         step1Status = 'pass';
-        step1Detail = `Minecraft ${installedRecord.versionId} terinstal & terverifikasi SHA-1 (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets).`;
+        step1Detail = `Minecraft ${installedRecord.versionId} lengkap & terverifikasi SHA-1 + ukuran (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets).`;
       } else if (installedRecord.corruptedFiles.length > 0 || installedRecord.integrityStatus === 'corrupted') {
         step1Status = 'fail';
         step1Detail = `Terdeteksi ${installedRecord.corruptedFiles.length} file rusak/hilang pada Minecraft ${installedRecord.versionId}. Lakukan Repair di Version Manager.`;
         blockingReasons.push(step1Detail);
         setPrimaryError('MISSING_LIBRARIES');
-      } else if (!clientJarPresent) {
+      } else if (missingArtifactDetails.length > 0) {
         step1Status = 'fail';
-        step1Detail = `Client JAR ${installedRecord.versionId}.jar tidak ditemukan di disk.`;
+        step1Detail = `File wajib belum lengkap untuk Minecraft ${installedRecord.versionId}: ${missingArtifactDetails.slice(0, 3).join(', ')}.`;
+        blockingReasons.push(step1Detail);
+        setPrimaryError('MISSING_LIBRARIES');
+      } else if (installedRecord.assetScope !== 'full' || !assetsComplete) {
+        step1Status = 'blocked';
+        step1Detail = `Aset Minecraft ${installedRecord.versionId} belum lengkap (${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex}, mode: ${installedRecord.assetScope}). Unduh paket Lengkap sebelum Play.`;
         blockingReasons.push(step1Detail);
         setPrimaryError('MISSING_LIBRARIES');
       } else {
@@ -848,13 +941,27 @@ export class WebInstanceStore {
         }
       : resolveRuntimeForVersion(instance.versionId, Boolean(params.allowExperimentalJava25));
     const runtimeId = requestedRt || autoRt.runtimeId;
-    const javaMajor =
-      runtimeId === 'internal-8' ? 8 : runtimeId === 'internal-17' ? 17 : runtimeId === 'internal-25' ? 25 : 21;
+    const javaMajor: number | null =
+      runtimeId === 'internal-8' || runtimeId === 'java8'
+        ? 8
+        : runtimeId === 'internal-17' || runtimeId === 'java17'
+          ? 17
+          : runtimeId === 'internal-21' || runtimeId === 'java21'
+            ? 21
+            : runtimeId === 'internal-25' || runtimeId === 'java25'
+              ? 25
+              : null;
     const requiredJava = installedRecord?.requiredJavaMajor ?? autoRt.javaMajor;
 
     let step3Status: LaunchStepItem['status'] = 'blocked';
-    let step3Detail = `Host ini (${process.platform}/${process.arch}) tidak memiliki Android bionic runtime maupun libjvm.so (${runtimeId} / Java ${javaMajor}).`;
-    if (javaMajor < requiredJava) {
+    let step3Detail = javaMajor === null
+      ? `Runtime ID '${runtimeId}' tidak dikenal. Pilih internal-8, internal-17, internal-21, atau internal-25.`
+      : `Host ini (${process.platform}/${process.arch}) tidak memiliki Android bionic runtime maupun libjvm.so (${runtimeId} / Java ${javaMajor}).`;
+    if (javaMajor === null) {
+      step3Status = 'fail';
+      blockingReasons.push(step3Detail);
+      setPrimaryError('JAVA_RUNTIME_ERROR');
+    } else if (javaMajor < requiredJava) {
       step3Status = 'fail';
       step3Detail = `Ketidakcocokan Java Runtime: Minecraft ${instance.versionId} membutuhkan Java ${requiredJava}, namun slot terpilih adalah ${runtimeId} (Java ${javaMajor}).`;
       blockingReasons.push(step3Detail);
@@ -964,14 +1071,17 @@ export class WebInstanceStore {
       },
     ];
 
-    const javaHome = `/storage/emulated/0/Android/data/com.nexora.launcher/files/runtime/${runtimeId}`;
+    const deviceAbi = installedRecord?.deviceAbi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+    const archSubdir = deviceAbi === 'armeabi-v7a' ? 'arm' : 'aarch64';
+    const effectiveMajor = javaMajor ?? requiredJava;
+    const javaHome = `/storage/emulated/0/Android/data/com.nexora.launcher/files/runtime/java${effectiveMajor}/${deviceAbi}`;
     const libjvmPath =
-      javaMajor === 8
-        ? `${javaHome}/lib/aarch64/server/libjvm.so`
+      effectiveMajor === 8
+        ? `${javaHome}/lib/${archSubdir}/server/libjvm.so`
         : `${javaHome}/lib/server/libjvm.so`;
     const ldLibraryPath =
-      javaMajor === 8
-        ? `${javaHome}/lib:${javaHome}/lib/aarch64:${javaHome}/lib/aarch64/server:${javaHome}/lib/aarch64/jli`
+      effectiveMajor === 8
+        ? `${javaHome}/lib:${javaHome}/lib/${archSubdir}:${javaHome}/lib/${archSubdir}/server:${javaHome}/lib/${archSubdir}/jli`
         : `${javaHome}/lib:${javaHome}/lib/server:${javaHome}/lib/jli`;
 
     const envVars: Record<string, string> = {
@@ -982,16 +1092,21 @@ export class WebInstanceStore {
       ...(rendererEval?.spec.envVars || {}),
     };
 
+    const loggingJvmArg = loggingConfigDiskPath
+      ? (loggingConfigArgTemplate || '-Dlog4j.configurationFile=${path}').replace('${path}', loggingConfigDiskPath)
+      : null;
+
     const jvmArgs = [
       `-Xms${Math.max(256, Math.min(512, instance.maxMemoryMb))}M`,
       `-Xmx${instance.maxMemoryMb}M`,
       `-Djava.home=${javaHome}`,
       `-Djava.library.path=${realNativesDir}`,
       `-Dorg.lwjgl.librarypath=${realNativesDir}`,
+      ...(loggingJvmArg ? [loggingJvmArg] : []),
       '-Djava.awt.headless=false',
       ...lwjgl.jvmProperties,
-      ...(javaMajor >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
-      ...(javaMajor >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
+      ...(effectiveMajor >= 17 ? ['-XX:+UseG1GC', '-XX:+UnlockExperimentalVMOptions'] : ['-XX:+UseConcMarkSweepGC']),
+      ...(effectiveMajor >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
       ...(instance.extraJvmArgs ? instance.extraJvmArgs.split(/\s+/).filter(Boolean) : []),
     ];
 
@@ -1072,7 +1187,7 @@ export class WebInstanceStore {
               recommendedRuntimeId: autoRt.runtimeId,
               deviceAbi: 'arm64-v8a',
             },
-        resolvedConfig: selectedAccount
+        resolvedConfig: selectedAccount && javaMajor !== null
           ? {
               instanceId: instance.id,
               instanceName: instance.name,
@@ -1080,7 +1195,7 @@ export class WebInstanceStore {
               mainClass,
               assetIndexId,
               runtimeId,
-              javaMajor,
+              javaMajor: effectiveMajor,
               javaHome,
               libjvmPath,
               ldLibraryPath,

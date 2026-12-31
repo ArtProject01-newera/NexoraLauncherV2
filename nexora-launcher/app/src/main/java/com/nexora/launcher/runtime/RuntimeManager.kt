@@ -1,5 +1,6 @@
 package com.nexora.launcher.runtime
 
+import android.content.Context
 import android.os.Build
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.javaengine.JavaRuntimeManager
@@ -18,83 +19,154 @@ data class RuntimeAssetMatch(
 
 /**
  * Pure Java/Kotlin OpenJDK Android runtime manager (internal-8, internal-17, internal-21, internal-25).
- * Delegates JVM inspection/boot directly to JavaRuntimeManager + libnexora_renderer.so.
+ * Uses the canonical `files/runtime/java<major>/<abi>` directory shared across the launcher and
+ * strictly validates every runtime before marking it active or runnable.
  */
 class RuntimeManager {
 
     private val engine: JavaRuntimeManager
-        get() = JavaRuntimeManager(File(JavaCoreEngine.requireBaseDir(), "runtime"))
+        get() = JavaRuntimeManager.forBaseDir(JavaCoreEngine.requireBaseDir())
 
     val primaryDeviceAbi: String
         get() = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
 
-    fun listCatalog(): String {
+    fun listCatalog(targetAbi: String = engine.primaryAbi()): String {
         val arr = JSONArray()
-        engine.listRuntimes().forEach { spec ->
-            arr.put(
-                JSONObject()
-                    .put("id", spec.id)
-                    .put("majorVersion", spec.majorVersion)
-                    .put("label", spec.label)
-                    .put("installed", spec.installed)
-                    .put("abiValid", spec.abiValid)
-                    .put("experimental", spec.experimental)
-                    .put("javaHome", spec.javaHome.absolutePath)
-                    .put("libjvmPath", spec.libjvmFile.absolutePath)
-            )
+        engine.listRuntimes(targetAbi).forEach { spec ->
+            arr.put(specToJson(spec))
         }
-        return JSONObject().put("ok", true).put("abi", engine.primaryAbi()).put("runtimes", arr).toString(2)
+        return JSONObject()
+            .put("ok", true)
+            .put("abi", targetAbi)
+            .put("androidSdk", Build.VERSION.SDK_INT)
+            .put("androidSupported", engine.isAndroidVersionSupported())
+            .put("runtimeRoot", engine.canonicalRuntimeRoot().absolutePath)
+            .put("runtimes", arr)
+            .toString(2)
     }
 
-    fun listInstalledRuntimes(): String = JavaCoreEngine.scanContent("runtimes")
-
-    fun verify(runtimeId: String): String {
-        val spec = engine.inspectRuntime(runtimeId)
+    fun listInstalledRuntimes(): String {
+        val arr = JSONArray()
+        engine.detectAvailableRuntimes(includeUnverified = true).forEach { spec ->
+            arr.put(specToJson(spec))
+        }
         return JSONObject()
-            .put("ok", spec.installed && spec.abiValid)
-            .put("runtimeId", spec.id)
-            .put("installed", spec.installed)
-            .put("abiValid", spec.abiValid)
-            .put("libjvmPath", spec.libjvmFile.absolutePath)
+            .put("ok", true)
+            .put("count", arr.length())
+            .put("runtimes", arr)
+            .toString(2)
+    }
+
+    fun verify(runtimeId: String, targetAbi: String = engine.primaryAbi()): String {
+        val spec = runCatching { engine.inspectRuntime(runtimeId, targetAbi) }.getOrElse { err ->
+            return JSONObject()
+                .put("ok", false)
+                .put("runtimeId", runtimeId)
+                .put("abi", targetAbi)
+                .put("error", err.message ?: "Runtime ID tidak valid.")
+                .toString(2)
+        }
+        return specToJson(spec)
+            .put("ok", spec.isRunnable)
             .toString(2)
     }
 
     fun installOrUpdateFromArchive(
+        context: Context,
         runtimeId: String,
         archiveFile: File,
-        sourceUrl: String = ""
+        targetAbi: String = engine.primaryAbi(),
+        sourceUrl: String = "",
+        expectedSha256: String = ""
     ): String {
-        val target = File(JavaCoreEngine.requireBaseDir(), "runtime/$runtimeId").apply { mkdirs() }
-        val copied = File(target, archiveFile.name)
-        archiveFile.copyTo(copied, overwrite = true)
+        return runCatching {
+            val spec = engine.installFromArchive(
+                context = context,
+                runtimeId = runtimeId,
+                archiveFile = archiveFile,
+                targetAbi = targetAbi,
+                sourceUrl = sourceUrl,
+                expectedSha256 = expectedSha256
+            )
+            specToJson(spec)
+                .put("ok", spec.isRunnable)
+                .put("sourceUrl", sourceUrl)
+                .toString(2)
+        }.getOrElse { err ->
+            JSONObject()
+                .put("ok", false)
+                .put("runtimeId", runtimeId)
+                .put("abi", targetAbi)
+                .put("error", err.message ?: "Instalasi arsip runtime gagal.")
+                .toString(2)
+        }
+    }
+
+    fun delete(runtimeId: String, targetAbi: String = engine.primaryAbi()): String {
+        return runCatching {
+            val removed = engine.deleteRuntime(runtimeId, targetAbi)
+            JSONObject()
+                .put("ok", removed)
+                .put("runtimeId", runtimeId)
+                .put("abi", targetAbi)
+                .toString(2)
+        }.getOrElse { err ->
+            JSONObject()
+                .put("ok", false)
+                .put("runtimeId", runtimeId)
+                .put("abi", targetAbi)
+                .put("error", err.message ?: "Gagal menghapus runtime.")
+                .toString(2)
+        }
+    }
+
+    fun setDefault(runtimeId: String, targetAbi: String = engine.primaryAbi()): String {
+        val normalized = JavaRuntimeManager.normalizeRuntimeId(runtimeId)
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "Runtime ID tidak valid: '$runtimeId'. Gunakan internal-8, internal-17, internal-21, atau internal-25.")
+                .toString(2)
+        val spec = engine.inspectRuntime(normalized, targetAbi)
+        if (!spec.isRunnable) {
+            return JSONObject()
+                .put("ok", false)
+                .put("runtimeId", normalized)
+                .put("status", spec.status.name)
+                .put("error", spec.errorReason ?: "Runtime belum terpasang atau belum terverifikasi JVM.")
+                .toString(2)
+        }
+        val updated = JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", normalized).toString())
         return JSONObject()
             .put("ok", true)
-            .put("runtimeId", runtimeId)
-            .put("archive", copied.absolutePath)
-            .put("sourceUrl", sourceUrl)
+            .put("defaultRuntimeId", normalized)
+            .put("abi", targetAbi)
+            .put("config", JSONObject(updated))
             .toString(2)
     }
-
-    fun delete(runtimeId: String): String {
-        val dir = File(JavaCoreEngine.requireBaseDir(), "runtime/$runtimeId")
-        val removed = if (dir.exists()) dir.deleteRecursively() else false
-        return JSONObject().put("ok", removed).put("runtimeId", runtimeId).toString(2)
-    }
-
-    fun setDefault(runtimeId: String): String =
-        JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", runtimeId).toString())
 
     fun resolveForMinecraft(
         mcVersion: String,
         metadataJavaMajor: Int = 0,
-        allowExperimental25: Boolean = false
+        allowExperimental25: Boolean = false,
+        targetAbi: String = engine.primaryAbi()
     ): String {
         val id = engine.recommendForMinecraft(mcVersion, metadataJavaMajor, allowExperimental25)
-        return JSONObject().put("mcVersion", mcVersion).put("recommendedRuntimeId", id).toString()
+        val spec = engine.inspectRuntime(id, targetAbi)
+        return JSONObject()
+            .put("mcVersion", mcVersion)
+            .put("recommendedRuntimeId", id)
+            .put("abi", targetAbi)
+            .put("installed", spec.installed)
+            .put("active", spec.isRunnable)
+            .put("status", spec.status.name)
+            .put("error", spec.errorReason ?: JSONObject.NULL)
+            .toString()
     }
 
     fun enqueueDownload(runtimeId: String, httpsUrl: String, expectedSha256: String = ""): String {
-        val dest = File(JavaCoreEngine.requireCacheDir(), "downloads/$runtimeId.tar.xz").absolutePath
+        val normalized = JavaRuntimeManager.normalizeRuntimeId(runtimeId)
+            ?: throw IllegalArgumentException("Runtime ID tidak dikenal: '$runtimeId'.")
+        val dest = File(JavaCoreEngine.requireCacheDir(), "downloads/$normalized.tar.xz").absolutePath
         val req = JSONObject()
             .put("url", httpsUrl)
             .put("destination", dest)
@@ -103,14 +175,7 @@ class RuntimeManager {
     }
 
     fun discoverUpstreamAndroidAsset(runtimeId: String, targetAbi: String): RuntimeAssetMatch? {
-        val major = when (runtimeId) {
-            "internal-8" -> 8
-            "internal-17" -> 17
-            "internal-21" -> 21
-            "internal-25" -> 25
-            else -> return null
-        }
-
+        val major = JavaRuntimeManager.majorForRuntimeIdOrNull(runtimeId) ?: return null
         val targetSuffix = when (targetAbi) {
             "arm64-v8a" -> "android-arm64.tar.xz"
             "armeabi-v7a" -> "android-arm.tar.xz"
@@ -161,16 +226,64 @@ class RuntimeManager {
         runtimeId: String,
         heapMinMb: Int = 256,
         heapMaxMb: Int = 512,
-        extraJvmArgs: String = ""
+        extraJvmArgs: String = "",
+        context: Context? = null,
+        targetAbi: String = engine.primaryAbi()
     ): String {
-        val spec = engine.inspectRuntime(runtimeId)
-        val result = engine.runLiveJvmVerification(spec)
+        val spec = runCatching { engine.inspectRuntime(runtimeId, targetAbi) }.getOrElse { err ->
+            return JSONObject()
+                .put("ok", false)
+                .put("runtimeId", runtimeId)
+                .put("error", err.message ?: "Runtime ID tidak valid.")
+                .toString(2)
+        }
+        val result = if (context != null) {
+            engine.runIsolatedJvmVerification(context = context, spec = spec, persistResult = true)
+        } else {
+            engine.runLiveJvmVerification(
+                spec = spec,
+                heapMinMb = heapMinMb,
+                heapMaxMb = heapMaxMb,
+                extraJvmArgs = extraJvmArgs,
+                persistResult = true
+            )
+        }
         return JSONObject()
-            .put("runtimeId", runtimeId)
+            .put("runtimeId", spec.id)
+            .put("abi", targetAbi)
             .put("heapMinMb", heapMinMb)
             .put("heapMaxMb", heapMaxMb)
             .put("extraJvmArgs", extraJvmArgs)
-            .put("inProcessJvmTest", runCatching { JSONObject(result) }.getOrElse { result })
+            .put("isolatedProbe", context != null)
+            .put("jvmTest", runCatching { JSONObject(result) }.getOrElse { result })
             .toString(2)
     }
+
+    private fun specToJson(spec: com.nexora.launcher.javaengine.JavaRuntimeSpec): JSONObject =
+        JSONObject()
+            .put("id", spec.id)
+            .put("majorVersion", spec.majorVersion)
+            .put("label", spec.label)
+            .put("abi", spec.targetAbi)
+            .put("status", spec.status.name)
+            .put("statusLabel", spec.status.label)
+            .put("installed", spec.installed)
+            .put("abiValid", spec.abiValid)
+            .put("runtimeConfigValid", spec.runtimeConfigValid)
+            .put("jvmVerified", spec.jvmVerified)
+            .put("active", spec.active)
+            .put("runnable", spec.isRunnable)
+            .put("experimental", spec.experimental)
+            .put("releaseVersion", spec.releaseVersion ?: JSONObject.NULL)
+            .put("releaseOsArch", spec.releaseOsArch ?: JSONObject.NULL)
+            .put("nativeLibsOk", spec.nativeLibsOk)
+            .put("nativeLibsTotal", spec.nativeLibsTotal)
+            .put("missingNativeLibs", JSONArray(spec.missingNativeLibs))
+            .put("mismatchedNativeLibs", JSONArray(spec.mismatchedNativeLibs))
+            .put("javaHome", spec.javaHome.absolutePath)
+            .put("libjvmPath", spec.libjvmFile.absolutePath)
+            .put("ldLibraryPath", spec.ldLibraryPath)
+            .put("errorReason", spec.errorReason ?: JSONObject.NULL)
+            .put("testSummary", spec.testSummary ?: JSONObject.NULL)
+            .put("testedAtMs", spec.testedAtMs)
 }

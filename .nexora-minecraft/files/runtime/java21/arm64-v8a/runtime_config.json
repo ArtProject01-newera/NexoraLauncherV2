@@ -1,20 +1,22 @@
 {
+  "schemaVersion": 2,
   "runtimeId": "internal-21",
   "componentId": "java21",
   "majorVersion": 21,
   "abi": "arm64-v8a",
   "storageDir": "runtime/java21/arm64-v8a",
-  "elfClass": 64,
-  "elfMachine": 183,
-  "bionicValid": true,
+  "installed": false,
+  "elfClass": null,
+  "elfMachine": null,
+  "bionicValid": false,
   "dynamicLinker": "/system/bin/linker64",
   "requiresLibcxxShared": false,
   "javaHome": "runtime/java21/arm64-v8a",
   "libjvmPath": "runtime/java21/arm64-v8a/lib/server/libjvm.so",
-  "javaBinPath": "runtime/java21/arm64-v8a/bin/java",
-  "ldLibraryPath": "/app/applet/.nexora-minecraft/files/runtime/java21/arm64-v8a/lib/server:/app/applet/.nexora-minecraft/files/runtime/java21/arm64-v8a/lib",
-  "releaseVersion": "21.0.1",
-  "releaseOsArch": "aarch64",
+  "javaBinPath": null,
+  "ldLibraryPath": "",
+  "releaseVersion": null,
+  "releaseOsArch": null,
   "requiredNativeLibs": [
     "libjvm.so",
     "libjava.so",
@@ -24,80 +26,81 @@
     "libnio.so",
     "libzip.so"
   ],
-  "nativeLibsOk": 7,
+  "nativeLibsOk": 0,
   "nativeLibsTotal": 7,
-  "missingNativeLibs": [],
-  "mismatchedLibs": [],
-  "dtNeededLibs": [
-    "libm.so",
-    "libdl.so",
-    "libc.so",
+  "missingNativeLibs": [
     "libjvm.so",
-    "libz.so",
     "libjava.so",
-    "libnet.so"
+    "libjli.so",
+    "libverify.so",
+    "libnet.so",
+    "libnio.so",
+    "libzip.so"
   ],
+  "mismatchedLibs": [],
+  "dtNeededLibs": [],
   "validationSteps": [
     {
       "key": "archive",
       "label": "Archive",
-      "status": "host_only",
-      "detail": "Diverifikasi dari direktori terpasang"
+      "status": "pending",
+      "detail": "Belum ada arsip runtime Java 21 terpasang"
     },
     {
       "key": "checksum",
       "label": "Checksum",
       "status": "pending",
-      "detail": "Digest upstream belum tersedia / tidak tersimpan"
+      "detail": "Belum diverifikasi"
     },
     {
       "key": "extract",
       "label": "Ekstrak",
-      "status": "pass",
-      "detail": "runtime/java21/arm64-v8a"
+      "status": "fail",
+      "detail": "Direktori runtime/java21/arm64-v8a tidak berisi biner OpenJDK"
     },
     {
       "key": "libjvm",
       "label": "libjvm.so",
-      "status": "pass",
-      "detail": "lib/server/libjvm.so"
+      "status": "fail",
+      "detail": "libjvm.so not found"
     },
     {
       "key": "abi",
       "label": "ABI",
-      "status": "pass",
-      "detail": "arm64-v8a (ELF64, e_machine=183, Bionic)"
+      "status": "pending",
+      "detail": "Menunggu libjvm.so (arm64-v8a)"
     },
     {
       "key": "dependencies",
       "label": "Dependencies",
-      "status": "pass",
-      "detail": "7/7 lib OK"
+      "status": "fail",
+      "detail": "0/7 native library ditemukan"
     },
     {
       "key": "permissions",
       "label": "Permissions",
-      "status": "pass",
-      "detail": "Izin baca/eksekusi OK"
+      "status": "pending",
+      "detail": "Belum dapat diperiksa"
     },
     {
       "key": "jvm_test",
       "label": "JVM Test",
-      "status": "host_only",
-      "detail": "ELF/Bionic valid · uji boot JVM di Android (arm64-v8a)"
+      "status": "fail",
+      "detail": "JVM belum dapat dijalankan karena libjvm.so tidak tersedia"
     },
     {
       "key": "persisted",
       "label": "Status",
-      "status": "pass",
-      "detail": "runtime_config.json & state tersimpan"
+      "status": "fail",
+      "detail": "Runtime tidak aktif sampai file asli terpasang dan lulus validasi"
     }
   ],
   "checksumSha256": "",
   "sourceUrl": "",
   "testMode": "elf-bionic",
-  "testPassed": true,
-  "testSummary": "Android Bionic arm64-v8a OK · Java 21.0.1 · 7/7 lib native (uji eksekusi JVM langsung di perangkat Android)",
-  "testError": null,
-  "testedAt": "2026-12-31T09:00:40.043Z"
+  "testPassed": false,
+  "jvmVerified": false,
+  "testSummary": "Java 21 (arm64-v8a) belum terpasang — libjvm.so dan 7 library native tidak ditemukan.",
+  "testError": "Java 21 (arm64-v8a): libjvm.so tidak ditemukan di runtime/java21/arm64-v8a. Konfigurasi lama yang mengklaim aktif telah dibersihkan.",
+  "testedAt": "2026-12-31T00:00:00.000Z"
 }

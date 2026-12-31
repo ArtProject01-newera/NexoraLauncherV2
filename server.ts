@@ -2160,7 +2160,17 @@ async function startServer() {
 
   app.get('/api/runtime-resolve', (req: Request, res: Response) => {
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : '1.21.4';
-    const abi = req.query.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+    const rawAbi = typeof req.query.abi === 'string' && req.query.abi.trim() ? req.query.abi.trim() : 'arm64-v8a';
+    const abi: 'arm64-v8a' | 'armeabi-v7a' | null =
+      rawAbi === 'arm64-v8a' || rawAbi === 'armeabi-v7a' ? rawAbi : null;
+    if (!abi) {
+      res.status(400).json({
+        ok: false,
+        error: `Arsitektur CPU '${rawAbi}' tidak didukung. Gunakan 'arm64-v8a' atau 'armeabi-v7a'.`,
+        supportedAbis: ['arm64-v8a', 'armeabi-v7a'],
+      });
+      return;
+    }
     const allowExp25 = req.query.experimental25 === '1';
     const overrideRuntimeIdRaw = typeof req.query.overrideRuntimeId === 'string' ? req.query.overrideRuntimeId.trim() : '';
     const heapMaxInput = Number(req.query.heapMaxMb || 2048);
@@ -2225,10 +2235,6 @@ async function startServer() {
       requiredMajorJava = mapped.major;
       recommendedByMetadata = true;
       reason = `Dipilih dari metadata resmi Minecraft ${version} (javaVersion.majorVersion = ${metaJavaMajor}).`;
-    } else if (allowExp25) {
-      recommendedSlotId = 'internal-25';
-      requiredMajorJava = 25;
-      reason = 'Java 25 diaktifkan manual oleh pengguna.';
     } else {
       const parsed = parseSemver(version);
       if (parsed) {
@@ -2236,7 +2242,9 @@ async function startServer() {
         if (maj >= 25) {
           recommendedSlotId = 'internal-25';
           requiredMajorJava = 25;
-          reason = `Minecraft ${version} membutuhkan Java 25.`;
+          reason = allowExp25
+            ? `Minecraft ${version} membutuhkan Java 25 (eksperimental diaktifkan).`
+            : `Minecraft ${version} membutuhkan Java 25 (aktifkan mode eksperimental untuk menggunakan Java 25).`;
         } else if (maj === 1 && min <= 16) {
           recommendedSlotId = 'internal-8';
           requiredMajorJava = 8;
@@ -2251,29 +2259,14 @@ async function startServer() {
           reason = 'Minecraft 1.20.5 – 1.21.11 membutuhkan Java 21.';
         }
       } else if (/^(25w|26w)/i.test(version)) {
-        recommendedSlotId = 'internal-21';
-        requiredMajorJava = 21;
-        reason = `Snapshot ${version} default ke Java 21 (periksa metadata resmi bila butuh Java 25).`;
-      }
-    }
-
-    let selectedSlotId = recommendedSlotId;
-    let selectedMajorJava = requiredMajorJava;
-    let manualOverride = false;
-    let overrideCompatible = true;
-    let overrideWarning: string | null = null;
-
-    if (overrideRuntimeIdRaw && overrideRuntimeIdRaw !== 'auto') {
-      const overrideMaj = majorForSlot(overrideRuntimeIdRaw);
-      if (overrideMaj !== null) {
-        manualOverride = true;
-        selectedMajorJava = overrideMaj;
-        selectedSlotId = `internal-${overrideMaj}`;
-        if (overrideMaj < requiredMajorJava) {
-          overrideCompatible = false;
-          overrideWarning = `Java ${overrideMaj} lebih rendah dari syarat minimum Minecraft ${version} (butuh Java ${requiredMajorJava}+).`;
-        } else if (overrideMaj > requiredMajorJava) {
-          overrideWarning = `Menggunakan Java ${overrideMaj} manual (Minecraft ${version} direkomendasikan Java ${requiredMajorJava}).`;
+        if (allowExp25) {
+          recommendedSlotId = 'internal-25';
+          requiredMajorJava = 25;
+          reason = `Snapshot ${version} menggunakan Java 25 eksperimental sesuai pilihan pengguna.`;
+        } else {
+          recommendedSlotId = 'internal-21';
+          requiredMajorJava = 21;
+          reason = `Snapshot ${version} default ke Java 21 (periksa metadata resmi bila butuh Java 25).`;
         }
       }
     }
@@ -2284,6 +2277,34 @@ async function startServer() {
       'internal-21': ['arm64-v8a', 'armeabi-v7a'],
       'internal-25': ['arm64-v8a', 'armeabi-v7a'],
     };
+
+    let selectedSlotId = recommendedSlotId;
+    let selectedMajorJava = requiredMajorJava;
+    let manualOverride = false;
+    let overrideCompatible = true;
+    let overrideWarning: string | null = null;
+
+    if (overrideRuntimeIdRaw && overrideRuntimeIdRaw !== 'auto') {
+      const overrideMaj = majorForSlot(overrideRuntimeIdRaw);
+      if (overrideMaj === null) {
+        manualOverride = true;
+        overrideCompatible = false;
+        overrideWarning = `Runtime '${overrideRuntimeIdRaw}' tidak dikenal. Pilihan yang valid: auto, internal-8, internal-17, internal-21, internal-25.`;
+      } else {
+        manualOverride = true;
+        selectedMajorJava = overrideMaj;
+        selectedSlotId = `internal-${overrideMaj}`;
+        if (overrideMaj === 25 && !allowExp25) {
+          overrideCompatible = false;
+          overrideWarning = 'Java 25 bersifat eksperimental. Aktifkan opsi eksperimental sebelum memilih Java 25.';
+        } else if (overrideMaj < requiredMajorJava) {
+          overrideCompatible = false;
+          overrideWarning = `Java ${overrideMaj} lebih rendah dari syarat minimum Minecraft ${version} (butuh Java ${requiredMajorJava}+).`;
+        } else if (overrideMaj > requiredMajorJava) {
+          overrideWarning = `Menggunakan Java ${overrideMaj} manual (Minecraft ${version} direkomendasikan Java ${requiredMajorJava}).`;
+        }
+      }
+    }
 
     const abiCap = abi === 'armeabi-v7a' ? 1536 : 8192;
     const clampedMax = Math.max(256, Math.min(Number.isFinite(heapMaxInput) ? heapMaxInput : 1024, abiCap));
@@ -2306,6 +2327,8 @@ async function startServer() {
       ...(selectedMajorJava >= 21 ? ['--enable-native-access=ALL-UNNAMED'] : []),
     ];
 
+    const health = setupManager.getRuntimeHealthSummary(selectedSlotId, abi);
+
     res.json({
       minecraftVersion: version,
       recommendedRuntimeId: selectedSlotId,
@@ -2327,6 +2350,20 @@ async function startServer() {
       heapMaxMb: clampedMax,
       heapCapMb: abiCap,
       jvmArgs,
+      runtimeInstalled: health.installed,
+      elfValid: health.elfValid,
+      bionicValid: health.bionicValid,
+      jvmVerified: health.jvmVerified,
+      runtimeConfigValid: health.runtimeConfigValid,
+      active: health.active,
+      runtimeStatus: health.status,
+      runtimeError: health.error,
+      nativeLibsOk: health.nativeLibsOk,
+      nativeLibsTotal: health.nativeLibsTotal,
+      missingNativeLibs: health.missingNativeLibs,
+      mismatchedNativeLibs: health.mismatchedNativeLibs,
+      releaseVersion: health.releaseVersion,
+      releaseOsArch: health.releaseOsArch,
     });
   });
 

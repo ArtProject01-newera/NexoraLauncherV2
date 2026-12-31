@@ -115,9 +115,13 @@ export interface RuntimeAbiMatrixEntry {
   checksumVerified: boolean;
   elfValid: boolean | null;
   bionicValid: boolean | null;
+  jvmVerified?: boolean;
+  runtimeConfigValid?: boolean;
+  active?: boolean;
   nativeLibsOk: number;
   nativeLibsTotal: number;
   missingNativeLibs: string[];
+  mismatchedNativeLibs?: string[];
   testMode: 'android-jvm' | 'elf-bionic' | null;
   testPassed: boolean | null;
   validationSteps: ValidationStep[];
@@ -525,6 +529,14 @@ function releaseVersionMatchesMajor(javaVersion: string | null, expectedMajor: n
   return clean === String(expectedMajor) || clean.startsWith(`${expectedMajor}.`) || clean.startsWith(`${expectedMajor}-`) || clean.startsWith(`${expectedMajor}+`);
 }
 
+function osArchMatchesAbi(osArch: string | null, abi: SetupAbi): boolean {
+  if (!osArch) return false;
+  const clean = osArch.trim().toLowerCase();
+  if (abi === 'arm64-v8a') return clean === 'aarch64' || clean === 'arm64' || clean === 'arm64-v8a';
+  if (abi === 'armeabi-v7a') return clean === 'arm' || clean === 'armv7l' || clean === 'armv7' || clean === 'armeabi-v7a' || clean === 'arm32';
+  return false;
+}
+
 function findJavaHomeDir(libJvmPath: string, fallbackRoot: string): string {
   let cur = path.dirname(libJvmPath);
   for (let i = 0; i < 6; i++) {
@@ -771,6 +783,7 @@ export class XoraSetupManager {
     this.ensureDirectories();
     this.state = this.loadState();
     this.migrateLegacyRuntimes();
+    this.sanitizeOrphanedRuntimeConfigs();
   }
 
   private ensureDirectories(): void {
@@ -910,6 +923,110 @@ export class XoraSetupManager {
     if (dirty) {
       this.saveState();
     }
+  }
+
+  /**
+   * Ensures no runtime_config.json falsely reports a runtime as active/installed
+   * when libjvm.so is missing or contains stale hardcoded host paths.
+   */
+  private sanitizeOrphanedRuntimeConfigs(): void {
+    let dirty = false;
+    const abis: SetupAbi[] = ['arm64-v8a', 'armeabi-v7a'];
+    for (const major of [8, 17, 21, 25]) {
+      const id = `java${major}` as 'java8' | 'java17' | 'java21' | 'java25';
+      for (const abi of abis) {
+        const relDir = runtimeRelativeDirForAbi(major, abi);
+        const dir = path.join(this.filesRoot, relDir);
+        const cfgPath = path.join(dir, 'runtime_config.json');
+        if (!fs.existsSync(cfgPath)) continue;
+
+        let parsed: Record<string, unknown> | null = null;
+        try {
+          parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+        const libJvm = findFileRecursive(dir, 'libjvm.so', 6);
+        const hasRealLibJvm = Boolean(libJvm && fs.existsSync(libJvm) && fs.statSync(libJvm).size > 1024);
+
+        if (!hasRealLibJvm) {
+          const claimsActive =
+            !parsed ||
+            parsed.installed === true ||
+            parsed.testPassed === true ||
+            parsed.jvmVerified === true ||
+            parsed.bionicValid === true ||
+            (typeof parsed.ldLibraryPath === 'string' && parsed.ldLibraryPath.length > 0) ||
+            parsed.schemaVersion !== 2;
+          if (claimsActive) {
+            const honestConfig = {
+              schemaVersion: 2,
+              runtimeId: `internal-${major}`,
+              componentId: id,
+              majorVersion: major,
+              abi,
+              storageDir: relDir,
+              installed: false,
+              elfClass: null,
+              elfMachine: null,
+              bionicValid: false,
+              dynamicLinker: abi === 'arm64-v8a' ? '/system/bin/linker64' : '/system/bin/linker',
+              requiresLibcxxShared: false,
+              javaHome: relDir,
+              libjvmPath: `${relDir}/lib/server/libjvm.so`,
+              javaBinPath: null,
+              ldLibraryPath: '',
+              releaseVersion: null,
+              releaseOsArch: null,
+              requiredNativeLibs: REQUIRED_JAVA_NATIVE_LIBS,
+              nativeLibsOk: 0,
+              nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+              missingNativeLibs: [...REQUIRED_JAVA_NATIVE_LIBS],
+              mismatchedLibs: [],
+              dtNeededLibs: [],
+              validationSteps: [],
+              checksumSha256: '',
+              sourceUrl: '',
+              testMode: os.platform() === 'android' ? 'android-jvm' : 'elf-bionic',
+              testPassed: false,
+              jvmVerified: false,
+              testSummary: `Java ${major} (${abi}) belum terpasang — libjvm.so tidak ditemukan.`,
+              testError: `Java ${major} (${abi}): libjvm.so tidak ditemukan di ${relDir}.`,
+              testedAt: new Date().toISOString(),
+            };
+            try {
+              fs.writeFileSync(cfgPath, JSON.stringify(honestConfig, null, 2), 'utf-8');
+            } catch {
+              // ignore write error
+            }
+          }
+          const key = stateKeyFor(id, abi);
+          if (this.state.components[key]) {
+            delete this.state.components[key];
+            dirty = true;
+          }
+        } else if (parsed && typeof parsed.ldLibraryPath === 'string' && parsed.ldLibraryPath.startsWith(this.filesRoot)) {
+          const home = findJavaHomeDir(libJvm!, dir);
+          const absLd = buildJavaLdLibraryPath(home, libJvm!);
+          const relLd = absLd
+            .split(':')
+            .filter(Boolean)
+            .map((p) => (p.startsWith(this.filesRoot) ? path.relative(this.filesRoot, p) : p))
+            .join(':');
+          parsed.ldLibraryPath = relLd;
+          parsed.schemaVersion = 2;
+          if (parsed.testMode !== 'android-jvm') {
+            parsed.jvmVerified = false;
+          }
+          try {
+            fs.writeFileSync(cfgPath, JSON.stringify(parsed, null, 2), 'utf-8');
+          } catch {
+            // ignore write error
+          }
+        }
+      }
+    }
+    if (dirty) this.saveState();
   }
 
   private loadState(): PersistedSetupState {
@@ -1627,6 +1744,7 @@ export class XoraSetupManager {
     }
 
     const releaseOk = releaseInfo.javaVersion === null ? true : releaseVersionMatchesMajor(releaseInfo.javaVersion, major);
+    const releaseOsArchOk = releaseInfo.osArch === null ? true : osArchMatchesAbi(releaseInfo.osArch, targetAbi);
 
     let testMode: 'android-jvm' | 'elf-bionic' = 'elf-bionic';
     let testPassed = false;
@@ -1647,6 +1765,8 @@ export class XoraSetupManager {
       error = permDetail;
     } else if (!releaseOk) {
       error = `Versi file release tidak cocok dengan Java ${major} (ditemukan JAVA_VERSION=${releaseInfo.javaVersion}).`;
+    } else if (!releaseOsArchOk) {
+      error = `Arsitektur file release tidak cocok dengan ${targetAbi} (ditemukan OS_ARCH=${releaseInfo.osArch}).`;
     } else {
       const hostIsArm64 = os.arch() === 'arm64' && targetAbi === 'arm64-v8a';
       const hostIsArm32 = os.arch() === 'arm' && targetAbi === 'armeabi-v7a';
@@ -1681,6 +1801,13 @@ export class XoraSetupManager {
       }
     }
 
+    const jvmVerified = !error && testPassed && testMode === 'android-jvm';
+    const relLdLibraryPath = ldLibraryPath
+      .split(':')
+      .filter(Boolean)
+      .map((dirPath) => (dirPath.startsWith(this.filesRoot) ? path.relative(this.filesRoot, dirPath) : dirPath))
+      .join(':');
+
     const validationSteps: ValidationStep[] = [
       stepArchive,
       stepChecksum,
@@ -1689,14 +1816,16 @@ export class XoraSetupManager {
       {
         key: 'abi',
         label: 'ABI',
-        status: elfValid && bionicValid ? 'pass' : 'fail',
-        detail: elfValid && bionicValid
+        status: elfValid && bionicValid && releaseOsArchOk ? 'pass' : 'fail',
+        detail: elfValid && bionicValid && releaseOsArchOk
           ? `${targetAbi} (ELF${elfClassActual}, e_machine=${elfMachineActual}, Bionic)`
           : !classValid
             ? `wrong ELF class: ELF${elfClassActual ?? '?'} != ELF${expectedClass}`
             : !machineValid
               ? `e_machine=${elfMachineActual} != ${expectedMachine}`
-              : `Non-Bionic linker=${binInterp || 'unknown'}`,
+              : !releaseOsArchOk
+                ? `OS_ARCH=${releaseInfo.osArch} != ${targetAbi}`
+                : `Non-Bionic linker=${binInterp || 'unknown'}`,
       },
       {
         key: 'dependencies',
@@ -1728,11 +1857,13 @@ export class XoraSetupManager {
     ];
 
     const configPayload = {
+      schemaVersion: 2,
       runtimeId,
       componentId: id,
       majorVersion: major,
       abi: targetAbi,
       storageDir: relStorageDir,
+      installed: true,
       elfClass: elfClassActual,
       elfMachine: elfMachineActual,
       bionicValid,
@@ -1741,7 +1872,7 @@ export class XoraSetupManager {
       javaHome: path.relative(this.filesRoot, javaHome),
       libjvmPath: path.relative(this.filesRoot, libJvmPath),
       javaBinPath: javaBinPath ? path.relative(this.filesRoot, javaBinPath) : null,
-      ldLibraryPath,
+      ldLibraryPath: relLdLibraryPath,
       releaseVersion: releaseInfo.javaVersion,
       releaseOsArch: releaseInfo.osArch,
       requiredNativeLibs: REQUIRED_JAVA_NATIVE_LIBS,
@@ -1755,6 +1886,7 @@ export class XoraSetupManager {
       sourceUrl,
       testMode,
       testPassed,
+      jvmVerified,
       testSummary: runtimeTestNote || error,
       testError: error,
       testedAt: new Date().toISOString(),
@@ -1863,6 +1995,25 @@ export class XoraSetupManager {
         };
       }
       const javaHome = findJavaHomeDir(markerFull, runtimeDir);
+      const releaseMeta = parseReleaseFile(path.join(javaHome, 'release'));
+      if (releaseMeta.javaVersion && !releaseVersionMatchesMajor(releaseMeta.javaVersion, major)) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Versi release tidak cocok untuk Java ${major} (JAVA_VERSION=${releaseMeta.javaVersion}).`,
+        };
+      }
+      if (releaseMeta.osArch && !osArchMatchesAbi(releaseMeta.osArch, targetAbi)) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `Arsitektur release tidak cocok untuk ${targetAbi} (OS_ARCH=${releaseMeta.osArch}).`,
+        };
+      }
       const missingLibs = REQUIRED_JAVA_NATIVE_LIBS.filter((libName) => {
         if (libName === 'libjvm.so') return false;
         const found = findFileRecursive(javaHome, libName, 6);
@@ -1875,6 +2026,56 @@ export class XoraSetupManager {
           verifiedBytes: 0,
           fileCount: 0,
           reason: `library dependency missing pada Java ${major} (${targetAbi}): ${missingLibs.join(', ')}.`,
+        };
+      }
+      const cfgPath = path.join(runtimeDir, 'runtime_config.json');
+      if (!fs.existsSync(cfgPath)) {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `runtime_config.json tidak ditemukan untuk Java ${major} (${targetAbi}).`,
+        };
+      }
+      try {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, unknown>;
+        if (Number(cfg.majorVersion) !== major || cfg.abi !== targetAbi) {
+          return {
+            intact: false,
+            needsUpdate: false,
+            verifiedBytes: 0,
+            fileCount: 0,
+            reason: `runtime_config.json tidak konsisten untuk Java ${major} (${targetAbi}).`,
+          };
+        }
+        const cfgJvm = typeof cfg.libjvmPath === 'string' ? cfg.libjvmPath : '';
+        if (!cfgJvm) {
+          return {
+            intact: false,
+            needsUpdate: false,
+            verifiedBytes: 0,
+            fileCount: 0,
+            reason: `Field libjvmPath kosong di runtime_config.json Java ${major} (${targetAbi}).`,
+          };
+        }
+        const cfgJvmAbs = path.isAbsolute(cfgJvm) ? path.resolve(cfgJvm) : ensureInside(this.filesRoot, path.join(this.filesRoot, cfgJvm));
+        if (cfgJvmAbs !== path.resolve(markerFull)) {
+          return {
+            intact: false,
+            needsUpdate: false,
+            verifiedBytes: 0,
+            fileCount: 0,
+            reason: `Path libjvmPath di runtime_config.json tidak cocok dengan lokasi file sebenarnya.`,
+          };
+        }
+      } catch {
+        return {
+          intact: false,
+          needsUpdate: false,
+          verifiedBytes: 0,
+          fileCount: 0,
+          reason: `runtime_config.json rusak / tidak dapat di-parse untuk Java ${major} (${targetAbi}).`,
         };
       }
       if (rec.testPassed === false) {
@@ -2179,6 +2380,210 @@ export class XoraSetupManager {
     };
   }
 
+  public getRuntimeHealthSummary(slotOrId: string, abi: SetupAbi): {
+    slotId: string;
+    componentId: 'java8' | 'java17' | 'java21' | 'java25' | null;
+    majorVersion: number | null;
+    abi: SetupAbi;
+    installed: boolean;
+    elfValid: boolean;
+    bionicValid: boolean;
+    jvmVerified: boolean;
+    runtimeConfigValid: boolean;
+    active: boolean;
+    status: 'ready' | 'unverified' | 'missing' | 'corrupted' | 'abi_mismatch' | 'version_mismatch' | 'missing_libs' | 'config_invalid';
+    error: string | null;
+    nativeLibsOk: number;
+    nativeLibsTotal: number;
+    missingNativeLibs: string[];
+    mismatchedNativeLibs: string[];
+    releaseVersion: string | null;
+    releaseOsArch: string | null;
+    storageDir: string;
+    javaHome: string;
+    libjvmPath: string;
+    ldLibraryPath: string;
+  } {
+    const clean = (slotOrId || '').trim().toLowerCase();
+    const major =
+      clean === 'internal-8' || clean === 'java8' || clean === '8'
+        ? 8
+        : clean === 'internal-17' || clean === 'java17' || clean === '17'
+          ? 17
+          : clean === 'internal-21' || clean === 'java21' || clean === '21'
+            ? 21
+            : clean === 'internal-25' || clean === 'java25' || clean === '25'
+              ? 25
+              : null;
+    if (major === null) {
+      return {
+        slotId: clean,
+        componentId: null,
+        majorVersion: null,
+        abi,
+        installed: false,
+        elfValid: false,
+        bionicValid: false,
+        jvmVerified: false,
+        runtimeConfigValid: false,
+        active: false,
+        status: 'missing',
+        error: `Runtime '${slotOrId}' tidak dikenal.`,
+        nativeLibsOk: 0,
+        nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+        missingNativeLibs: [...REQUIRED_JAVA_NATIVE_LIBS],
+        mismatchedNativeLibs: [],
+        releaseVersion: null,
+        releaseOsArch: null,
+        storageDir: '',
+        javaHome: '',
+        libjvmPath: '',
+        ldLibraryPath: '',
+      };
+    }
+    const componentId = `java${major}` as 'java8' | 'java17' | 'java21' | 'java25';
+    const relDir = runtimeRelativeDirForAbi(major, abi);
+    const runtimeDir = path.join(this.filesRoot, relDir);
+    const cfgPath = path.join(runtimeDir, 'runtime_config.json');
+    const libJvm = fs.existsSync(runtimeDir) ? findFileRecursive(runtimeDir, 'libjvm.so', 6) : null;
+    const expectedClass = abi === 'arm64-v8a' ? 64 : 32;
+    const expectedMachine = abi === 'arm64-v8a' ? 183 : 40;
+
+    if (!libJvm || !fs.existsSync(libJvm) || fs.statSync(libJvm).size <= 1024) {
+      return {
+        slotId: `internal-${major}`,
+        componentId,
+        majorVersion: major,
+        abi,
+        installed: false,
+        elfValid: false,
+        bionicValid: false,
+        jvmVerified: false,
+        runtimeConfigValid: false,
+        active: false,
+        status: 'missing',
+        error: `Java ${major} (${abi}) belum terpasang — libjvm.so tidak ditemukan di ${relDir}.`,
+        nativeLibsOk: 0,
+        nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+        missingNativeLibs: [...REQUIRED_JAVA_NATIVE_LIBS],
+        mismatchedNativeLibs: [],
+        releaseVersion: null,
+        releaseOsArch: null,
+        storageDir: `files/${relDir}/`,
+        javaHome: `files/${relDir}`,
+        libjvmPath: '',
+        ldLibraryPath: '',
+      };
+    }
+
+    const javaHome = findJavaHomeDir(libJvm, runtimeDir);
+    const relMeta = parseReleaseFile(path.join(javaHome, 'release'));
+    const actualClass = this.readElfClass(libJvm);
+    const actualMachine = readElfMachine(libJvm);
+    const elfValid = actualClass === expectedClass && actualMachine === expectedMachine;
+
+    const missingNativeLibs: string[] = [];
+    const mismatchedNativeLibs: string[] = [];
+    let nativeLibsOk = 0;
+    for (const libName of REQUIRED_JAVA_NATIVE_LIBS) {
+      const f = libName === 'libjvm.so' ? libJvm : findFileRecursive(javaHome, libName, 6);
+      if (!f || !fs.existsSync(f) || fs.statSync(f).size <= 0) {
+        missingNativeLibs.push(libName);
+      } else if (this.readElfClass(f) !== expectedClass || readElfMachine(f) !== expectedMachine) {
+        mismatchedNativeLibs.push(libName);
+      } else {
+        nativeLibsOk += 1;
+      }
+    }
+
+    let runtimeConfigValid = false;
+    let bionicValid = false;
+    let jvmVerified = false;
+    let cfgError: string | null = null;
+    if (fs.existsSync(cfgPath)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, unknown>;
+        bionicValid = cfg.bionicValid === true;
+        jvmVerified = cfg.testMode === 'android-jvm' && cfg.testPassed === true && cfg.jvmVerified === true;
+        const cfgJvm = typeof cfg.libjvmPath === 'string' ? cfg.libjvmPath : '';
+        const cfgJvmAbs = cfgJvm
+          ? path.isAbsolute(cfgJvm)
+            ? path.resolve(cfgJvm)
+            : ensureInside(this.filesRoot, path.join(this.filesRoot, cfgJvm))
+          : '';
+        runtimeConfigValid =
+          Number(cfg.majorVersion) === major &&
+          cfg.abi === abi &&
+          Boolean(cfgJvmAbs && cfgJvmAbs === path.resolve(libJvm));
+        if (!runtimeConfigValid) {
+          cfgError = 'runtime_config.json tidak sesuai dengan file runtime di disk.';
+        }
+      } catch {
+        cfgError = 'runtime_config.json rusak atau tidak dapat dibaca.';
+      }
+    } else {
+      cfgError = 'runtime_config.json tidak ditemukan.';
+    }
+
+    let status: 'ready' | 'unverified' | 'missing' | 'corrupted' | 'abi_mismatch' | 'version_mismatch' | 'missing_libs' | 'config_invalid' = 'unverified';
+    let error: string | null = null;
+    if (!elfValid) {
+      status = 'abi_mismatch';
+      error = `libjvm.so ABI tidak cocok untuk ${abi} (ELF${actualClass ?? '?'}, e_machine=${actualMachine ?? '?'}).`;
+    } else if (relMeta.javaVersion && !releaseVersionMatchesMajor(relMeta.javaVersion, major)) {
+      status = 'version_mismatch';
+      error = `JAVA_VERSION (${relMeta.javaVersion}) tidak cocok dengan Java ${major}.`;
+    } else if (relMeta.osArch && !osArchMatchesAbi(relMeta.osArch, abi)) {
+      status = 'abi_mismatch';
+      error = `OS_ARCH (${relMeta.osArch}) tidak cocok dengan ${abi}.`;
+    } else if (missingNativeLibs.length > 0) {
+      status = 'missing_libs';
+      error = `Library native hilang: ${missingNativeLibs.join(', ')}.`;
+    } else if (mismatchedNativeLibs.length > 0) {
+      status = 'abi_mismatch';
+      error = `Library native beda arsitektur: ${mismatchedNativeLibs.join(', ')}.`;
+    } else if (!runtimeConfigValid) {
+      status = 'config_invalid';
+      error = cfgError;
+    } else if (!jvmVerified) {
+      status = 'unverified';
+      error = 'File runtime tersedia, namun uji boot JVM nyata hanya dapat dijalankan di perangkat Android.';
+    } else {
+      status = 'ready';
+    }
+
+    const relLd = buildJavaLdLibraryPath(javaHome, libJvm)
+      .split(':')
+      .filter(Boolean)
+      .map((p) => (p.startsWith(this.filesRoot) ? path.relative(this.filesRoot, p) : p))
+      .join(':');
+
+    return {
+      slotId: `internal-${major}`,
+      componentId,
+      majorVersion: major,
+      abi,
+      installed: true,
+      elfValid,
+      bionicValid,
+      jvmVerified,
+      runtimeConfigValid,
+      active: status === 'ready',
+      status,
+      error,
+      nativeLibsOk,
+      nativeLibsTotal: REQUIRED_JAVA_NATIVE_LIBS.length,
+      missingNativeLibs,
+      mismatchedNativeLibs,
+      releaseVersion: relMeta.javaVersion,
+      releaseOsArch: relMeta.osArch,
+      storageDir: `files/${relDir}/`,
+      javaHome: path.relative(this.filesRoot, javaHome),
+      libjvmPath: path.relative(this.filesRoot, libJvm),
+      ldLibraryPath: relLd,
+    };
+  }
+
   public async getRuntimeMatrix(mcVersion?: string): Promise<RuntimeAbiMatrixEntry[]> {
     this.ensureDirectories();
     const cleanMc = (mcVersion || this.state.mcVersion || '1.21.4').trim();
@@ -2195,6 +2600,7 @@ export class XoraSetupManager {
         const major = javaMajorFromComponentId(id)!;
         const comp = snap.components.find((c) => c.id === id);
         if (!comp) continue;
+        const health = this.getRuntimeHealthSummary(id, abi);
         entries.push({
           id,
           slotId: `internal-${major}` as RuntimeAbiMatrixEntry['slotId'],
@@ -2204,7 +2610,7 @@ export class XoraSetupManager {
           status: comp.status,
           statusLabel: comp.statusLabel,
           version: comp.installedVersion || comp.version,
-          releaseVersion: comp.releaseVersion ?? null,
+          releaseVersion: comp.releaseVersion ?? health.releaseVersion ?? null,
           downloadSizeBytes: comp.totalBytes,
           downloadedBytes: comp.downloadedBytes,
           progressPct: comp.progressPct,
@@ -2212,15 +2618,19 @@ export class XoraSetupManager {
           etaSeconds: comp.etaSeconds,
           checksumVerified: comp.checksumVerified,
           elfValid: comp.elfValid,
-          bionicValid: comp.bionicValid ?? null,
-          nativeLibsOk: comp.nativeLibsOk ?? 0,
+          bionicValid: comp.bionicValid ?? health.bionicValid,
+          jvmVerified: health.jvmVerified,
+          runtimeConfigValid: health.runtimeConfigValid,
+          active: health.active,
+          nativeLibsOk: health.installed ? health.nativeLibsOk : (comp.nativeLibsOk ?? 0),
           nativeLibsTotal: comp.nativeLibsTotal ?? REQUIRED_JAVA_NATIVE_LIBS.length,
-          missingNativeLibs: comp.missingNativeLibs || [],
+          missingNativeLibs: health.installed ? health.missingNativeLibs : (comp.missingNativeLibs || []),
+          mismatchedNativeLibs: health.mismatchedNativeLibs,
           testMode: comp.testMode ?? null,
-          testPassed: comp.testPassed ?? null,
+          testPassed: health.installed ? comp.testPassed ?? null : false,
           validationSteps: comp.validationSteps || [],
           canDelete: Boolean(comp.canDelete),
-          error: comp.error,
+          error: comp.error || (!health.installed ? health.error : null),
           runtimeTestNote: comp.runtimeTestNote,
           updatedAt: comp.updatedAt,
         });

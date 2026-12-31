@@ -4,6 +4,7 @@ import path from 'path';
 import JSZip from 'jszip';
 import {
   DynamicConcurrencyPool,
+  classifyDownloadError,
   downloadFileOptimized,
 } from './server-downloads';
 
@@ -96,7 +97,14 @@ export interface MojangVersionJson {
     game?: unknown[];
     jvm?: unknown[];
   };
-  logging?: unknown;
+  logging?: {
+    client?: {
+      argument?: string;
+      file?: { id: string; sha1: string; size: number; url: string };
+      type?: string;
+    };
+  };
+  inheritsFrom?: string;
 }
 
 export interface AssetIndexJson {
@@ -133,6 +141,13 @@ export interface InstalledVersionRecord {
   updatedAt: string;
   minecraftArgumentsPreview: string;
   lwjglGeneration: 2 | 3;
+  nativesDir?: string;
+  loggingConfigId?: string | null;
+  loggingConfigPath?: string | null;
+  loggingConfigSha1?: string | null;
+  loggingConfigSize?: number;
+  loggingConfigArgument?: string | null;
+  readyToLaunch?: boolean;
 }
 
 export interface VersionDownloadJob {
@@ -172,7 +187,7 @@ export interface IntegrityCheckResult {
   validFiles: number;
   missingFiles: number;
   corruptedFiles: Array<{
-    kind: 'version-json' | 'client-jar' | 'library' | 'native' | 'asset-index' | 'asset';
+    kind: 'version-json' | 'client-jar' | 'library' | 'native' | 'asset-index' | 'asset' | 'logging-config';
     path: string;
     expectedSha1: string;
     actualSha1: string | null;
@@ -183,7 +198,7 @@ export interface IntegrityCheckResult {
 }
 
 interface DownloadTaskItemInternal {
-  kind: 'version-json' | 'client-jar' | 'library' | 'native' | 'asset-index' | 'asset';
+  kind: 'version-json' | 'client-jar' | 'library' | 'native' | 'asset-index' | 'asset' | 'logging-config';
   label: string;
   url: string;
   sha1: string;
@@ -319,18 +334,89 @@ async function computeFileSha1(filePath: string): Promise<string> {
   });
 }
 
-async function verifyFileSha1(filePath: string, expectedSha1: string): Promise<{ ok: boolean; actual: string | null }> {
-  if (!fs.existsSync(filePath)) return { ok: false, actual: null };
+const MIN_FREE_DISK_MARGIN_BYTES = 64 * 1024 * 1024; // 64 MB safety buffer
+
+function checkFreeDiskSpace(targetDir: string, requiredBytes: number): { ok: boolean; freeBytes: number | null; requiredWithMargin: number } {
+  const requiredWithMargin = Math.max(0, requiredBytes) + MIN_FREE_DISK_MARGIN_BYTES;
+  try {
+    fs.mkdirSync(targetDir, { recursive: true });
+    if (typeof fs.statfsSync === 'function') {
+      const st = fs.statfsSync(targetDir);
+      const freeBytes = Number(st.bavail) * Number(st.bsize);
+      if (Number.isFinite(freeBytes) && freeBytes >= 0) {
+        return { ok: freeBytes >= requiredWithMargin, freeBytes, requiredWithMargin };
+      }
+    }
+  } catch {
+    // Fallback gracefully if statfs is unavailable on this filesystem
+  }
+  return { ok: true, freeBytes: null, requiredWithMargin };
+}
+
+function formatBytesHuman(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+async function verifyZipReadable(filePath: string): Promise<{ ok: boolean; entryCount: number; reason?: string }> {
+  try {
+    const buf = fs.readFileSync(filePath);
+    if (buf.length === 0) return { ok: false, entryCount: 0, reason: 'File ZIP/JAR kosong' };
+    const zip = await JSZip.loadAsync(buf);
+    const count = Object.keys(zip.files).length;
+    if (count === 0) return { ok: false, entryCount: 0, reason: 'Arsip ZIP/JAR tidak memiliki isi' };
+    return { ok: true, entryCount: count };
+  } catch (err) {
+    return { ok: false, entryCount: 0, reason: `Arsip JAR/ZIP rusak: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+function isCoreAssetKey(key: string): boolean {
+  return (
+    key.startsWith('icons/') ||
+    key.startsWith('minecraft/icons/') ||
+    key.endsWith('pack.mcmeta') ||
+    key.includes('lang/en_us') ||
+    key.includes('lang/id_id') ||
+    key.includes('sounds.json')
+  );
+}
+
+async function verifyFileSha1(
+  filePath: string,
+  expectedSha1: string,
+  expectedSize = 0
+): Promise<{ ok: boolean; actual: string | null; sizeBytes: number; reason?: string }> {
+  if (!fs.existsSync(filePath)) return { ok: false, actual: null, sizeBytes: 0, reason: 'File hilang' };
   try {
     const stat = fs.statSync(filePath);
-    if (!stat.isFile()) return { ok: false, actual: null };
+    if (!stat.isFile()) return { ok: false, actual: null, sizeBytes: 0, reason: 'Bukan file reguler' };
+    if (stat.size <= 0 && expectedSize > 0) {
+      return { ok: false, actual: null, sizeBytes: 0, reason: 'File kosong (0 byte)' };
+    }
+    if (expectedSize > 0 && stat.size !== expectedSize) {
+      return {
+        ok: false,
+        actual: null,
+        sizeBytes: stat.size,
+        reason: `Ukuran file tidak cocok (diharapkan ${expectedSize} byte, didapat ${stat.size} byte)`,
+      };
+    }
     const actual = await computeFileSha1(filePath);
     if (!expectedSha1 || !SHA1_RE.test(expectedSha1)) {
-      return { ok: stat.size > 0, actual };
+      return { ok: stat.size > 0, actual, sizeBytes: stat.size, reason: stat.size > 0 ? undefined : 'File kosong' };
     }
-    return { ok: actual === expectedSha1.toLowerCase(), actual };
-  } catch {
-    return { ok: false, actual: null };
+    const matched = actual === expectedSha1.toLowerCase();
+    return {
+      ok: matched,
+      actual,
+      sizeBytes: stat.size,
+      reason: matched ? undefined : 'SHA-1 tidak cocok (korup)',
+    };
+  } catch (err) {
+    return { ok: false, actual: null, sizeBytes: 0, reason: err instanceof Error ? err.message : 'Gagal membaca file' };
   }
 }
 
@@ -392,6 +478,7 @@ export class WebVersionManager {
   private readonly assetsDir: string;
   private readonly assetsIndexesDir: string;
   private readonly assetsObjectsDir: string;
+  private readonly assetsLogConfigsDir: string;
   private readonly manifestCachePath: string;
   private readonly activeVersionPath: string;
   private readonly jobsPath: string;
@@ -409,6 +496,7 @@ export class WebVersionManager {
     this.assetsDir = path.join(this.rootDir, 'assets');
     this.assetsIndexesDir = path.join(this.assetsDir, 'indexes');
     this.assetsObjectsDir = path.join(this.assetsDir, 'objects');
+    this.assetsLogConfigsDir = path.join(this.assetsDir, 'log_configs');
     this.manifestCachePath = path.join(this.rootDir, 'version_manifest_cache.json');
     this.activeVersionPath = path.join(this.rootDir, 'active_version.json');
     this.jobsPath = path.join(this.rootDir, 'download_jobs.json');
@@ -421,6 +509,7 @@ export class WebVersionManager {
       this.nativesDir,
       this.assetsIndexesDir,
       this.assetsObjectsDir,
+      this.assetsLogConfigsDir,
     ].forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
 
     this.loadPersistedState();
@@ -588,6 +677,57 @@ export class WebVersionManager {
     return { rawText, parsed };
   }
 
+  private async resolveVersionMetadataWithInheritance(
+    meta: MojangVersionJson,
+    manifestVersions: MojangManifestEntry[],
+    visited = new Set<string>()
+  ): Promise<MojangVersionJson> {
+    if (!meta.inheritsFrom) return meta;
+    const parentId = assertSafeVersionId(meta.inheritsFrom);
+    if (visited.has(parentId)) return meta;
+    visited.add(parentId);
+
+    const parentEntry = manifestVersions.find((v) => v.id === parentId);
+    const parentDir = resolveInside(this.versionsDir, parentId);
+    const parentJsonPath = resolveInside(parentDir, `${parentId}.json`);
+    let parentMeta: MojangVersionJson | null = null;
+
+    if (parentEntry) {
+      const check = await verifyFileSha1(parentJsonPath, parentEntry.sha1);
+      if (check.ok) {
+        parentMeta = JSON.parse(fs.readFileSync(parentJsonPath, 'utf8')) as MojangVersionJson;
+      } else {
+        const fetched = await this.fetchVersionJsonFromMojang(parentEntry);
+        fs.mkdirSync(parentDir, { recursive: true });
+        const tmp = `${parentJsonPath}.tmp`;
+        fs.writeFileSync(tmp, fetched.rawText, 'utf8');
+        fs.renameSync(tmp, parentJsonPath);
+        parentMeta = fetched.parsed;
+      }
+    } else if (fs.existsSync(parentJsonPath)) {
+      parentMeta = JSON.parse(fs.readFileSync(parentJsonPath, 'utf8')) as MojangVersionJson;
+    }
+
+    if (!parentMeta) return meta;
+    const resolvedParent = await this.resolveVersionMetadataWithInheritance(parentMeta, manifestVersions, visited);
+
+    return {
+      ...resolvedParent,
+      ...meta,
+      mainClass: meta.mainClass || resolvedParent.mainClass,
+      javaVersion: meta.javaVersion || resolvedParent.javaVersion,
+      assetIndex: meta.assetIndex || resolvedParent.assetIndex,
+      assets: meta.assets || resolvedParent.assets,
+      downloads: meta.downloads?.client ? meta.downloads : resolvedParent.downloads,
+      logging: meta.logging?.client?.file ? meta.logging : resolvedParent.logging,
+      libraries: [...(resolvedParent.libraries || []), ...(meta.libraries || [])],
+      arguments: {
+        game: [...(resolvedParent.arguments?.game || []), ...(meta.arguments?.game || [])],
+        jvm: [...(resolvedParent.arguments?.jvm || []), ...(meta.arguments?.jvm || [])],
+      },
+    };
+  }
+
   async getVersionDetail(versionId: string, abi: TargetAbi = 'arm64-v8a') {
     const safeId = assertSafeVersionId(versionId);
     const manifest = await this.getManifest(false);
@@ -598,21 +738,24 @@ export class WebVersionManager {
 
     const versionDir = resolveInside(this.versionsDir, safeId);
     const localJsonPath = resolveInside(versionDir, `${safeId}.json`);
-    let meta: MojangVersionJson;
+    let rawMeta: MojangVersionJson;
 
     const localValid = await verifyFileSha1(localJsonPath, entry.sha1);
     if (localValid.ok) {
-      meta = JSON.parse(fs.readFileSync(localJsonPath, 'utf8')) as MojangVersionJson;
+      rawMeta = JSON.parse(fs.readFileSync(localJsonPath, 'utf8')) as MojangVersionJson;
     } else {
       const fetched = await this.fetchVersionJsonFromMojang(entry);
-      meta = fetched.parsed;
+      rawMeta = fetched.parsed;
     }
+    const meta = await this.resolveVersionMetadataWithInheritance(rawMeta, manifest.versions);
 
     const libs = meta.libraries || [];
+    const seenPaths = new Set<string>();
     let compatibleCount = 0;
     let skippedCount = 0;
     let compatibleLibBytes = 0;
     let nativeClassifiersCount = 0;
+    let nativeClassifiersBytes = 0;
     const sampleCompatible: Array<{ name: string; size: number; sha1: string; url: string }> = [];
 
     for (const lib of libs) {
@@ -620,24 +763,36 @@ export class WebVersionManager {
         skippedCount += 1;
         continue;
       }
-      compatibleCount += 1;
       const art = lib.downloads?.artifact;
       if (art) {
-        compatibleLibBytes += art.size || 0;
-        if (sampleCompatible.length < 25) {
-          sampleCompatible.push({
-            name: lib.name,
-            size: art.size || 0,
-            sha1: art.sha1 || '',
-            url: art.url,
-          });
+        const relPath = art.path || mavenNameToPath(lib.name);
+        if (relPath && !seenPaths.has(relPath)) {
+          seenPaths.add(relPath);
+          compatibleCount += 1;
+          compatibleLibBytes += art.size || 0;
+          if (sampleCompatible.length < 25) {
+            sampleCompatible.push({
+              name: lib.name,
+              size: art.size || 0,
+              sha1: art.sha1 || '',
+              url: art.url,
+            });
+          }
         }
       }
-      if (lib.natives?.linux && lib.downloads?.classifiers?.[lib.natives.linux]) {
-        nativeClassifiersCount += 1;
+      const nativeKey = lib.natives?.linux;
+      const nativeArt = nativeKey ? lib.downloads?.classifiers?.[nativeKey] : undefined;
+      if (nativeArt) {
+        const relNative = nativeArt.path || mavenNameToPath(`${lib.name}:${nativeKey}`);
+        if (relNative && !seenPaths.has(relNative)) {
+          seenPaths.add(relNative);
+          nativeClassifiersCount += 1;
+          nativeClassifiersBytes += nativeArt.size || 0;
+        }
       }
     }
 
+    const loggingFile = meta.logging?.client?.file || null;
     const runtimeRec = resolveJavaRuntimeForVersion(safeId, meta.javaVersion?.majorVersion);
     const installed = this.getInstalledRecord(safeId);
     const activeJob = this.findLatestJobForVersion(safeId);
@@ -656,20 +811,32 @@ export class WebVersionManager {
       lwjglGeneration: detectLwjglGen(safeId),
       client: meta.downloads?.client || null,
       assetIndex: meta.assetIndex || null,
+      loggingConfig: loggingFile
+        ? {
+            id: loggingFile.id,
+            sha1: loggingFile.sha1,
+            size: loggingFile.size,
+            url: loggingFile.url,
+            type: meta.logging?.client?.type || 'log4j2-xml',
+            argument: meta.logging?.client?.argument || '-Dlog4j.configurationFile=${path}',
+          }
+        : null,
       deviceAbi: abi,
       librariesSummary: {
         total: libs.length,
         compatible: compatibleCount,
         skipped: skippedCount,
         nativeClassifiers: nativeClassifiersCount,
-        compatibleBytes: compatibleLibBytes,
+        compatibleBytes: compatibleLibBytes + nativeClassifiersBytes,
         sample: sampleCompatible,
       },
       totalDownloadBytes:
         (meta.downloads?.client?.size || 0) +
         compatibleLibBytes +
+        nativeClassifiersBytes +
         (meta.assetIndex?.size || 0) +
-        (meta.assetIndex?.totalSize || 0),
+        (meta.assetIndex?.totalSize || 0) +
+        (loggingFile?.size || 0),
       officialMojangOnly: true,
       installed,
       activeJob,
@@ -885,21 +1052,38 @@ export class WebVersionManager {
   }
 
   private cleanupPartFiles(versionId: string): void {
-    const dirs = [
-      resolveInside(this.versionsDir, versionId),
-      resolveInside(this.nativesDir, versionId),
-    ];
-    for (const d of dirs) {
-      if (!fs.existsSync(d)) continue;
-      for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
-        if (entry.isFile() && entry.name.endsWith('.part')) {
+    const cleanDirRecursive = (dir: string, depth = 0) => {
+      if (depth > 8 || !fs.existsSync(dir)) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          cleanDirRecursive(full, depth + 1);
+        } else if (entry.isFile() && (entry.name.endsWith('.part') || /\.part\.chunk\d+$/.test(entry.name) || entry.name.endsWith('.tmp'))) {
           try {
-            fs.unlinkSync(path.join(d, entry.name));
+            fs.unlinkSync(full);
           } catch {
             // ignore
           }
         }
       }
+    };
+
+    const roots = [
+      resolveInside(this.versionsDir, versionId),
+      resolveInside(this.nativesDir, versionId),
+      this.assetsIndexesDir,
+      this.assetsLogConfigsDir,
+      this.assetsObjectsDir,
+      this.librariesDir,
+    ];
+    for (const r of roots) {
+      cleanDirRecursive(r);
     }
   }
 
@@ -951,9 +1135,12 @@ export class WebVersionManager {
     const versionDir = resolveInside(this.versionsDir, entry.id);
     const versionJsonPath = resolveInside(versionDir, `${entry.id}.json`);
     const clientJarPath = resolveInside(versionDir, `${entry.id}.jar`);
-    const versionNativesDir = resolveInside(this.nativesDir, entry.id, job.abi);
+    const versionNativesDir = resolveInside(versionDir, 'natives', job.abi);
     fs.mkdirSync(versionDir, { recursive: true });
     fs.mkdirSync(versionNativesDir, { recursive: true });
+    fs.mkdirSync(this.assetsIndexesDir, { recursive: true });
+    fs.mkdirSync(this.assetsObjectsDir, { recursive: true });
+    fs.mkdirSync(this.assetsLogConfigsDir, { recursive: true });
 
     let lastBytesSample = 0;
     let lastSampleTime = Date.now();
@@ -985,23 +1172,39 @@ export class WebVersionManager {
       job.currentFile = `${entry.id}.json`;
       this.emitJob(job, true);
 
-      // Step 1: Version JSON
+      // Step 1: Version JSON (with optional inheritsFrom resolution)
+      const manifest = await this.getManifest(false);
       const jsonCheck = await verifyFileSha1(versionJsonPath, entry.sha1);
-      let meta: MojangVersionJson;
+      let rawMeta: MojangVersionJson;
       if (jsonCheck.ok) {
-        meta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8')) as MojangVersionJson;
-        job.skippedVerifiedCount += 1;
-        this.pushJobEvent(job, `Version JSON terverifikasi (cache): ${entry.id}.json`);
+        try {
+          rawMeta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8')) as MojangVersionJson;
+          job.skippedVerifiedCount += 1;
+          this.pushJobEvent(job, `Version JSON terverifikasi (cache): ${entry.id}.json`);
+        } catch {
+          if (ctrl.abortController.signal.aborted) throw new Error('ABORTED');
+          const fetched = await this.fetchVersionJsonFromMojang(entry);
+          const tmp = `${versionJsonPath}.tmp`;
+          fs.writeFileSync(tmp, fetched.rawText, 'utf8');
+          fs.renameSync(tmp, versionJsonPath);
+          rawMeta = fetched.parsed;
+          job.verifiedCount += 1;
+          job.repairedCount += 1;
+          this.pushJobEvent(job, `Version JSON rusak diperbaiki: ${entry.id}.json`);
+        }
       } else {
         if (ctrl.abortController.signal.aborted) throw new Error('ABORTED');
         const fetched = await this.fetchVersionJsonFromMojang(entry);
-        fs.writeFileSync(versionJsonPath, fetched.rawText, 'utf8');
-        meta = fetched.parsed;
+        const tmp = `${versionJsonPath}.tmp`;
+        fs.writeFileSync(tmp, fetched.rawText, 'utf8');
+        fs.renameSync(tmp, versionJsonPath);
+        rawMeta = fetched.parsed;
         job.verifiedCount += 1;
         if (jsonCheck.actual !== null) job.repairedCount += 1;
         this.pushJobEvent(job, `Version JSON diunduh & SHA-1 valid (${entry.sha1.slice(0, 8)})`);
       }
 
+      const meta = await this.resolveVersionMetadataWithInheritance(rawMeta, manifest.versions);
       if (ctrl.abortController.signal.aborted) throw new Error('ABORTED');
 
       // Step 2: Asset index JSON
@@ -1026,27 +1229,58 @@ export class WebVersionManager {
             liveBytesDownloaded += delta;
           }
         );
-        if (resIdx.bytesDownloaded === 0) job.skippedVerifiedCount += 1;
+        if (resIdx.skipped) job.skippedVerifiedCount += 1;
         else {
           job.verifiedCount += 1;
           if (resIdx.repaired) job.repairedCount += 1;
         }
-        assetIndexData = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as AssetIndexJson;
+        try {
+          assetIndexData = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as AssetIndexJson;
+        } catch {
+          try { fs.unlinkSync(indexPath); } catch { /* ignore */ }
+          throw new Error(`Asset index ${assetIndexMeta.id}.json rusak (JSON tidak valid). Coba unduh ulang.`);
+        }
         this.pushJobEvent(
           job,
           `Asset index ${assetIndexMeta.id} siap (${Object.keys(assetIndexData.objects || {}).length} objek)`
         );
       }
 
-      // Step 3: Build full verified download plan
+      // Step 3: Build full verified, deduplicated download plan
       const tasks: DownloadTaskItemInternal[] = [];
+      const seenDestPaths = new Set<string>();
+      const pushUniqueTask = (task: DownloadTaskItemInternal): boolean => {
+        const canonical = path.resolve(task.destPath);
+        if (seenDestPaths.has(canonical)) return false;
+        seenDestPaths.add(canonical);
+        tasks.push(task);
+        return true;
+      };
+
       let librariesCount = 0;
       let librariesBytes = 0;
       let nativesCount = 0;
 
+      // Logging config (e.g. log4j2 XML)
+      const loggingFile = meta.logging?.client?.file || null;
+      const loggingArg = meta.logging?.client?.argument || '-Dlog4j.configurationFile=${path}';
+      let loggingConfigPath: string | null = null;
+      if (loggingFile && loggingFile.url && loggingFile.id) {
+        const safeLogName = path.basename(loggingFile.id);
+        loggingConfigPath = resolveInside(this.assetsLogConfigsDir, safeLogName);
+        pushUniqueTask({
+          kind: 'logging-config',
+          label: `log config ${safeLogName}`,
+          url: loggingFile.url,
+          sha1: loggingFile.sha1 || '',
+          size: loggingFile.size || 0,
+          destPath: loggingConfigPath,
+        });
+      }
+
       // Client JAR
       if (meta.downloads?.client) {
-        tasks.push({
+        pushUniqueTask({
           kind: 'client-jar',
           label: `${entry.id}.jar`,
           url: meta.downloads.client.url,
@@ -1056,8 +1290,9 @@ export class WebVersionManager {
         });
       }
 
-      // Libraries & native classifiers
+      // Libraries & native classifiers (deduplicated by canonical destination path)
       const nativeArtifactPaths: Array<{ name: string; jarPath: string }> = [];
+      const seenNativeJars = new Set<string>();
       for (const lib of meta.libraries || []) {
         if (!isLibraryAllowed(lib.rules, job.abi)) continue;
 
@@ -1066,16 +1301,19 @@ export class WebVersionManager {
           const relPath = art.path || mavenNameToPath(lib.name);
           if (relPath) {
             const destPath = resolveInside(this.librariesDir, relPath);
-            tasks.push({
-              kind: 'library',
-              label: lib.name,
-              url: art.url,
-              sha1: art.sha1 || '',
-              size: art.size || 0,
-              destPath,
-            });
-            librariesCount += 1;
-            librariesBytes += art.size || 0;
+            if (
+              pushUniqueTask({
+                kind: 'library',
+                label: lib.name,
+                url: art.url,
+                sha1: art.sha1 || '',
+                size: art.size || 0,
+                destPath,
+              })
+            ) {
+              librariesCount += 1;
+              librariesBytes += art.size || 0;
+            }
           }
         }
 
@@ -1085,7 +1323,7 @@ export class WebVersionManager {
           const relPath = nativeArt.path || mavenNameToPath(`${lib.name}:${nativeClassifierKey}`);
           if (relPath) {
             const destPath = resolveInside(this.librariesDir, relPath);
-            tasks.push({
+            const added = pushUniqueTask({
               kind: 'native',
               label: `${lib.name} (${nativeClassifierKey})`,
               url: nativeArt.url,
@@ -1094,27 +1332,25 @@ export class WebVersionManager {
               destPath,
               extractNativeDir: versionNativesDir,
             });
-            nativeArtifactPaths.push({ name: lib.name, jarPath: destPath });
-            nativesCount += 1;
+            if (added) {
+              nativesCount += 1;
+            }
+            const canonicalNative = path.resolve(destPath);
+            if (!seenNativeJars.has(canonicalNative)) {
+              seenNativeJars.add(canonicalNative);
+              nativeArtifactPaths.push({ name: lib.name, jarPath: destPath });
+            }
           }
         }
       }
 
-      // Asset objects
+      // Asset objects (deduplicated by SHA-1 hash)
       const allAssetEntries = Object.entries(assetIndexData?.objects || {});
       const selectedAssetEntries =
         job.assetScope === 'core'
-          ? allAssetEntries.filter(([key]) =>
-              key.startsWith('icons/') ||
-              key.startsWith('minecraft/icons/') ||
-              key.endsWith('pack.mcmeta') ||
-              key.includes('lang/en_us') ||
-              key.includes('lang/id_id') ||
-              key.includes('sounds.json')
-            )
+          ? allAssetEntries.filter(([key]) => isCoreAssetKey(key))
           : allAssetEntries;
 
-      // Deduplicate by SHA-1 hash because Mojang shares identical objects across paths
       const seenHashes = new Set<string>();
       let selectedAssetBytes = 0;
       for (const [assetName, obj] of selectedAssetEntries) {
@@ -1125,15 +1361,42 @@ export class WebVersionManager {
         const prefix = hash.slice(0, 2);
         const destPath = resolveInside(this.assetsObjectsDir, prefix, hash);
         const url = `https://resources.download.minecraft.net/${prefix}/${hash}`;
-        tasks.push({
-          kind: 'asset',
-          label: assetName,
-          url,
-          sha1: hash,
-          size: obj.size || 0,
-          destPath,
-        });
-        selectedAssetBytes += obj.size || 0;
+        if (
+          pushUniqueTask({
+            kind: 'asset',
+            label: assetName,
+            url,
+            sha1: hash,
+            size: obj.size || 0,
+            destPath,
+          })
+        ) {
+          selectedAssetBytes += obj.size || 0;
+        }
+      }
+
+      // Pre-flight disk space check counting only missing/mismatched files
+      let estimatedRemainingBytes = 0;
+      for (const t of tasks) {
+        if (!fs.existsSync(t.destPath)) {
+          estimatedRemainingBytes += t.size || 0;
+        } else if (t.size > 0) {
+          try {
+            if (fs.statSync(t.destPath).size !== t.size) {
+              estimatedRemainingBytes += t.size;
+            }
+          } catch {
+            estimatedRemainingBytes += t.size || 0;
+          }
+        }
+      }
+      const spaceCheck = checkFreeDiskSpace(this.rootDir, estimatedRemainingBytes);
+      if (!spaceCheck.ok) {
+        throw new Error(
+          `Penyimpanan tidak cukup untuk mengunduh Minecraft ${entry.id}. Dibutuhkan sekitar ${formatBytesHuman(
+            spaceCheck.requiredWithMargin
+          )} (termasuk cadangan 64 MB), tersedia ${formatBytesHuman(spaceCheck.freeBytes || 0)}.`
+        );
       }
 
       // Compute totals accurately
@@ -1144,11 +1407,11 @@ export class WebVersionManager {
       job.bytesDone = 0;
       job.phase =
         job.assetScope === 'core'
-          ? `Mengunduh core (${tasks.length} file: client JAR, libraries, natives, core assets)...`
-          : `Mengunduh lengkap (${tasks.length} file: client JAR, libraries, natives, semua assets)...`;
+          ? `Mengunduh core (${tasks.length} file: client JAR, libraries, natives, logging, core assets)...`
+          : `Mengunduh lengkap (${tasks.length} file: client JAR, libraries, natives, logging, semua assets)...`;
       this.emitJob(job, true);
 
-      // Step 4: Execute dynamic pooled download queue (HTTP Keep-Alive + exponential backoff + SHA-1)
+      // Step 4: Execute dynamic pooled download queue (HTTP Keep-Alive + Range resume + retry + SHA-1 + size)
       let bytesCompleted = 0;
       let firstError: Error | null = null;
       const inFlightBytes = new Map<number, number>();
@@ -1168,20 +1431,23 @@ export class WebVersionManager {
         job.currentFile = task.label;
         job.activeConcurrency = pool.limit;
 
-        // Fast path: already verified on disk
+        // Fast path: already verified (size + SHA-1) on disk
         if (fs.existsSync(task.destPath)) {
-          const check = await verifyFileSha1(task.destPath, task.sha1);
+          const check = await verifyFileSha1(task.destPath, task.sha1, task.size || 0);
           if (check.ok) {
-            bytesCompleted += task.size || 0;
+            bytesCompleted += task.size || check.sizeBytes;
             job.filesDone += 1;
             job.skippedVerifiedCount += 1;
             job.bytesDone = calcCurrentBytesDone();
-            job.progress = job.filesTotal > 0 ? Math.min(98, Math.round((job.bytesDone / Math.max(1, totalBytes)) * 96)) : 0;
+            job.progress =
+              totalBytes > 0
+                ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96))
+                : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
             updateSpeed(job.bytesDone, totalBytes);
             return;
           }
-          this.pushJobEvent(job, `File rusak terdeteksi & diunduh ulang: ${task.label}`);
-          this.log('warn', `File rusak pada ${entry.id}: ${task.label} — mengunduh ulang.`);
+          this.pushJobEvent(job, `File rusak/tidak lengkap diunduh ulang: ${task.label} (${check.reason || 'invalid'})`);
+          this.log('warn', `File rusak pada ${entry.id}: ${task.label} (${check.reason || 'invalid'}) — mengunduh ulang.`);
         }
 
         inFlightBytes.set(idx, 0);
@@ -1194,10 +1460,13 @@ export class WebVersionManager {
               inFlightBytes.set(idx, (inFlightBytes.get(idx) || 0) + delta);
               job.bytesDone = calcCurrentBytesDone();
               job.progress =
-                totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
+                totalBytes > 0
+                  ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96))
+                  : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
               updateSpeed(job.bytesDone, totalBytes);
             },
             (attempt, maxRetries, reason) => {
+              inFlightBytes.set(idx, 0);
               job.retryCount = (job.retryCount || 0) + 1;
               this.pushJobEvent(job, `Retry ${attempt}/${maxRetries} ${task.label}: ${reason}`);
             }
@@ -1211,7 +1480,9 @@ export class WebVersionManager {
           job.bytesDone = calcCurrentBytesDone();
           job.activeConcurrency = pool.limit;
           job.progress =
-            totalBytes > 0 ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96)) : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
+            totalBytes > 0
+              ? Math.min(96, Math.round((job.bytesDone / totalBytes) * 96))
+              : Math.round((job.filesDone / Math.max(1, job.filesTotal)) * 96);
           updateSpeed(job.bytesDone, totalBytes);
         } catch (err) {
           inFlightBytes.delete(idx);
@@ -1220,8 +1491,9 @@ export class WebVersionManager {
           }
           job.failedCount += 1;
           job.activeConcurrency = pool.limit;
-          if (!firstError) firstError = err instanceof Error ? err : new Error(String(err));
-          this.pushJobEvent(job, `Gagal: ${task.label} (${formatShortError(err)})`);
+          const classified = classifyDownloadError(err, task.label);
+          if (!firstError) firstError = new Error(classified);
+          this.pushJobEvent(job, `Gagal: ${task.label} (${classified})`);
         }
       };
 
@@ -1241,32 +1513,45 @@ export class WebVersionManager {
         throw new Error(`${job.failedCount} file gagal diunduh/verifikasi. Contoh: ${sampleErr.message}`);
       }
 
-      // Step 5: Extract Linux/Android native classifiers & write natives config
+      // Step 5: Verify client JAR readability & extract natives to versions/<id>/natives/<abi>/
       job.state = 'installing';
-      job.phase = 'Mengekstrak natives & menyelesaikan konfigurasi instalasi...';
+      job.phase = 'Memverifikasi client JAR, mengekstrak natives & menyimpan manifest...';
       job.progress = 97;
       this.emitJob(job, true);
 
+      if (fs.existsSync(clientJarPath)) {
+        const zipCheck = await verifyZipReadable(clientJarPath);
+        if (!zipCheck.ok) {
+          try { fs.unlinkSync(clientJarPath); } catch { /* ignore */ }
+          throw new Error(`Client JAR ${entry.id}.jar rusak (${zipCheck.reason}). Jalankan Repair.`);
+        }
+      }
+
       const nativesExtracted: string[] = [];
+      const nativeExtractErrors: string[] = [];
       for (const nat of nativeArtifactPaths) {
         if (fs.existsSync(nat.jarPath)) {
           try {
             const list = await safeExtractZipNatives(nat.jarPath, versionNativesDir);
             nativesExtracted.push(...list);
           } catch (err) {
-            this.log('warn', `Lewati ekstraksi native ${nat.name}: ${formatShortError(err)}`);
+            const errMsg = `${nat.name}: ${formatShortError(err)}`;
+            nativeExtractErrors.push(errMsg);
+            this.log('warn', `Gagal ekstraksi native ${errMsg}`);
           }
         }
       }
 
       const lwjglGen = detectLwjglGen(entry.id);
       const runtimeRec = resolveJavaRuntimeForVersion(entry.id, meta.javaVersion?.majorVersion);
+      const uniqueNatives = Array.from(new Set(nativesExtracted));
 
       const nativesConfig = {
         versionId: entry.id,
         abi: job.abi,
         lwjglGeneration: lwjglGen,
-        extractedSharedLibraries: Array.from(new Set(nativesExtracted)),
+        extractedSharedLibraries: uniqueNatives,
+        extractionErrors: nativeExtractErrors,
         androidBridgeLibraries:
           lwjglGen === 2
             ? ['libGL.so.1', 'libopenal.so', 'liblwjgl.so']
@@ -1274,17 +1559,28 @@ export class WebVersionManager {
         recommendedRuntimeId: runtimeRec.runtimeId,
         generatedAt: new Date().toISOString(),
       };
-      fs.writeFileSync(
-        resolveInside(versionNativesDir, 'natives-manifest.json'),
-        JSON.stringify(nativesConfig, null, 2),
-        'utf8'
-      );
+      const nativesManifestPath = resolveInside(versionNativesDir, 'natives-manifest.json');
+      const tmpNat = `${nativesManifestPath}.tmp`;
+      fs.writeFileSync(tmpNat, JSON.stringify(nativesConfig, null, 2), 'utf8');
+      fs.renameSync(tmpNat, nativesManifestPath);
 
       // Step 6: Write install-manifest.json
       const clientSize = meta.downloads?.client?.size || (fs.existsSync(clientJarPath) ? fs.statSync(clientJarPath).size : 0);
-      const totalDiskBytes = clientSize + librariesBytes + selectedAssetBytes;
+      const loggingSize = loggingFile?.size || 0;
+      const totalDiskBytes = clientSize + librariesBytes + selectedAssetBytes + loggingSize;
       const nowIso = new Date().toISOString();
       const existingRec = this.getInstalledRecord(entry.id);
+
+      const allRequiredAssetsDownloaded = job.assetScope === 'full' && seenHashes.size >= new Set(
+        allAssetEntries.map(([, o]) => o?.hash?.toLowerCase()).filter(Boolean)
+      ).size;
+      const hasLogging = !loggingFile || (loggingConfigPath !== null && fs.existsSync(loggingConfigPath));
+      const readyToLaunch =
+        allRequiredAssetsDownloaded &&
+        hasLogging &&
+        nativeExtractErrors.length === 0 &&
+        fs.existsSync(clientJarPath) &&
+        fs.existsSync(versionJsonPath);
 
       const installedRecord: InstalledVersionRecord = {
         versionId: entry.id,
@@ -1302,36 +1598,47 @@ export class WebVersionManager {
         librariesCount,
         librariesBytes,
         nativesCount,
-        nativesExtracted: Array.from(new Set(nativesExtracted)),
+        nativesExtracted: uniqueNatives,
         assetsTotalInIndex: allAssetEntries.length,
         assetsDownloaded: seenHashes.size,
         assetsBytes: selectedAssetBytes,
         totalBytesOnDisk: totalDiskBytes,
-        integrityStatus: job.assetScope === 'full' ? 'installed' : 'partial',
+        integrityStatus: readyToLaunch ? 'installed' : 'partial',
         corruptedFiles: [],
         lastVerifiedAt: nowIso,
         installedAt: existingRec?.installedAt || nowIso,
         updatedAt: nowIso,
         minecraftArgumentsPreview: formatArgsPreview(meta),
         lwjglGeneration: lwjglGen,
+        nativesDir: `versions/${entry.id}/natives/${job.abi}`,
+        loggingConfigId: loggingFile?.id || null,
+        loggingConfigPath: loggingFile?.id ? `assets/log_configs/${path.basename(loggingFile.id)}` : null,
+        loggingConfigSha1: loggingFile?.sha1 || null,
+        loggingConfigSize: loggingSize,
+        loggingConfigArgument: loggingFile ? loggingArg : null,
+        readyToLaunch,
       };
       this.saveInstalledRecord(installedRecord);
 
       job.state = 'completed';
-      job.phase =
-        job.assetScope === 'full'
-          ? `Terinstal & terverifikasi SHA-1 (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded} assets).`
-          : `Core terinstal & terverifikasi SHA-1 (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets).`;
+      job.phase = readyToLaunch
+        ? `Lengkap & terverifikasi (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded} assets${loggingFile ? ', logging' : ''}).`
+        : `Core terinstal (${installedRecord.librariesCount} libs, ${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex} assets). Unduh paket Lengkap sebelum Play.`;
       job.progress = 100;
       job.bytesDone = totalBytes;
       job.speedBytesPerSec = 0;
       job.etaSeconds = 0;
       job.currentFile = 'Selesai';
       job.finishedAt = nowIso;
-      this.pushJobEvent(job, `Instalasi otomatis selesai: Minecraft ${entry.id} siap digunakan.`);
+      this.pushJobEvent(
+        job,
+        readyToLaunch
+          ? `Instalasi lengkap selesai: Minecraft ${entry.id} siap diluncurkan.`
+          : `Instalasi core selesai: aset masih parsial (${installedRecord.assetsDownloaded}/${installedRecord.assetsTotalInIndex}).`
+      );
       this.emitJob(job, true);
 
-      this.log('info', `Minecraft ${entry.id} berhasil diunduh, diverifikasi SHA-1, dan diinstal otomatis (${job.assetScope}).`);
+      this.log('info', `Minecraft ${entry.id} berhasil diunduh, diverifikasi ukuran + SHA-1, dan diinstal (${job.assetScope}).`);
       this.hooks.onVersionInstalled?.(installedRecord);
     } catch (err) {
       if (ctrl.paused) {
@@ -1348,7 +1655,7 @@ export class WebVersionManager {
         this.emitJob(job, true);
         return;
       }
-      const msg = formatShortError(err);
+      const msg = classifyDownloadError(err, entry.id);
       job.state = 'failed';
       job.error = msg;
       job.phase = `Gagal: ${msg}`;
@@ -1378,10 +1685,11 @@ export class WebVersionManager {
     let valid = 0;
     let missing = 0;
 
-    // 1. Check version JSON
+    // 1. Check version JSON (existence, SHA-1, and valid JSON syntax)
     checked += 1;
     const expectedJsonSha = entry?.sha1 || rec?.manifestSha1 || '';
     const jsonCheck = await verifyFileSha1(versionJsonPath, expectedJsonSha);
+    let rawMeta: MojangVersionJson | null = null;
     if (!jsonCheck.ok) {
       if (jsonCheck.actual === null) missing += 1;
       corrupted.push({
@@ -1389,65 +1697,154 @@ export class WebVersionManager {
         path: `versions/${safeId}/${safeId}.json`,
         expectedSha1: expectedJsonSha,
         actualSha1: jsonCheck.actual,
-        reason: jsonCheck.actual === null ? 'File hilang' : 'SHA-1 tidak cocok (korup)',
+        reason: jsonCheck.reason || (jsonCheck.actual === null ? 'File hilang' : 'SHA-1 tidak cocok (korup)'),
       });
     } else {
-      valid += 1;
+      try {
+        rawMeta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8')) as MojangVersionJson;
+        valid += 1;
+      } catch {
+        corrupted.push({
+          kind: 'version-json',
+          path: `versions/${safeId}/${safeId}.json`,
+          expectedSha1: expectedJsonSha,
+          actualSha1: jsonCheck.actual,
+          reason: 'Format JSON tidak valid (korup)',
+        });
+      }
     }
 
-    if (!fs.existsSync(versionJsonPath)) {
+    if (!rawMeta) {
       const result: IntegrityCheckResult = {
         versionId: safeId,
-        status: 'missing',
+        status: missing > 0 ? 'missing' : 'corrupted',
         checkedFiles: checked,
         validFiles: valid,
         missingFiles: missing,
         corruptedFiles: corrupted,
         checkedAt: new Date().toISOString(),
       };
+      if (rec) {
+        rec.integrityStatus = result.status;
+        rec.readyToLaunch = false;
+        rec.lastVerifiedAt = result.checkedAt;
+        rec.corruptedFiles = corrupted.slice(0, 50).map((c) => ({
+          kind: c.kind,
+          path: c.path,
+          expectedSha1: c.expectedSha1,
+          actualSha1: c.actualSha1,
+          reason: c.reason,
+        }));
+        this.saveInstalledRecord(rec);
+      }
       return result;
     }
 
-    const meta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8')) as MojangVersionJson;
+    const meta = await this.resolveVersionMetadataWithInheritance(rawMeta, manifest.versions);
 
-    // 2. Check client JAR
+    // 2. Check client JAR (size + SHA-1 + valid non-empty ZIP archive)
     if (meta.downloads?.client) {
       checked += 1;
-      const clientCheck = await verifyFileSha1(clientJarPath, meta.downloads.client.sha1);
+      const clientCheck = await verifyFileSha1(
+        clientJarPath,
+        meta.downloads.client.sha1,
+        meta.downloads.client.size || 0
+      );
       if (!clientCheck.ok) {
-        if (clientCheck.actual === null) missing += 1;
+        if (clientCheck.actual === null && !fs.existsSync(clientJarPath)) missing += 1;
         corrupted.push({
           kind: 'client-jar',
           path: `versions/${safeId}/${safeId}.jar`,
           expectedSha1: meta.downloads.client.sha1,
           actualSha1: clientCheck.actual,
-          reason: clientCheck.actual === null ? 'Client JAR hilang' : 'SHA-1 Client JAR tidak cocok (korup)',
+          reason: clientCheck.reason || 'Client JAR hilang/korup',
           sizeBytes: meta.downloads.client.size,
+        });
+      } else {
+        const zipCheck = await verifyZipReadable(clientJarPath);
+        if (!zipCheck.ok) {
+          corrupted.push({
+            kind: 'client-jar',
+            path: `versions/${safeId}/${safeId}.jar`,
+            expectedSha1: meta.downloads.client.sha1,
+            actualSha1: clientCheck.actual,
+            reason: zipCheck.reason || 'Client JAR bukan arsip ZIP yang valid',
+            sizeBytes: meta.downloads.client.size,
+          });
+        } else {
+          valid += 1;
+        }
+      }
+    }
+
+    // 3. Check logging configuration (if declared in version JSON)
+    const loggingFile = meta.logging?.client?.file;
+    if (loggingFile && loggingFile.id) {
+      const safeLogName = path.basename(loggingFile.id);
+      const logPath = resolveInside(this.assetsLogConfigsDir, safeLogName);
+      checked += 1;
+      const logCheck = await verifyFileSha1(logPath, loggingFile.sha1 || '', loggingFile.size || 0);
+      if (!logCheck.ok) {
+        if (!fs.existsSync(logPath)) missing += 1;
+        corrupted.push({
+          kind: 'logging-config',
+          path: `assets/log_configs/${safeLogName}`,
+          expectedSha1: loggingFile.sha1 || '',
+          actualSha1: logCheck.actual,
+          reason: logCheck.reason || 'Logging configuration hilang/korup',
+          sizeBytes: loggingFile.size,
         });
       } else {
         valid += 1;
       }
     }
 
-    // 3. Check libraries & native jars
+    // 4. Check libraries & native classifier JARs (deduplicated, size + SHA-1)
+    const seenLibPaths = new Set<string>();
     for (const lib of meta.libraries || []) {
       if (!isLibraryAllowed(lib.rules, abi)) continue;
       const art = lib.downloads?.artifact;
       if (art) {
         const rel = art.path || mavenNameToPath(lib.name);
-        if (rel) {
+        if (rel && !seenLibPaths.has(rel)) {
+          seenLibPaths.add(rel);
           checked += 1;
           const full = resolveInside(this.librariesDir, rel);
-          const check = await verifyFileSha1(full, art.sha1 || '');
+          const check = await verifyFileSha1(full, art.sha1 || '', art.size || 0);
           if (!check.ok) {
-            if (check.actual === null) missing += 1;
+            if (!fs.existsSync(full)) missing += 1;
             corrupted.push({
               kind: 'library',
               path: `libraries/${rel}`,
               expectedSha1: art.sha1 || '',
               actualSha1: check.actual,
-              reason: check.actual === null ? 'Library hilang' : 'SHA-1 library tidak cocok (korup)',
+              reason: check.reason || 'Library hilang/korup',
               sizeBytes: art.size,
+            });
+          } else {
+            valid += 1;
+          }
+        }
+      }
+
+      const nativeKey = lib.natives?.linux;
+      const nativeArt = nativeKey ? lib.downloads?.classifiers?.[nativeKey] : undefined;
+      if (nativeArt) {
+        const relNative = nativeArt.path || mavenNameToPath(`${lib.name}:${nativeKey}`);
+        if (relNative && !seenLibPaths.has(relNative)) {
+          seenLibPaths.add(relNative);
+          checked += 1;
+          const fullNative = resolveInside(this.librariesDir, relNative);
+          const check = await verifyFileSha1(fullNative, nativeArt.sha1 || '', nativeArt.size || 0);
+          if (!check.ok) {
+            if (!fs.existsSync(fullNative)) missing += 1;
+            corrupted.push({
+              kind: 'native',
+              path: `libraries/${relNative}`,
+              expectedSha1: nativeArt.sha1 || '',
+              actualSha1: check.actual,
+              reason: check.reason || 'Native classifier hilang/korup',
+              sizeBytes: nativeArt.size,
             });
           } else {
             valid += 1;
@@ -1456,54 +1853,51 @@ export class WebVersionManager {
       }
     }
 
-    // 4. Check asset index & assets (respect installed scope unless full)
+    // 5. Check asset index & deduplicated assets (size + SHA-1)
+    let allAssetsComplete = false;
     if (meta.assetIndex) {
       const idxPath = resolveInside(this.assetsIndexesDir, `${meta.assetIndex.id}.json`);
       checked += 1;
-      const idxCheck = await verifyFileSha1(idxPath, meta.assetIndex.sha1);
+      const idxCheck = await verifyFileSha1(idxPath, meta.assetIndex.sha1, meta.assetIndex.size || 0);
       if (!idxCheck.ok) {
-        if (idxCheck.actual === null) missing += 1;
+        if (!fs.existsSync(idxPath)) missing += 1;
         corrupted.push({
           kind: 'asset-index',
           path: `assets/indexes/${meta.assetIndex.id}.json`,
           expectedSha1: meta.assetIndex.sha1,
           actualSha1: idxCheck.actual,
-          reason: idxCheck.actual === null ? 'Asset index hilang' : 'SHA-1 asset index korup',
+          reason: idxCheck.reason || 'Asset index hilang/korup',
           sizeBytes: meta.assetIndex.size,
         });
       } else {
-        valid += 1;
         try {
           const idxData = JSON.parse(fs.readFileSync(idxPath, 'utf8')) as AssetIndexJson;
+          valid += 1;
           const entries = Object.entries(idxData.objects || {});
           const checkEntries =
             rec?.assetScope === 'core'
-              ? entries.filter(([key]) =>
-                  key.startsWith('icons/') ||
-                  key.startsWith('minecraft/icons/') ||
-                  key.endsWith('pack.mcmeta') ||
-                  key.includes('lang/en_us') ||
-                  key.includes('lang/id_id') ||
-                  key.includes('sounds.json')
-                )
+              ? entries.filter(([key]) => isCoreAssetKey(key))
               : entries;
           const seen = new Set<string>();
+          let missingInChecked = 0;
           for (const [name, obj] of checkEntries) {
-            if (!obj?.hash || seen.has(obj.hash)) continue;
-            seen.add(obj.hash);
+            if (!obj?.hash) continue;
             const hash = obj.hash.toLowerCase();
+            if (seen.has(hash)) continue;
+            seen.add(hash);
             const objPath = resolveInside(this.assetsObjectsDir, hash.slice(0, 2), hash);
             checked += 1;
-            const ok = await verifyFileSha1(objPath, hash);
+            const ok = await verifyFileSha1(objPath, hash, obj.size || 0);
             if (!ok.ok) {
-              if (ok.actual === null) missing += 1;
+              missingInChecked += 1;
+              if (!fs.existsSync(objPath)) missing += 1;
               if (corrupted.length < 250) {
                 corrupted.push({
                   kind: 'asset',
                   path: `assets/objects/${hash.slice(0, 2)}/${hash} (${name})`,
                   expectedSha1: hash,
                   actualSha1: ok.actual,
-                  reason: ok.actual === null ? 'Asset hilang' : 'SHA-1 asset korup',
+                  reason: ok.reason || 'Asset hilang/korup',
                   sizeBytes: obj.size,
                 });
               }
@@ -1511,15 +1905,25 @@ export class WebVersionManager {
               valid += 1;
             }
           }
+          allAssetsComplete = rec?.assetScope !== 'core' && missingInChecked === 0;
         } catch {
-          // asset index malformed
+          corrupted.push({
+            kind: 'asset-index',
+            path: `assets/indexes/${meta.assetIndex.id}.json`,
+            expectedSha1: meta.assetIndex.sha1,
+            actualSha1: idxCheck.actual,
+            reason: 'Format JSON asset index tidak valid (korup)',
+            sizeBytes: meta.assetIndex.size,
+          });
         }
       }
+    } else {
+      allAssetsComplete = true;
     }
 
     const status: InstallIntegrityState =
       corrupted.length === 0
-        ? rec?.assetScope === 'core'
+        ? rec?.assetScope === 'core' || !allAssetsComplete
           ? 'partial'
           : 'installed'
         : 'corrupted';
@@ -1527,6 +1931,7 @@ export class WebVersionManager {
     const now = new Date().toISOString();
     if (rec) {
       rec.integrityStatus = status;
+      rec.readyToLaunch = status === 'installed' && corrupted.length === 0;
       rec.lastVerifiedAt = now;
       rec.corruptedFiles = corrupted.slice(0, 50).map((c) => ({
         kind: c.kind,
@@ -1540,7 +1945,7 @@ export class WebVersionManager {
 
     this.log(
       corrupted.length === 0 ? 'info' : 'warn',
-      `Verifikasi integritas ${safeId}: ${valid}/${checked} valid, ${corrupted.length} rusak/hilang.`
+      `Verifikasi integritas ${safeId}: ${valid}/${checked} valid, ${corrupted.length} rusak/hilang (status=${status}).`
     );
 
     return {

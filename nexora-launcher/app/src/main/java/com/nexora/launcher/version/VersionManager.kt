@@ -2,55 +2,54 @@ package com.nexora.launcher.version
 
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.javaengine.JavaInstanceManager
+import com.nexora.launcher.javaengine.MinecraftDownloadEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /**
- * Pure Java/Kotlin facade for official Mojang Minecraft Java Edition version management
- * and isolated instance storage (7 separate directories per instance).
+ * Pure Java/Kotlin facade for official Mojang Minecraft Java Edition version management,
+ * delegated to [MinecraftDownloadEngine], plus isolated instance storage.
  */
 class VersionManager {
 
     private val instanceManager: JavaInstanceManager
         get() = JavaInstanceManager(File(JavaCoreEngine.requireBaseDir(), "instances"))
 
+    private val downloadEngine: MinecraftDownloadEngine
+        get() = MinecraftDownloadEngine(
+            minecraftRoot = File(JavaCoreEngine.requireBaseDir(), "minecraft"),
+            cacheRoot = JavaCoreEngine.requireCacheDir()
+        )
+
     fun getSnapshot(forceRefresh: Boolean = false): String =
-        JavaCoreEngine.fetchVersionManifest(forceRefresh, "all")
+        downloadEngine.fetchManifest(forceRefresh).toString()
 
-    fun installVersion(versionId: String): String {
-        val versionDir = File(JavaCoreEngine.requireBaseDir(), "minecraft/versions/$versionId")
-        versionDir.mkdirs()
-        return JSONObject()
-            .put("ok", true)
-            .put("versionId", versionId)
-            .put("versionDir", versionDir.absolutePath)
-            .put("status", "ready_for_download")
-            .toString(2)
-    }
+    fun installVersion(versionId: String): String =
+        downloadEngine.installVersion(
+            versionId = versionId,
+            abi = JavaCoreEngine.targetAbi(),
+            assetScope = "full"
+        ).toString(2)
 
-    fun verifyVersion(versionId: String): String {
-        val jar = File(JavaCoreEngine.requireBaseDir(), "minecraft/versions/$versionId/$versionId.jar")
-        val json = File(JavaCoreEngine.requireBaseDir(), "minecraft/versions/$versionId/$versionId.json")
-        return JSONObject()
-            .put("ok", jar.exists() && json.exists())
-            .put("versionId", versionId)
-            .put("jarExists", jar.exists())
-            .put("jsonExists", json.exists())
-            .toString(2)
-    }
+    fun verifyVersion(versionId: String): String =
+        downloadEngine.verifyVersion(
+            versionId = versionId,
+            abi = JavaCoreEngine.targetAbi()
+        ).toString(2)
 
-    fun repairVersion(versionId: String): String = verifyVersion(versionId)
+    fun repairVersion(versionId: String): String =
+        downloadEngine.installVersion(
+            versionId = versionId,
+            abi = JavaCoreEngine.targetAbi(),
+            assetScope = "full"
+        ).toString(2)
 
-    fun extractNatives(versionId: String): String {
-        val nativesDir = File(JavaCoreEngine.requireBaseDir(), "minecraft/versions/$versionId/natives")
-        nativesDir.mkdirs()
-        return JSONObject()
-            .put("ok", true)
-            .put("versionId", versionId)
-            .put("nativesDir", nativesDir.absolutePath)
-            .toString(2)
-    }
+    fun extractNatives(versionId: String): String =
+        downloadEngine.extractNativesOnly(
+            versionId = versionId,
+            abi = JavaCoreEngine.targetAbi()
+        ).toString(2)
 
     fun listInstances(): String {
         val arr = JSONArray()

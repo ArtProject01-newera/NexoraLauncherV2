@@ -80,6 +80,51 @@ export function assertAllowedHttpsHost(rawUrl: string, allowedHosts: Set<string>
   return parsed;
 }
 
+export function isDiskFullError(err: unknown): boolean {
+  if (!err) return false;
+  const code = (err as NodeJS.ErrnoException)?.code;
+  if (code === 'ENOSPC' || code === 'EDQUOT') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(ENOSPC|EDQUOT)\b|no space left on device|disk full|ruang penyimpanan tidak cukup/i.test(msg);
+}
+
+export function isNonRetryableDownloadError(err: unknown): boolean {
+  if (isDiskFullError(err)) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/Host not permitted|Blocked non-HTTPS|Invalid URL|ABORTED/i.test(msg)) return true;
+  if (/\bHTTP (400|401|403|404|410|451)\b/i.test(msg)) return true;
+  return false;
+}
+
+export function classifyDownloadError(err: unknown, fileLabel?: string): string {
+  const target = fileLabel ? ` (${fileLabel})` : '';
+  const code = (err as NodeJS.ErrnoException)?.code;
+  const rawMsg = err instanceof Error ? err.message : String(err);
+
+  if (isDiskFullError(err)) {
+    return `Penyimpanan tidak cukup${target}. Kosongkan ruang disk lalu coba lagi.`;
+  }
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return `Tidak memiliki izin menulis file${target}. Periksa izin penyimpanan.`;
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || /\b(ENOTFOUND|EAI_AGAIN)\b/i.test(rawMsg)) {
+    return `Koneksi DNS gagal ke server resmi Mojang${target}. Periksa koneksi internet Anda.`;
+  }
+  if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || /\b(ENETUNREACH|EHOSTUNREACH)\b/i.test(rawMsg)) {
+    return `Jaringan tidak dapat dijangkau${target}. Pastikan perangkat terhubung ke internet.`;
+  }
+  if (code === 'ECONNREFUSED' || /\bECONNREFUSED\b/i.test(rawMsg)) {
+    return `Koneksi ditolak oleh server${target}. Coba lagi beberapa saat.`;
+  }
+  if (code === 'ECONNRESET' || code === 'EPIPE' || /\b(ECONNRESET|EPIPE)\b/i.test(rawMsg)) {
+    return `Koneksi terputus saat mengunduh${target}.`;
+  }
+  if (code === 'ETIMEDOUT' || /timeout|ETIMEDOUT/i.test(rawMsg)) {
+    return `Waktu tunggu koneksi habis${target}. Jaringan lambat atau terputus.`;
+  }
+  return rawMsg;
+}
+
 export function exponentialBackoffMs(attempt: number): number {
   const base = 500 * Math.pow(3, Math.max(0, attempt - 1)); // 500ms, 1500ms, 4500ms
   const jitter = Math.floor(Math.random() * 250);
@@ -489,6 +534,9 @@ async function downloadParallelChunks(
         if (signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
           throw new Error('ABORTED');
         }
+        if (isNonRetryableDownloadError(err)) {
+          throw new Error(classifyDownloadError(err, path.basename(partPath)));
+        }
         lastErr = err instanceof Error ? err : new Error(String(err));
         if (attempt < maxRetries) {
           await sleep(exponentialBackoffMs(attempt), signal);
@@ -615,6 +663,12 @@ export async function downloadFileOptimized(
           onProgress
         );
         const digest = await computeFileChecksums(partPath);
+        if (expectedSize > 0 && digest.sizeBytes !== expectedSize) {
+          fs.unlinkSync(partPath);
+          throw new Error(
+            `Ukuran file tidak cocok untuk ${path.basename(params.destPath)} (diharapkan ${expectedSize} byte, didapat ${digest.sizeBytes} byte).`
+          );
+        }
         if (expectedSha256 && digest.sha256 !== expectedSha256) {
           fs.unlinkSync(partPath);
           throw new Error(`SHA-256 mismatch for ${path.basename(params.destPath)}`);
@@ -638,6 +692,9 @@ export async function downloadFileOptimized(
       } catch (err) {
         if (params.signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
           throw new Error('ABORTED');
+        }
+        if (isDiskFullError(err)) {
+          throw new Error(classifyDownloadError(err, path.basename(params.destPath)));
         }
         // Clean up chunk leftovers and fall back transparently to streaming resume
         for (let i = 0; i < 4; i++) {
@@ -767,6 +824,12 @@ export async function downloadFileOptimized(
       }
 
       const digest = await computeFileChecksums(partPath);
+      if (expectedSize > 0 && digest.sizeBytes !== expectedSize) {
+        fs.unlinkSync(partPath);
+        throw new Error(
+          `Ukuran file tidak cocok untuk ${path.basename(params.destPath)} (diharapkan ${expectedSize} byte, didapat ${digest.sizeBytes} byte).`
+        );
+      }
       if (expectedSha256 && digest.sha256 !== expectedSha256) {
         fs.unlinkSync(partPath);
         throw new Error(`Checksum SHA-256 tidak cocok untuk ${path.basename(params.destPath)}. File rusak dihapus.`);
@@ -795,9 +858,13 @@ export async function downloadFileOptimized(
       if (params.signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
         throw new Error('ABORTED');
       }
-      lastError = err instanceof Error ? err : new Error(String(err));
+      const friendlyMsg = classifyDownloadError(err, path.basename(params.destPath));
+      if (isNonRetryableDownloadError(err)) {
+        throw new Error(friendlyMsg);
+      }
+      lastError = new Error(friendlyMsg);
       if (attempt < maxRetries) {
-        params.onRetry?.(attempt, maxRetries, lastError.message);
+        params.onRetry?.(attempt, maxRetries, friendlyMsg);
         await sleep(exponentialBackoffMs(attempt), params.signal);
       }
     }
