@@ -3,6 +3,8 @@ package com.nexora.launcher
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -16,6 +18,8 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -39,18 +43,23 @@ import androidx.lifecycle.lifecycleScope
 import com.nexora.launcher.bridge.NativeBridge
 import com.nexora.launcher.databinding.ActivityMainBinding
 import com.nexora.launcher.javaengine.DownloadFirstQueueManager
+import com.nexora.launcher.javaengine.JavaContentManager
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.javaengine.JavaInstance
 import com.nexora.launcher.javaengine.JavaInstanceManager
+import com.nexora.launcher.javaengine.JavaRuntimeManager
 import com.nexora.launcher.javaengine.RealSetupManager
 import com.nexora.launcher.javaengine.RealSetupSnapshot
 import com.nexora.launcher.javaengine.RealSetupStatus
 import com.nexora.launcher.javaengine.SetupComponentState
 import com.nexora.launcher.javaengine.SetupDownloadService
 import com.nexora.launcher.permissions.LauncherPermissions
+import com.nexora.launcher.runtime.RuntimeManager
+import com.nexora.launcher.storage.ContentTarget
 import com.nexora.launcher.ui.LauncherSection
 import com.nexora.launcher.ui.LauncherViewModel
 import com.nexora.launcher.ui.VersionDownloadState
+import com.nexora.launcher.version.VersionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -67,7 +76,8 @@ class MainActivity : AppCompatActivity() {
 
     private enum class StageState { HOME, SET, VER, DASH, ACC }
     private enum class AccSubView { MENU, CHAR, TASK }
-    private enum class DashTab { DASHBOARD, GAME_OPTIONS, ACCOUNTS, CONTENT, DISPLAY, WORKBENCH }
+    private enum class DashTab { DASHBOARD, GAME_OPTIONS, ACCOUNTS, CONTENT, DISPLAY, WORKBENCH, MANAGER }
+    private enum class ManagerMode { MODS, RESOURCE_PACKS, SHADERS, MODPACKS, DOWNLOADS, VERSIONS, RUNTIMES, RENDERERS, LOGS }
 
     private data class RectSpec(
         val left: Float,
@@ -95,11 +105,20 @@ class MainActivity : AppCompatActivity() {
     private var stageState: StageState = StageState.HOME
     private var accSubView: AccSubView = AccSubView.MENU
     private var activeTab: DashTab = DashTab.DASHBOARD
+    private var activeManagerMode: ManagerMode = ManagerMode.MODS
+    private var previousTabBeforeManager: DashTab = DashTab.CONTENT
+    private var pendingSafTarget: ContentTarget = ContentTarget.MOD
     private var selectedVersionId: String = ""
     private var installedInstances: List<JavaInstance> = emptyList()
+    private var installedVersionIds: Set<String> = emptySet()
     private var selectedInstance: JavaInstance? = null
     private var mojangReleases: List<MojangReleaseItem> = emptyList()
     private var activeVersionFilter: String = "release"
+    private var verSearchQuery: String = ""
+    private var mgrSearchQuery: String = ""
+    private var mgrVersionFilter: String = "release"
+    private var mgrLogFilter: String = "all"
+    private var mgrShowAllVersions: Boolean = false
     private var currentLanguage: String = "id"
     private var currentResolutionW: Int = 1280
     private var currentResolutionH: Int = 720
@@ -162,8 +181,41 @@ class MainActivity : AppCompatActivity() {
     ) { uri ->
         if (uri != null) {
             val app = application as NexoraApplication
-            viewModel.importFile(uri, app.storageManager)
-            openWorkbench("File Import (SAF)")
+            val target = pendingSafTarget
+            val returnToManager = activeTab == DashTab.MANAGER
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { app.storageManager.importDocument(uri, target) }
+                }
+                res.onSuccess { imported ->
+                    showToast("Berhasil diimpor: ${imported.targetFile.name} (${formatBytesCompact(imported.sizeBytes)})")
+                    updateContentTabCounts()
+                    if (returnToManager) {
+                        refreshActiveManager(showNotice = "Berhasil mengimpor ${imported.targetFile.name}")
+                    } else {
+                        viewModel.scanContent(
+                            when (target) {
+                                ContentTarget.MOD -> "mods"
+                                ContentTarget.RESOURCE_PACK -> "resourcepacks"
+                                ContentTarget.SHADER_PACK -> "shaderpacks"
+                                ContentTarget.MODPACK -> "modpacks"
+                                ContentTarget.JAVA_RUNTIME -> "runtimes"
+                            }
+                        )
+                        openWorkbench("File Import (SAF)")
+                    }
+                }.onFailure { err ->
+                    val msg = err.message ?: "Gagal mengimpor file"
+                    showToast(msg)
+                    if (returnToManager) {
+                        showManagerNotice(msg)
+                    } else {
+                        binding.dashContent.tvStatus.text = "Import failed"
+                        binding.dashContent.tvOutput.text = msg
+                        openWorkbench("File Import (SAF)")
+                    }
+                }
+            }
         }
     }
 
@@ -1046,10 +1098,19 @@ class MainActivity : AppCompatActivity() {
 
             updateLoading(52, "Memeriksa akun Microsoft & Offline...")
             installedInstances = instances
+            installedVersionIds = withContext(Dispatchers.IO) {
+                runCatching {
+                    val arr = JSONObject(VersionManager().listInstalledVersions()).optJSONArray("installed") ?: JSONArray()
+                    (0 until arr.length()).mapNotNull { idx ->
+                        arr.optJSONObject(idx)?.optString("versionId")?.takeIf { it.isNotBlank() }
+                    }.toSet()
+                }.getOrDefault(emptySet())
+            }
             selectedInstance = instances.firstOrNull { it.versionId == selectedVersionId } ?: instances.firstOrNull()
             if (selectedInstance != null) {
                 selectedVersionId = selectedInstance!!.versionId
             }
+            updateContentTabCounts()
 
             if (rendererNames.isNotEmpty()) {
                 rendererIds = rendererNames.map { it.first }
@@ -1367,6 +1428,21 @@ class MainActivity : AppCompatActivity() {
         binding.btnVerBack.setOnClickListener {
             setStageState(StageState.SET)
         }
+        binding.btnVerPickerCancelDl.setOnClickListener {
+            viewModel.cancelActiveVersionDownload()
+            showToast("Membatalkan unduhan…")
+        }
+        binding.btnVerOpenFullManager.setOnClickListener {
+            openManager(ManagerMode.VERSIONS, DashTab.CONTENT)
+        }
+        binding.etVerSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                verSearchQuery = s?.toString()?.trim().orEmpty()
+                if (stageState == StageState.VER) populateVersionPicker()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
         binding.btnVerFilterRelease.setOnClickListener { switchVersionFilter("release") }
         binding.btnVerFilterSnapshot.setOnClickListener { switchVersionFilter("snapshot") }
         binding.btnVerFilterBeta.setOnClickListener { switchVersionFilter("old_beta") }
@@ -1380,7 +1456,10 @@ class MainActivity : AppCompatActivity() {
             selectDashTab(DashTab.ACCOUNTS)
             refreshAccountsUI()
         }
-        binding.tabBtnContent.setOnClickListener { selectDashTab(DashTab.CONTENT) }
+        binding.tabBtnContent.setOnClickListener {
+            selectDashTab(DashTab.CONTENT)
+            updateContentTabCounts()
+        }
         binding.tabBtnDisplay.setOnClickListener { selectDashTab(DashTab.DISPLAY) }
 
         // Dashboard Tab actions
@@ -1399,12 +1478,10 @@ class MainActivity : AppCompatActivity() {
             openWorkbench("Live JVM Boot Test")
         }
         binding.dashContent.btnOpenRuntimesDetail.setOnClickListener {
-            viewModel.selectSection(LauncherSection.RUNTIMES)
-            openWorkbench("Java Runtime Manager")
+            openManager(ManagerMode.RUNTIMES, DashTab.GAME_OPTIONS)
         }
         binding.dashContent.btnOpenRenderersDetail.setOnClickListener {
-            viewModel.selectSection(LauncherSection.GRAPHICS)
-            openWorkbench("Graphics & Renderer Probe")
+            openManager(ManagerMode.RENDERERS, DashTab.GAME_OPTIONS)
         }
 
         // Accounts Tab
@@ -1434,31 +1511,57 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Content Tab
+        // Content Tab — real interactive managers
         binding.dashContent.cardMods.setOnClickListener {
-            viewModel.scanContent("mods")
-            openWorkbench("Mods Manager")
+            openManager(ManagerMode.MODS, DashTab.CONTENT)
         }
         binding.dashContent.cardResourcePacks.setOnClickListener {
-            viewModel.scanContent("resourcepacks")
-            openWorkbench("Resource Packs")
+            openManager(ManagerMode.RESOURCE_PACKS, DashTab.CONTENT)
         }
         binding.dashContent.cardShaders.setOnClickListener {
-            viewModel.scanContent("shaderpacks")
-            openWorkbench("Shader Manager")
+            openManager(ManagerMode.SHADERS, DashTab.CONTENT)
         }
         binding.dashContent.cardModpacks.setOnClickListener {
-            viewModel.scanContent("modpacks")
-            openWorkbench("Modpack Manager")
+            openManager(ManagerMode.MODPACKS, DashTab.CONTENT)
         }
         binding.dashContent.cardDownloads.setOnClickListener {
-            viewModel.refreshDownloads()
-            openWorkbench("Download Manager")
+            openManager(ManagerMode.DOWNLOADS, DashTab.CONTENT)
         }
         binding.dashContent.cardVersionInstaller.setOnClickListener {
-            viewModel.selectSection(LauncherSection.VERSIONS)
-            openWorkbench("Mojang Version Installer")
+            openManager(ManagerMode.VERSIONS, DashTab.CONTENT)
         }
+
+        // Interactive Manager Controls
+        binding.dashContent.btnMgrBack.setOnClickListener {
+            selectDashTab(previousTabBeforeManager)
+        }
+        binding.dashContent.btnMgrPrimary.setOnClickListener { handleManagerPrimaryAction() }
+        binding.dashContent.btnMgrSecondary.setOnClickListener { handleManagerSecondaryAction() }
+        binding.dashContent.btnMgrTertiary.setOnClickListener { refreshActiveManager(forceRefresh = true) }
+        binding.dashContent.btnMgrCancelDl.setOnClickListener {
+            viewModel.cancelActiveVersionDownload()
+            showToast("Membatalkan unduhan…")
+        }
+        binding.dashContent.btnMgrRetryDl.setOnClickListener {
+            val ver = lastDownloadState.versionId.ifBlank { selectedVersionId }
+            if (ver.isNotBlank()) {
+                lastNotifiedCompletedVersion = null
+                lastNotifiedFailedVersion = null
+                viewModel.installMinecraftVersionWithProgress(ver)
+            }
+        }
+        binding.dashContent.etMgrSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                mgrSearchQuery = s?.toString()?.trim().orEmpty()
+                if (activeTab == DashTab.MANAGER &&
+                    (activeManagerMode == ManagerMode.VERSIONS || activeManagerMode == ManagerMode.LOGS || activeManagerMode == ManagerMode.MODS)
+                ) {
+                    refreshActiveManager(forceRefresh = false)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
 
         // Display Tab
         binding.dashContent.cbShowWelcome.setOnCheckedChangeListener { _, isChecked ->
@@ -1470,8 +1573,7 @@ class MainActivity : AppCompatActivity() {
             showToast(if (isChecked) "Overlay sentuh aktif saat bermain" else "Overlay sentuh disembunyikan default")
         }
         binding.dashContent.btnOpenLogs.setOnClickListener {
-            viewModel.selectSection(LauncherSection.LOGS)
-            openWorkbench("Logs & Crash Reports")
+            openManager(ManagerMode.LOGS, DashTab.DISPLAY)
         }
         binding.dashContent.btnOpenWelcomeAgain.setOnClickListener {
             binding.welcomeOverlay.root.alpha = 0f
@@ -1544,6 +1646,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.dashContent.btnImport.setOnClickListener {
+            pendingSafTarget = viewModel.state.value.activeContentTarget
             openDocumentLauncher.launch(arrayOf("*/*"))
         }
         binding.dashContent.btnEnqueueManifest.setOnClickListener {
@@ -1785,16 +1888,19 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.tabContent.visibility = if (tab == DashTab.CONTENT) View.VISIBLE else View.GONE
         binding.dashContent.tabDisplay.visibility = if (tab == DashTab.DISPLAY) View.VISIBLE else View.GONE
         binding.dashContent.tabWorkbench.visibility = if (tab == DashTab.WORKBENCH) View.VISIBLE else View.GONE
+        binding.dashContent.tabManager.visibility = if (tab == DashTab.MANAGER) View.VISIBLE else View.GONE
         if (tab == DashTab.DASHBOARD) updateDashboardMetrics()
+        if (tab == DashTab.CONTENT) updateContentTabCounts()
     }
 
     private fun updateMenuTabStyles() {
+        val effectiveTab = if (activeTab == DashTab.MANAGER) previousTabBeforeManager else activeTab
         val pairs = listOf(
-            binding.tabBtnDashboard to (stageState == StageState.DASH && activeTab == DashTab.DASHBOARD),
-            binding.tabBtnGameOptions to (stageState == StageState.DASH && activeTab == DashTab.GAME_OPTIONS),
-            binding.tabBtnAccounts to (stageState == StageState.DASH && activeTab == DashTab.ACCOUNTS),
-            binding.tabBtnContent to (stageState == StageState.DASH && activeTab == DashTab.CONTENT),
-            binding.tabBtnDisplay to (stageState == StageState.DASH && activeTab == DashTab.DISPLAY)
+            binding.tabBtnDashboard to (stageState == StageState.DASH && effectiveTab == DashTab.DASHBOARD),
+            binding.tabBtnGameOptions to (stageState == StageState.DASH && effectiveTab == DashTab.GAME_OPTIONS),
+            binding.tabBtnAccounts to (stageState == StageState.DASH && effectiveTab == DashTab.ACCOUNTS),
+            binding.tabBtnContent to (stageState == StageState.DASH && effectiveTab == DashTab.CONTENT),
+            binding.tabBtnDisplay to (stageState == StageState.DASH && effectiveTab == DashTab.DISPLAY)
         )
         pairs.forEach { (btn, isActive) ->
             btn.setBackgroundResource(if (isActive) R.drawable.bg_mc_menu_btn_active else R.drawable.bg_mc_menu_btn)
@@ -2190,26 +2296,34 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     val raw = JavaCoreEngine.fetchVersionManifest(false, targetFilter)
                     val arr = JSONObject(raw).optJSONArray("versions") ?: JSONArray()
-                    (0 until minOf(arr.length(), 30)).map { i ->
-                        val o = arr.getJSONObject(i)
-                        MojangReleaseItem(o.optString("id"), o.optString("releaseTime"))
+                    (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val id = o.optString("id")
+                        if (id.isBlank()) null else MojangReleaseItem(id, o.optString("releaseTime"))
                     }
                 }.getOrDefault(emptyList())
             }
             if (activeVersionFilter == filter) {
                 mojangReleases = releases
                 if (stageState == StageState.VER) populateVersionPicker()
+                if (activeTab == DashTab.MANAGER && activeManagerMode == ManagerMode.VERSIONS) {
+                    renderVersionsManager(forceRefresh = false)
+                }
             }
         }
     }
 
     private fun populateVersionPicker() {
         val dp = resources.displayMetrics.density
+        val q = verSearchQuery.lowercase(Locale.US)
         binding.verInstancesList.removeAllViews()
-        binding.tvVerInstancesHeader.visibility = if (installedInstances.isNotEmpty()) View.VISIBLE else View.GONE
-        binding.tvVerInstancesHeader.text = "Instance Terpasang (${installedInstances.size})"
+        val matchingInstances = installedInstances.filter { inst ->
+            q.isBlank() || inst.name.lowercase(Locale.US).contains(q) || inst.versionId.lowercase(Locale.US).contains(q)
+        }
+        binding.tvVerInstancesHeader.visibility = if (matchingInstances.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.tvVerInstancesHeader.text = "Instance Terpasang (${matchingInstances.size})"
 
-        installedInstances.forEach { inst ->
+        matchingInstances.forEach { inst ->
             val active = selectedInstance?.id == inst.id && selectedVersionId == inst.versionId
             binding.verInstancesList.addView(
                 createPickerRow(inst.name, inst.versionId, active, dp) {
@@ -2225,9 +2339,26 @@ class MainActivity : AppCompatActivity() {
 
         binding.verReleasesList.removeAllViews()
         if (activeVersionFilter == "installed") {
-            if (installedInstances.isEmpty()) {
+            val extraInstalled = installedVersionIds.filter { verId ->
+                installedInstances.none { it.versionId == verId } &&
+                    (q.isBlank() || verId.lowercase(Locale.US).contains(q))
+            }.sortedDescending()
+            extraInstalled.forEach { verId ->
+                val active = selectedVersionId == verId
+                binding.verReleasesList.addView(
+                    createPickerRow("Java $verId", "Terpasang", active, dp) {
+                        selectedVersionId = verId
+                        selectedInstance = installedInstances.firstOrNull { it.versionId == verId }
+                        prefs.edit().putString(KEY_SELECTED_VERSION, selectedVersionId).apply()
+                        updateCapsuleTexts()
+                        showToast("Java $verId dipilih")
+                        setStageState(StageState.SET)
+                    }
+                )
+            }
+            if (matchingInstances.isEmpty() && extraInstalled.isEmpty()) {
                 binding.verReleasesList.addView(TextView(this).apply {
-                    text = "Belum ada versi terpasang. Pilih tab Release untuk mengunduh."
+                    text = if (q.isBlank()) "Belum ada versi terpasang. Pilih tab Release untuk mengunduh." else "Tidak ada versi terpasang cocok dengan '$verSearchQuery'."
                     setTextColor(Color.parseColor("#D4D4DC"))
                     textSize = 11.5f
                     setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
@@ -2238,7 +2369,7 @@ class MainActivity : AppCompatActivity() {
 
         if (mojangReleases.isEmpty()) {
             binding.verReleasesList.addView(TextView(this).apply {
-                text = "Memuat manifest resmi Mojang…"
+                text = "Memuat manifest resmi Mojang (fallback cache offline aktif)…"
                 setTextColor(Color.parseColor("#D4D4DC"))
                 textSize = 11.5f
                 setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
@@ -2246,10 +2377,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        mojangReleases.forEach { rel ->
-            val installed = installedInstances.any { it.versionId == rel.id }
+        val filtered = mojangReleases.filter { rel ->
+            q.isBlank() || rel.id.lowercase(Locale.US).contains(q) || rel.releaseTime.contains(q)
+        }
+        val limit = if (q.isBlank()) minOf(filtered.size, 80) else filtered.size
+        filtered.take(limit).forEach { rel ->
+            val installed = installedInstances.any { it.versionId == rel.id } || installedVersionIds.contains(rel.id)
             val active = selectedVersionId == rel.id
-            val badge = if (installed) "Installed" else rel.releaseTime.take(4)
+            val badge = if (installed) "Terpasang" else rel.releaseTime.take(4)
             binding.verReleasesList.addView(
                 createPickerRow("Java ${rel.id}", badge, active, dp) {
                     selectedVersionId = rel.id
@@ -2258,11 +2393,27 @@ class MainActivity : AppCompatActivity() {
                     updateCapsuleTexts()
                     showToast(
                         if (selectedInstance != null) "Instance ${selectedInstance!!.name} dipilih"
-                        else "Java ${rel.id} dipilih · Ketuk Play"
+                        else "Java ${rel.id} dipilih · Ketuk Play untuk unduh"
                     )
                     setStageState(StageState.SET)
                 }
             )
+        }
+        if (filtered.size > limit) {
+            binding.verReleasesList.addView(TextView(this).apply {
+                text = "Menampilkan $limit dari ${filtered.size} versi. Gunakan kotak cari atau 'Kelola Versi Lengkap' untuk melihat semua."
+                setTextColor(Color.parseColor("#D4D4DC"))
+                textSize = 10.5f
+                setPadding((8f * dp).toInt(), (6f * dp).toInt(), (8f * dp).toInt(), (10f * dp).toInt())
+            })
+        }
+        if (filtered.isEmpty()) {
+            binding.verReleasesList.addView(TextView(this).apply {
+                text = "Tidak ditemukan versi cocok dengan '$verSearchQuery'."
+                setTextColor(Color.parseColor("#D4D4DC"))
+                textSize = 11.5f
+                setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
+            })
         }
     }
 
@@ -2306,21 +2457,79 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAccountsUI() {
         lifecycleScope.launch {
-            val (activeAcct, combinedText) = withContext(Dispatchers.IO) {
-                val acct = runCatching {
+            val loaded = withContext(Dispatchers.IO) {
+                val active = runCatching {
                     val raw = JavaCoreEngine.getActiveAccount()
                     if (raw == "null") null else JSONObject(raw)
                 }.getOrNull()
-                val text = runCatching {
-                    "--- Active ---\n${JavaCoreEngine.getActiveAccount()}\n\n" +
-                        "--- Offline Accounts ---\n${JavaCoreEngine.listOfflineAccounts()}\n\n" +
-                        "--- Microsoft Accounts ---\n${JavaCoreEngine.listMicrosoftAccounts()}"
-                }.getOrElse { it.message.orEmpty() }
-                Pair(acct, text)
+                val offline = runCatching { JSONArray(JavaCoreEngine.listOfflineAccounts()) }.getOrElse { JSONArray() }
+                val microsoft = runCatching { JSONArray(JavaCoreEngine.listMicrosoftAccounts()) }.getOrElse { JSONArray() }
+                Triple(active, offline, microsoft)
             }
+            val activeAcct = loaded.first
+            val offlineArr = loaded.second
+            val msArr = loaded.third
+            val activeUuid = activeAcct?.optString("uuid").orEmpty()
+
             updateAccountSummaryViews(activeAcct)
             refreshWelcomeMeta(activeAcct)
-            binding.dashContent.tvAccountStatusOutput.text = combinedText
+
+            val container = binding.dashContent.accountsListContainer
+            container.removeAllViews()
+            val dp = resources.displayMetrics.density
+
+            if (offlineArr.length() == 0 && msArr.length() == 0) {
+                container.addView(TextView(this@MainActivity).apply {
+                    text = "Belum ada akun tersimpan. Tambahkan akun Offline atau masuk dengan Microsoft di atas."
+                    setTextColor(Color.parseColor("#D4D4DC"))
+                    textSize = 11.5f
+                    setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
+                })
+                binding.dashContent.tvAccountStatusOutput.visibility = View.GONE
+                return@launch
+            }
+
+            fun renderAcctList(arr: JSONArray, label: String) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uuid = obj.optString("uuid")
+                    val uname = obj.optString("username", "Player")
+                    val status = obj.optString("authStatus", if (label == "MICROSOFT") "SignedOut" else "Offline")
+                    val isActive = uuid.isNotBlank() && uuid == activeUuid
+                    val actions = mutableListOf<Pair<String, Pair<Boolean, () -> Unit>>>()
+                    if (!isActive && uuid.isNotBlank()) {
+                        actions.add("Aktifkan" to (true to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { runCatching { JavaCoreEngine.switchAccount(uuid) } }
+                                prefs.edit().putString(KEY_CHIP_USERNAME, uname).apply()
+                                updateChipUsername(uname)
+                                showToast("Akun aktif: $uname")
+                                refreshAccountsUI()
+                            }
+                        }))
+                    }
+                    if (uuid.isNotBlank()) {
+                        actions.add("Hapus" to (false to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { runCatching { JavaCoreEngine.removeAccount(uuid) } }
+                                showToast("Akun $uname dihapus")
+                                refreshAccountsUI()
+                            }
+                        }))
+                    }
+                    addManagerCard(
+                        container = container,
+                        title = uname,
+                        subtitle = "$label · $status · UUID ${uuid.take(12)}…",
+                        badge = if (isActive) "AKTIF" else label,
+                        badgeActive = isActive,
+                        actions = actions
+                    )
+                }
+            }
+            renderAcctList(msArr, "MICROSOFT")
+            renderAcctList(offlineArr, "OFFLINE")
+            binding.dashContent.tvAccountStatusOutput.visibility = View.GONE
         }
     }
 
@@ -2567,6 +2776,46 @@ class MainActivity : AppCompatActivity() {
             binding.tvPanelPlayLabel.text = if (dl.active) "Mengunduh $pct%" else binding.tvPanelPlayLabel.text
         }
 
+        // Update inline progress card in side version picker
+        if (dl.active || dl.failed) {
+            binding.verPickerDlCard.visibility = View.VISIBLE
+            binding.tvVerPickerDlTitle.text = if (dl.active) "Mengunduh Java ${dl.versionId} ($pct%)" else "Gagal: Java ${dl.versionId}"
+            binding.pbVerPickerDl.progress = pct
+            val metaParts = mutableListOf<String>()
+            if (dl.phase.isNotBlank()) metaParts.add(dl.phase)
+            if (dl.filesTotal > 0) metaParts.add("${dl.filesDone}/${dl.filesTotal} file")
+            if (dl.bytesTotal > 0L) metaParts.add("${formatBytesCompact(dl.bytesDone)} / ${formatBytesCompact(dl.bytesTotal)}")
+            binding.tvVerPickerDlMeta.text = metaParts.joinToString(" · ").ifBlank { statusText }
+            binding.btnVerPickerCancelDl.visibility = if (dl.active) View.VISIBLE else View.GONE
+        } else {
+            binding.verPickerDlCard.visibility = View.GONE
+        }
+
+        // Update inline live download card inside Manager (Downloads & Versions)
+        val showMgrLive = activeTab == DashTab.MANAGER &&
+            (activeManagerMode == ManagerMode.DOWNLOADS || activeManagerMode == ManagerMode.VERSIONS) &&
+            (dl.active || dl.failed || dl.completed)
+        if (showMgrLive) {
+            binding.dashContent.mgrLiveDlCard.visibility = View.VISIBLE
+            binding.dashContent.tvMgrLiveDlTitle.text = when {
+                dl.active -> "Mengunduh Java ${dl.versionId} ($pct%)"
+                dl.completed -> "Selesai: Java ${dl.versionId} siap dimainkan"
+                else -> "Gagal mengunduh Java ${dl.versionId}"
+            }
+            binding.dashContent.pbMgrLiveDl.progress = pct
+            val metaParts = mutableListOf<String>()
+            if (dl.phase.isNotBlank()) metaParts.add(dl.phase)
+            if (dl.filesTotal > 0) metaParts.add("${dl.filesDone}/${dl.filesTotal} file")
+            if (dl.bytesTotal > 0L) metaParts.add("${formatBytesCompact(dl.bytesDone)} / ${formatBytesCompact(dl.bytesTotal)}")
+            if (dl.currentFile.isNotBlank() && dl.active) metaParts.add(dl.currentFile.substringAfterLast('/'))
+            if (!dl.error.isNullOrBlank() && dl.failed) metaParts.add(dl.error)
+            binding.dashContent.tvMgrLiveDlMeta.text = metaParts.joinToString(" · ").ifBlank { statusText }
+            binding.dashContent.btnMgrCancelDl.visibility = if (dl.active) View.VISIBLE else View.GONE
+            binding.dashContent.btnMgrRetryDl.visibility = if (dl.failed) View.VISIBLE else View.GONE
+        } else {
+            binding.dashContent.mgrLiveDlCard.visibility = View.GONE
+        }
+
         val onHomeLike = stageState == StageState.HOME || stageState == StageState.ACC
         if (dl.active) {
             dlBarHideRunnable?.let { binding.dlBarContainer.removeCallbacks(it) }
@@ -2586,16 +2835,31 @@ class MainActivity : AppCompatActivity() {
                 binding.dlBarContainer.alpha = 1f
             }
             showToast("Java ${dl.versionId} siap dimainkan")
-            // Reload real instances created by VersionManager so Play immediately launches GameActivity
+            // Reload real instances AND installed versions from disk so nothing disappears
             lifecycleScope.launch {
                 val app = application as NexoraApplication
-                val updated = withContext(Dispatchers.IO) {
-                    JavaInstanceManager(File(app.storageManager.internalDataDir, "instances")).listInstances()
+                val reloaded = withContext(Dispatchers.IO) {
+                    val insts = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances")).listInstances()
+                    val vers = runCatching {
+                        val arr = JSONObject(VersionManager().listInstalledVersions()).optJSONArray("installed") ?: JSONArray()
+                        (0 until arr.length()).mapNotNull { idx ->
+                            arr.optJSONObject(idx)?.optString("versionId")?.takeIf { it.isNotBlank() }
+                        }.toSet()
+                    }.getOrDefault(emptySet())
+                    Pair(insts, vers)
                 }
-                installedInstances = updated
-                selectedInstance = updated.firstOrNull { it.versionId == selectedVersionId } ?: selectedInstance
+                installedInstances = reloaded.first
+                installedVersionIds = reloaded.second
+                selectedInstance = reloaded.first.firstOrNull { it.versionId == selectedVersionId } ?: selectedInstance
                 updateCapsuleTexts()
                 updateDashboardMetrics()
+                updateContentTabCounts()
+                if (stageState == StageState.VER) populateVersionPicker()
+                if (activeTab == DashTab.MANAGER &&
+                    (activeManagerMode == ManagerMode.VERSIONS || activeManagerMode == ManagerMode.DOWNLOADS)
+                ) {
+                    refreshActiveManager(forceRefresh = false)
+                }
             }
             dlBarHideRunnable?.let { binding.dlBarContainer.removeCallbacks(it) }
             dlBarHideRunnable = Runnable {
@@ -2623,6 +2887,1043 @@ class MainActivity : AppCompatActivity() {
         ) {
             refreshDrawerTasks()
         }
+    }
+
+    // ---- Complete Interactive Managers (Mods, Resource Packs, Shaders, Modpacks, Downloads, Versions, Runtimes, Renderers, Logs) ----
+
+    private fun openManager(mode: ManagerMode, backTab: DashTab) {
+        previousTabBeforeManager = backTab
+        activeManagerMode = mode
+        activeTab = DashTab.MANAGER
+        mgrSearchQuery = ""
+        binding.dashContent.etMgrSearch.setText("")
+        binding.dashContent.tvMgrNotice.visibility = View.GONE
+        updateMenuTabStyles()
+        showWorkspaceTab(DashTab.MANAGER)
+        if (stageState != StageState.DASH) {
+            setStageState(StageState.DASH)
+        }
+        refreshActiveManager(forceRefresh = false)
+    }
+
+    private fun showManagerNotice(msg: String?) {
+        if (msg.isNullOrBlank()) {
+            binding.dashContent.tvMgrNotice.visibility = View.GONE
+        } else {
+            binding.dashContent.tvMgrNotice.text = msg
+            binding.dashContent.tvMgrNotice.visibility = View.VISIBLE
+        }
+    }
+
+    private fun updateContentTabCounts() {
+        lifecycleScope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                val mcRoot = File((application as NexoraApplication).storageManager.baseDir, ".minecraft")
+                val mods = File(mcRoot, "mods").listFiles()?.count {
+                    val n = it.name.lowercase(Locale.US)
+                    n.endsWith(".jar") || n.endsWith(".jar.disabled")
+                } ?: 0
+                val packs = File(mcRoot, "resourcepacks").listFiles { f -> f.extension.equals("zip", true) }?.size ?: 0
+                val shaders = File(mcRoot, "shaderpacks").listFiles { f -> f.extension.equals("zip", true) }?.size ?: 0
+                val modpacks = File(mcRoot, "modpacks").listFiles { f ->
+                    val ext = f.extension.lowercase(Locale.US)
+                    ext == "mrpack" || ext == "zip"
+                }?.size ?: 0
+                val queueLen = runCatching {
+                    JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue")?.length() ?: 0
+                }.getOrDefault(0)
+                val versLen = maxOf(installedInstances.size, installedVersionIds.size)
+                intArrayOf(mods, packs, shaders, modpacks, queueLen, versLen)
+            }
+            binding.dashContent.tvCardModsCount.text = if (counts[0] > 0) "${counts[0]} mod terpasang (.jar)" else "Fabric, Forge, NeoForge, Quilt"
+            binding.dashContent.tvCardPacksCount.text = if (counts[1] > 0) "${counts[1]} resource pack (.zip)" else "Urutan options.txt & pack_format"
+            binding.dashContent.tvCardShadersCount.text = if (counts[2] > 0) "${counts[2]} shader pack (.zip)" else "Iris & OptiFine profile config"
+            binding.dashContent.tvCardModpacksCount.text = if (counts[3] > 0) "${counts[3]} arsip modpack" else "Modrinth .mrpack & CurseForge"
+            binding.dashContent.tvCardDownloadsDesc.text = when {
+                lastDownloadState.active -> "Mengunduh ${lastDownloadState.versionId} (${lastDownloadState.progress}%)"
+                counts[4] > 0 -> "${counts[4]} item di antrean"
+                else -> "Antrean HTTPS resmi Mojang"
+            }
+            binding.dashContent.tvCardVersionsCount.text = if (counts[5] > 0) "${counts[5]} versi terpasang" else "Pasang versi baru dari Mojang"
+        }
+    }
+
+    private fun handleManagerPrimaryAction() {
+        when (activeManagerMode) {
+            ManagerMode.MODS -> {
+                pendingSafTarget = ContentTarget.MOD
+                openDocumentLauncher.launch(arrayOf("application/java-archive", "application/octet-stream", "*/*"))
+            }
+            ManagerMode.RESOURCE_PACKS -> {
+                pendingSafTarget = ContentTarget.RESOURCE_PACK
+                openDocumentLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }
+            ManagerMode.SHADERS -> {
+                pendingSafTarget = ContentTarget.SHADER_PACK
+                openDocumentLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }
+            ManagerMode.MODPACKS -> {
+                pendingSafTarget = ContentTarget.MODPACK
+                openDocumentLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }
+            ManagerMode.DOWNLOADS -> {
+                val app = application as NexoraApplication
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dest = "${app.storageManager.cacheDir.absolutePath}/downloads/version_manifest_v2.json"
+                            JavaCoreEngine.enqueueDownload("""{"url":"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json","destination":"$dest"}""")
+                        }
+                    }
+                    showToast("Manifest Mojang ditambahkan ke antrean")
+                    renderDownloadsManager()
+                }
+            }
+            ManagerMode.VERSIONS -> {
+                mgrShowAllVersions = !mgrShowAllVersions
+                renderVersionsManager(forceRefresh = false)
+            }
+            ManagerMode.RUNTIMES -> {
+                SetupDownloadService.startInstallAll(this, selectedVersionId)
+                showToast("Memulai instalasi komponen & Java Runtime...")
+                renderRuntimesManager()
+            }
+            ManagerMode.RENDERERS -> {
+                lifecycleScope.launch {
+                    val rec = withContext(Dispatchers.IO) {
+                        val caps = NativeBridge.safeProbeGraphicsCaps()
+                        runCatching {
+                            JSONObject(JavaCoreEngine.autoDetectRenderer(caps, selectedVersionId, false)).optString("recommendedId", "gl4es")
+                        }.getOrDefault("gl4es")
+                    }
+                    prefs.edit().putString(KEY_RENDERER_ID, rec).apply()
+                    runCatching { JavaCoreEngine.updateConfig(JSONObject().put("defaultRendererId", rec).toString()) }
+                    showToast("Renderer otomatis dipilih: $rec")
+                    showManagerNotice("Rekomendasi hardware untuk ABI ${JavaCoreEngine.targetAbi()}: $rec")
+                    renderRenderersManager()
+                }
+            }
+            ManagerMode.LOGS -> {
+                lifecycleScope.launch {
+                    val text = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val arr = JSONObject(JavaCoreEngine.getRecentLogs(200)).optJSONArray("logs") ?: JSONArray()
+                            (0 until arr.length()).joinToString("\n") { arr.optString(it) }
+                        }.getOrDefault("")
+                    }
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Xora Launcher Logs", text))
+                    showToast("Log disalin ke clipboard")
+                }
+            }
+        }
+    }
+
+    private fun handleManagerSecondaryAction() {
+        val app = application as NexoraApplication
+        val mcDir = File(app.storageManager.baseDir, ".minecraft")
+        when (activeManagerMode) {
+            ManagerMode.MODS -> {
+                lifecycleScope.launch {
+                    val backupMsg = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val res = JSONObject(
+                                JavaContentManager.createZipBackup(
+                                    sourceDir = File(mcDir, "mods"),
+                                    backupDir = File(app.storageManager.internalDataDir, "backups"),
+                                    prefix = "mods"
+                                )
+                            )
+                            "Backup tersimpan: ${res.optString("backupFile")} (${formatBytesCompact(res.optLong("sizeBytes"))})"
+                        }.getOrElse { "Gagal membuat backup: ${it.message}" }
+                    }
+                    showToast(backupMsg)
+                    showManagerNotice(backupMsg)
+                }
+            }
+            ManagerMode.RESOURCE_PACKS -> {
+                lifecycleScope.launch {
+                    val msg = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val res = JSONObject(
+                                JavaContentManager.createZipBackup(
+                                    sourceDir = File(mcDir, "resourcepacks"),
+                                    backupDir = File(app.storageManager.internalDataDir, "backups"),
+                                    prefix = "resourcepacks"
+                                )
+                            )
+                            "Backup resource pack: ${res.optString("backupFile")}"
+                        }.getOrElse { "Gagal membuat backup: ${it.message}" }
+                    }
+                    showToast(msg)
+                    showManagerNotice(msg)
+                }
+            }
+            ManagerMode.DOWNLOADS -> {
+                lifecycleScope.launch {
+                    val removed = withContext(Dispatchers.IO) { JavaCoreEngine.clearFinishedDownloads() }
+                    showToast("$removed tugas selesai/batal dibersihkan")
+                    renderDownloadsManager()
+                }
+            }
+            ManagerMode.VERSIONS -> {
+                renderVersionsManager(forceRefresh = true)
+            }
+            ManagerMode.RENDERERS -> {
+                lifecycleScope.launch {
+                    val caps = withContext(Dispatchers.IO) { NativeBridge.safeProbeGraphicsCaps() }
+                    showManagerNotice("GPU/EGL Probe: ${caps.take(260)}")
+                }
+            }
+            ManagerMode.LOGS -> {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { JavaCoreEngine.clearLogs() }
+                    showToast("Buffer log dibersihkan")
+                    renderLogsManager()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun refreshActiveManager(forceRefresh: Boolean = false, showNotice: String? = null) {
+        if (showNotice != null) showManagerNotice(showNotice)
+        when (activeManagerMode) {
+            ManagerMode.MODS -> renderModsManager()
+            ManagerMode.RESOURCE_PACKS -> renderResourcePacksManager()
+            ManagerMode.SHADERS -> renderShadersManager()
+            ManagerMode.MODPACKS -> renderModpacksManager()
+            ManagerMode.DOWNLOADS -> renderDownloadsManager()
+            ManagerMode.VERSIONS -> renderVersionsManager(forceRefresh)
+            ManagerMode.RUNTIMES -> renderRuntimesManager()
+            ManagerMode.RENDERERS -> renderRenderersManager()
+            ManagerMode.LOGS -> renderLogsManager()
+        }
+    }
+
+    private fun configureManagerChrome(
+        title: String,
+        subtitle: String,
+        primaryText: String,
+        secondaryText: String? = null,
+        showSearch: Boolean = false,
+        searchHint: String = "Cari…",
+        showLiveDl: Boolean = false
+    ) {
+        binding.dashContent.tvMgrTitle.text = title
+        binding.dashContent.tvMgrSubtitle.text = subtitle
+        binding.dashContent.btnMgrPrimary.text = primaryText
+        if (secondaryText != null) {
+            binding.dashContent.btnMgrSecondary.visibility = View.VISIBLE
+            binding.dashContent.btnMgrSecondary.text = secondaryText
+        } else {
+            binding.dashContent.btnMgrSecondary.visibility = View.GONE
+        }
+        binding.dashContent.mgrSearchRow.visibility = if (showSearch) View.VISIBLE else View.GONE
+        binding.dashContent.etMgrSearch.hint = searchHint
+        if (!showSearch) binding.dashContent.mgrFilterChipsRow.removeAllViews()
+        val dl = lastDownloadState
+        val visibleDl = showLiveDl && (dl.active || dl.failed || dl.completed)
+        binding.dashContent.mgrLiveDlCard.visibility = if (visibleDl) View.VISIBLE else View.GONE
+    }
+
+    private fun renderModsManager() {
+        val app = application as NexoraApplication
+        val gameDir = File(app.storageManager.baseDir, ".minecraft").absolutePath
+        configureManagerChrome(
+            title = "Mods Manager",
+            subtitle = "Folder: .minecraft/mods · Deteksi Fabric, Quilt, Forge & NeoForge",
+            primaryText = "+ Import Mod (.jar)",
+            secondaryText = "Backup Mods",
+            showSearch = true,
+            searchHint = "Cari nama mod atau loader…"
+        )
+        lifecycleScope.launch {
+            val arr = withContext(Dispatchers.IO) {
+                runCatching {
+                    JSONObject(JavaContentManager.scanMods(gameDir)).optJSONArray("mods") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+            }
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            val q = mgrSearchQuery.lowercase(Locale.US)
+            var shown = 0
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fileName = obj.optString("fileName")
+                val loader = obj.optString("loader", "unknown")
+                val enabled = obj.optBoolean("enabled", true)
+                val size = obj.optLong("sizeBytes", 0L)
+                if (q.isNotBlank() && !fileName.lowercase(Locale.US).contains(q) && !loader.lowercase(Locale.US).contains(q)) continue
+                shown++
+                addManagerCard(
+                    container = container,
+                    title = fileName.removeSuffix(".disabled"),
+                    subtitle = "Loader: ${loader.uppercase(Locale.US)} · Ukuran: ${formatBytesCompact(size)}",
+                    badge = if (enabled) "AKTIF" else "NONAKTIF",
+                    badgeActive = enabled,
+                    actions = listOf(
+                        (if (enabled) "Nonaktifkan" else "Aktifkan") to (enabled to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    JavaContentManager.setModEnabled(gameDir, fileName, !enabled)
+                                }
+                                showToast(if (enabled) "Mod dinonaktifkan" else "Mod diaktifkan")
+                                renderModsManager()
+                            }
+                        }),
+                        "Hapus" to (false to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { JavaContentManager.removeMod(gameDir, fileName) }
+                                showToast("Mod dihapus")
+                                updateContentTabCounts()
+                                renderModsManager()
+                            }
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "${arr.length()} mod"
+            if (shown == 0) {
+                addManagerEmpty(
+                    container,
+                    if (arr.length() == 0) "Belum ada mod terpasang. Tekan '+ Import Mod (.jar)' untuk menambahkan mod dari penyimpanan perangkat."
+                    else "Tidak ada mod cocok dengan pencarian '$mgrSearchQuery'."
+                )
+            }
+        }
+    }
+
+    private fun renderResourcePacksManager() {
+        val app = application as NexoraApplication
+        val gameDir = File(app.storageManager.baseDir, ".minecraft").absolutePath
+        val packsDir = File(gameDir, "resourcepacks")
+        configureManagerChrome(
+            title = "Resource Packs",
+            subtitle = "Folder: .minecraft/resourcepacks · Urutan tersimpan ke options.txt",
+            primaryText = "+ Import Pack (.zip)",
+            secondaryText = "Backup Packs",
+            showSearch = false
+        )
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val arr = runCatching {
+                    JSONObject(JavaContentManager.scanResourcePacks(gameDir)).optJSONArray("resourcePacks") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+                val opts = File(gameDir, "options.txt")
+                val activeLine = if (opts.exists()) opts.readLines().firstOrNull { it.startsWith("resourcePacks:") }.orEmpty() else ""
+                val enabledList = activeLine.substringAfter('[', "").substringBefore(']', "")
+                    .split(',').map { it.trim().removeSurrounding("\"").removePrefix("file/") }.filter { it.isNotBlank() }
+                Pair(arr, enabledList)
+            }
+            val arr = loaded.first
+            val enabledList = loaded.second
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fileName = obj.optString("fileName")
+                val valid = obj.optBoolean("valid", false)
+                val fmt = obj.optInt("packFormat", -1)
+                val size = obj.optLong("sizeBytes", 0L)
+                val enabled = enabledList.contains(fileName)
+                addManagerCard(
+                    container = container,
+                    title = fileName,
+                    subtitle = "${if (valid) "pack.mcmeta OK (format $fmt)" else "pack.mcmeta tidak ditemukan"} · ${formatBytesCompact(size)}",
+                    badge = if (enabled) "AKTIF" else "NONAKTIF",
+                    badgeActive = enabled,
+                    actions = listOf(
+                        (if (enabled) "Matikan" else "Pakai") to (enabled to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    JavaContentManager.setResourcePackEnabled(gameDir, fileName, !enabled)
+                                }
+                                showToast(if (enabled) "Resource pack dimatikan" else "Resource pack diaktifkan")
+                                renderResourcePacksManager()
+                            }
+                        }),
+                        "Hapus" to (false to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { JavaContentManager.removeFromDir(packsDir, fileName) }
+                                showToast("Resource pack dihapus")
+                                updateContentTabCounts()
+                                renderResourcePacksManager()
+                            }
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "${arr.length()} pack"
+            if (arr.length() == 0) {
+                addManagerEmpty(container, "Belum ada resource pack. Tekan '+ Import Pack (.zip)' untuk menambahkan.")
+            }
+        }
+    }
+
+    private fun renderShadersManager() {
+        val app = application as NexoraApplication
+        val gameDir = File(app.storageManager.baseDir, ".minecraft").absolutePath
+        val shadersDir = File(gameDir, "shaderpacks")
+        configureManagerChrome(
+            title = "Shader Manager",
+            subtitle = "Folder: .minecraft/shaderpacks · Konfigurasi Iris & OptiFine otomatis",
+            primaryText = "+ Import Shader (.zip)",
+            secondaryText = null,
+            showSearch = false
+        )
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val arr = runCatching {
+                    JSONObject(JavaContentManager.scanShaders(gameDir)).optJSONArray("shaders") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+                val cfg = runCatching { JSONObject(JavaContentManager.readShaderConfig(gameDir)).optString("irisProperties") }.getOrDefault("")
+                val activeName = cfg.lines().firstOrNull { it.startsWith("shaderPack=") }?.substringAfter('=')?.trim().orEmpty()
+                val enabled = cfg.contains("enableShaders=true")
+                Triple(arr, activeName, enabled)
+            }
+            val arr = loaded.first
+            val activeName = loaded.second
+            val shadersEnabled = loaded.third
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fileName = obj.optString("fileName")
+                val valid = obj.optBoolean("valid", false)
+                val size = obj.optLong("sizeBytes", 0L)
+                val isActive = shadersEnabled && activeName == fileName
+                addManagerCard(
+                    container = container,
+                    title = fileName,
+                    subtitle = "${if (valid) "Struktur shaders/ valid" else "Format tidak lengkap"} · ${formatBytesCompact(size)}",
+                    badge = if (isActive) "AKTIF" else "SIAP",
+                    badgeActive = isActive,
+                    actions = listOf(
+                        (if (isActive) "Nonaktifkan" else "Aktifkan") to (isActive to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    JavaContentManager.applyShaderConfig(gameDir, fileName, !isActive, "{}", "{}")
+                                }
+                                showToast(if (isActive) "Shader dinonaktifkan" else "Shader '$fileName' diaktifkan")
+                                renderShadersManager()
+                            }
+                        }),
+                        "Hapus" to (false to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { JavaContentManager.removeFromDir(shadersDir, fileName) }
+                                showToast("Shader dihapus")
+                                updateContentTabCounts()
+                                renderShadersManager()
+                            }
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "${arr.length()} shader"
+            if (arr.length() == 0) {
+                addManagerEmpty(container, "Belum ada shader pack. Tekan '+ Import Shader (.zip)' untuk menambahkan.")
+            }
+        }
+    }
+
+    private fun renderModpacksManager() {
+        val app = application as NexoraApplication
+        val gameDir = File(app.storageManager.baseDir, ".minecraft").absolutePath
+        val modpacksDir = File(gameDir, "modpacks").apply { mkdirs() }
+        configureManagerChrome(
+            title = "Modpack Manager",
+            subtitle = "Folder: .minecraft/modpacks · Modrinth .mrpack & CurseForge .zip",
+            primaryText = "+ Import Modpack",
+            secondaryText = null,
+            showSearch = false
+        )
+        lifecycleScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                modpacksDir.listFiles { f ->
+                    val ext = f.extension.lowercase(Locale.US)
+                    ext == "mrpack" || ext == "zip"
+                }?.sortedBy { it.name.lowercase(Locale.US) }.orEmpty()
+            }
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            files.forEach { file ->
+                addManagerCard(
+                    container = container,
+                    title = file.name,
+                    subtitle = "Ukuran: ${formatBytesCompact(file.length())}",
+                    badge = file.extension.uppercase(Locale.US),
+                    badgeActive = false,
+                    actions = listOf(
+                        "Inspeksi" to (false to {
+                            lifecycleScope.launch {
+                                val info = withContext(Dispatchers.IO) {
+                                    runCatching { JSONObject(JavaContentManager.inspectModpackArchive(file.absolutePath)) }
+                                        .getOrElse { JSONObject().put("ok", false).put("error", it.message) }
+                                }
+                                if (info.optBoolean("ok")) {
+                                    val fmt = info.optString("format").uppercase(Locale.US)
+                                    val mf = info.optJSONObject("manifest")
+                                    val name = mf?.optString("name")?.ifBlank { file.name } ?: file.name
+                                    val ver = mf?.optString("versionId")?.ifBlank { mf.optString("version") }.orEmpty()
+                                    showManagerNotice("Modpack $fmt: $name $ver")
+                                } else {
+                                    showManagerNotice(info.optString("error", "Arsip modpack tidak valid"))
+                                }
+                            }
+                        }),
+                        "Ekstrak" to (true to {
+                            lifecycleScope.launch {
+                                val msg = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val res = JSONObject(JavaContentManager.extractModpackOverrides(file.absolutePath, gameDir))
+                                        "Overrides diekstrak: ${res.optInt("extractedCount")} file ke .minecraft"
+                                    }.getOrElse { "Gagal ekstrak: ${it.message}" }
+                                }
+                                showToast(msg)
+                                showManagerNotice(msg)
+                                updateContentTabCounts()
+                            }
+                        }),
+                        "Hapus" to (false to {
+                            lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { JavaContentManager.removeFromDir(modpacksDir, file.name) }
+                                showToast("Modpack dihapus")
+                                updateContentTabCounts()
+                                renderModpacksManager()
+                            }
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "${files.size} modpack"
+            if (files.isEmpty()) {
+                addManagerEmpty(container, "Belum ada arsip modpack. Tekan '+ Import Modpack' untuk memilih .mrpack atau .zip.")
+            }
+        }
+    }
+
+    private fun renderDownloadsManager() {
+        configureManagerChrome(
+            title = "Download Manager",
+            subtitle = "Pantau, batalkan, coba lagi, dan bersihkan antrean HTTPS resmi Mojang",
+            primaryText = "+ Antre Manifest",
+            secondaryText = "Bersihkan Selesai",
+            showSearch = false,
+            showLiveDl = true
+        )
+        lifecycleScope.launch {
+            val queue = withContext(Dispatchers.IO) {
+                runCatching { JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue") ?: JSONArray() }
+                    .getOrElse { JSONArray() }
+            }
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            var activeCount = if (lastDownloadState.active) 1 else 0
+            for (i in 0 until queue.length()) {
+                val obj = queue.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val url = obj.optString("url")
+                val status = obj.optString("status", "queued")
+                if (status == "queued" || status == "downloading") activeCount++
+                addManagerCard(
+                    container = container,
+                    title = url.substringAfterLast('/').ifBlank { id },
+                    subtitle = "$status · $url",
+                    badge = status.uppercase(Locale.US),
+                    badgeActive = status == "completed" || status == "downloading",
+                    actions = listOf(
+                        "Batal/Hapus" to (false to {
+                            if (id.isNotBlank()) {
+                                runCatching { JavaCoreEngine.setDownloadStatus(id, "cancelled") }
+                            }
+                            renderDownloadsManager()
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "$activeCount aktif · ${queue.length()} antrean"
+            if (queue.length() == 0 && !lastDownloadState.active && !lastDownloadState.failed) {
+                addManagerEmpty(container, "Tidak ada unduhan dalam antrean. Pilih versi Minecraft untuk memulai unduhan resmi.")
+            }
+        }
+    }
+
+    private fun renderVersionsManager(forceRefresh: Boolean) {
+        configureManagerChrome(
+            title = "Version Manager",
+            subtitle = "Katalog lengkap resmi Mojang (online + cache offline), verifikasi, repair & hapus",
+            primaryText = if (mgrShowAllVersions) "Ringkas (100)" else "Tampilkan Semua",
+            secondaryText = "Muat Ulang Online",
+            showSearch = true,
+            searchHint = "Cari versi (mis. 1.21.4, 1.20.1, 1.16.5, 1.8.9)…",
+            showLiveDl = true
+        )
+        val chipsRow = binding.dashContent.mgrFilterChipsRow
+        chipsRow.removeAllViews()
+        listOf(
+            "release" to "Release",
+            "snapshot" to "Snapshot",
+            "old_beta" to "Old Beta",
+            "old_alpha" to "Old Alpha",
+            "installed" to "Installed",
+            "all" to "Semua"
+        ).forEach { (key, label) ->
+            addManagerChip(chipsRow, label, mgrVersionFilter == key) {
+                mgrVersionFilter = key
+                renderVersionsManager(forceRefresh = false)
+            }
+        }
+
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val vm = VersionManager()
+                val installedArr = runCatching {
+                    JSONObject(vm.listInstalledVersions()).optJSONArray("installed") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+                val catalogArr = if (mgrVersionFilter == "installed") {
+                    JSONArray()
+                } else {
+                    runCatching {
+                        val raw = JavaCoreEngine.fetchVersionManifest(forceRefresh, mgrVersionFilter)
+                        JSONObject(raw).optJSONArray("versions") ?: JSONArray()
+                    }.getOrElse { JSONArray() }
+                }
+                Pair(installedArr, catalogArr)
+            }
+            val installedArr = loaded.first
+            val catalogArr = loaded.second
+            installedVersionIds = (0 until installedArr.length()).mapNotNull { i ->
+                installedArr.optJSONObject(i)?.optString("versionId")?.takeIf { it.isNotBlank() }
+            }.toSet()
+
+            val q = mgrSearchQuery.lowercase(Locale.US)
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+
+            // Section 1: Installed versions on disk
+            if (installedArr.length() > 0) {
+                addManagerSectionHeader(container, "Terpasang di Perangkat (${installedArr.length()})")
+                for (i in 0 until installedArr.length()) {
+                    val rec = installedArr.optJSONObject(i) ?: continue
+                    val verId = rec.optString("versionId")
+                    if (q.isNotBlank() && !verId.lowercase(Locale.US).contains(q)) continue
+                    val status = rec.optString("integrityStatus", "installed")
+                    val isSelected = selectedVersionId == verId
+                    addManagerCard(
+                        container = container,
+                        title = "Minecraft $verId",
+                        subtitle = "Status: $status · Asset: ${rec.optString("assetScope", "full")}",
+                        badge = if (isSelected) "AKTIF" else status.uppercase(Locale.US),
+                        badgeActive = isSelected || status == "installed",
+                        actions = listOf(
+                            "Pilih" to (isSelected to {
+                                selectedVersionId = verId
+                                selectedInstance = installedInstances.firstOrNull { it.versionId == verId }
+                                prefs.edit().putString(KEY_SELECTED_VERSION, verId).apply()
+                                updateCapsuleTexts()
+                                showToast("Minecraft $verId aktif")
+                                renderVersionsManager(false)
+                            }),
+                            "Verify" to (false to {
+                                lifecycleScope.launch {
+                                    val res = withContext(Dispatchers.IO) { runCatching { VersionManager().verifyVersion(verId) }.getOrDefault("{}") }
+                                    val ok = runCatching { JSONObject(res).optBoolean("ok", false) }.getOrDefault(false)
+                                    showManagerNotice(if (ok) "Verifikasi SHA-1 OK untuk Minecraft $verId" else "Perlu repair untuk Minecraft $verId")
+                                }
+                            }),
+                            "Repair" to (false to {
+                                lastNotifiedCompletedVersion = null
+                                lastNotifiedFailedVersion = null
+                                viewModel.installMinecraftVersionWithProgress(verId)
+                                showToast("Memperbaiki Minecraft $verId…")
+                            }),
+                            "Hapus" to (false to {
+                                lifecycleScope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { VersionManager().deleteVersion(verId) } }
+                                    showToast("Versi $verId dihapus")
+                                    updateContentTabCounts()
+                                    renderVersionsManager(false)
+                                }
+                            })
+                        )
+                    )
+                }
+            }
+
+            // Section 2: Full Mojang catalog
+            if (mgrVersionFilter != "installed") {
+                val matching = mutableListOf<JSONObject>()
+                for (i in 0 until catalogArr.length()) {
+                    val o = catalogArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    if (q.isBlank() || id.lowercase(Locale.US).contains(q)) matching.add(o)
+                }
+                val limit = if (mgrShowAllVersions || q.isNotBlank()) matching.size else minOf(matching.size, 100)
+                addManagerSectionHeader(container, "Katalog Resmi Mojang (${matching.size} versi)")
+                matching.take(limit).forEach { o ->
+                    val verId = o.optString("id")
+                    val type = o.optString("type", "release")
+                    val relYear = o.optString("releaseTime").take(10)
+                    val isInstalled = installedVersionIds.contains(verId)
+                    addManagerCard(
+                        container = container,
+                        title = "Minecraft $verId",
+                        subtitle = "Tipe: $type · Rilis: $relYear · ±${estimateSizeMb(verId)} MB",
+                        badge = if (isInstalled) "TERPASANG" else type.uppercase(Locale.US),
+                        badgeActive = isInstalled,
+                        actions = listOf(
+                            (if (isInstalled) "Pilih" else "Unduh") to (!isInstalled to {
+                                selectedVersionId = verId
+                                selectedInstance = installedInstances.firstOrNull { it.versionId == verId }
+                                prefs.edit().putString(KEY_SELECTED_VERSION, verId).apply()
+                                updateCapsuleTexts()
+                                if (isInstalled) {
+                                    showToast("Minecraft $verId dipilih")
+                                    renderVersionsManager(false)
+                                } else {
+                                    lastNotifiedCompletedVersion = null
+                                    lastNotifiedFailedVersion = null
+                                    viewModel.installMinecraftVersionWithProgress(verId)
+                                    showToast("Mengunduh Minecraft $verId…")
+                                }
+                            })
+                        )
+                    )
+                }
+                if (matching.isEmpty()) {
+                    addManagerEmpty(container, "Tidak ada versi ditemukan untuk '$mgrSearchQuery'.")
+                }
+                binding.dashContent.tvMgrCountBadge.text = "${installedArr.length()} terpasang · ${matching.size} katalog"
+            } else {
+                if (installedArr.length() == 0) {
+                    addManagerEmpty(container, "Belum ada versi terpasang. Pilih tab Release atau Semua untuk mengunduh.")
+                }
+                binding.dashContent.tvMgrCountBadge.text = "${installedArr.length()} terpasang"
+            }
+        }
+    }
+
+    private fun renderRuntimesManager() {
+        configureManagerChrome(
+            title = "Java Runtime Manager",
+            subtitle = "Kelola OpenJDK 8, 17, 21 & 25 (internal storage · ABI ${JavaCoreEngine.targetAbi()})",
+            primaryText = "Pasang Semua Wajib",
+            secondaryText = null,
+            showSearch = false
+        )
+        lifecycleScope.launch {
+            val runtimes = withContext(Dispatchers.IO) {
+                runCatching {
+                    JSONObject(RuntimeManager().listCatalog()).optJSONArray("runtimes") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+            }
+            val currentDefault = prefs.getString(KEY_RUNTIME_ID, "internal-21") ?: "internal-21"
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            var installedCount = 0
+            for (i in 0 until runtimes.length()) {
+                val obj = runtimes.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val major = obj.optInt("majorVersion")
+                val installed = obj.optBoolean("installed", false)
+                val runnable = obj.optBoolean("runnable", false)
+                val statusLabel = obj.optString("statusLabel", if (installed) "Installed" else "Belum dipasang")
+                val err = obj.optString("errorReason").takeIf { it != "null" && it.isNotBlank() }
+                if (installed) installedCount++
+                val isDef = id == currentDefault
+                val actions = mutableListOf<Pair<String, Pair<Boolean, () -> Unit>>>()
+                if (!installed) {
+                    actions.add("Pasang" to (true to {
+                        SetupDownloadService.startInstallSingle(this@MainActivity, "java$major", selectedVersionId)
+                        showToast("Memasang Java $major…")
+                    }))
+                } else {
+                    if (!isDef) {
+                        actions.add("Default" to (true to {
+                            prefs.edit().putString(KEY_RUNTIME_ID, id).apply()
+                            viewModel.selectRuntime(id)
+                            runCatching { JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", id).toString()) }
+                            showToast("Runtime default: $id")
+                            renderRuntimesManager()
+                        }))
+                    }
+                    actions.add("Test JVM" to (false to {
+                        lifecycleScope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching { RuntimeManager().runLiveJvmTest(id) }.getOrDefault("Test JVM gagal")
+                            }
+                            showManagerNotice("Hasil Test JVM ($id): ${res.take(220)}")
+                        }
+                    }))
+                    actions.add("Hapus" to (false to {
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { runCatching { RuntimeManager().delete(id) } }
+                            showToast("Runtime $id dihapus")
+                            renderRuntimesManager()
+                        }
+                    }))
+                }
+                addManagerCard(
+                    container = container,
+                    title = "OpenJDK $major ($id)",
+                    subtitle = "$statusLabel · ABI ${obj.optString("abi")}${err?.let { " · $it" } ?: ""}",
+                    badge = if (isDef) "DEFAULT" else if (runnable) "SIAP" else if (installed) "CEK" else "KOSONG",
+                    badgeActive = isDef || runnable,
+                    actions = actions
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "$installedCount/${runtimes.length()} terpasang"
+        }
+    }
+
+    private fun renderRenderersManager() {
+        configureManagerChrome(
+            title = "Graphics & Renderer",
+            subtitle = "Pilih backend grafis kompatibel untuk ABI ${JavaCoreEngine.targetAbi()}",
+            primaryText = "Auto-Detect GPU",
+            secondaryText = "Probe EGL/GPU",
+            showSearch = false
+        )
+        lifecycleScope.launch {
+            val arr = withContext(Dispatchers.IO) {
+                runCatching {
+                    JSONObject(JavaCoreEngine.listRendererCatalog()).optJSONArray("renderers") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+            }
+            val currentRenderer = prefs.getString(KEY_RENDERER_ID, "gl4es") ?: "gl4es"
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val name = obj.optString("name", id)
+                val abiOk = obj.optBoolean("abiSupported", false)
+                val installed = obj.optBoolean("installed", false)
+                val active = id == currentRenderer
+                addManagerCard(
+                    container = container,
+                    title = name,
+                    subtitle = "ID: $id · ABI ${if (abiOk) "Didukung" else "Tidak cocok"} · Library: ${if (installed) "OK" else "Bawaan/Belum"}",
+                    badge = if (active) "AKTIF" else if (abiOk) "KOMPATIBEL" else "TIDAK COCOK",
+                    badgeActive = active,
+                    actions = listOf(
+                        (if (active) "Dipilih" else "Pilih") to (!active && abiOk to {
+                            prefs.edit().putString(KEY_RENDERER_ID, id).apply()
+                            runCatching { JavaCoreEngine.updateConfig(JSONObject().put("defaultRendererId", id).toString()) }
+                            showToast("Renderer aktif: $name")
+                            renderRenderersManager()
+                        })
+                    )
+                )
+            }
+            binding.dashContent.tvMgrCountBadge.text = "Aktif: $currentRenderer"
+        }
+    }
+
+    private fun renderLogsManager() {
+        configureManagerChrome(
+            title = "Logs & Crash Reports",
+            subtitle = "Buffer engine & file log sesi di Android/data/…/files/logs/",
+            primaryText = "Salin Log",
+            secondaryText = "Bersihkan",
+            showSearch = true,
+            searchHint = "Filter baris log…"
+        )
+        val chipsRow = binding.dashContent.mgrFilterChipsRow
+        chipsRow.removeAllViews()
+        listOf("all" to "Semua", "error" to "Error", "download" to "Download", "jvm" to "JVM").forEach { (key, label) ->
+            addManagerChip(chipsRow, label, mgrLogFilter == key) {
+                mgrLogFilter = key
+                renderLogsManager()
+            }
+        }
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val arr = runCatching {
+                    JSONObject(JavaCoreEngine.getRecentLogs(200)).optJSONArray("logs") ?: JSONArray()
+                }.getOrElse { JSONArray() }
+                val files = File((application as NexoraApplication).storageManager.logsDir.absolutePath)
+                    .listFiles()?.sortedByDescending { it.lastModified() }?.take(8).orEmpty()
+                Pair(arr, files)
+            }
+            val arr = loaded.first
+            val files = loaded.second
+            val q = mgrSearchQuery.lowercase(Locale.US)
+            val container = binding.dashContent.mgrListContainer
+            container.removeAllViews()
+            val lines = mutableListOf<String>()
+            for (i in arr.length() - 1 downTo 0) {
+                val line = arr.optString(i)
+                val lower = line.lowercase(Locale.US)
+                val matchCat = when (mgrLogFilter) {
+                    "error" -> lower.contains("err") || lower.contains("fail") || lower.contains("gagal") || lower.contains("crash")
+                    "download" -> lower.contains("download") || lower.contains("unduh") || lower.contains("manifest")
+                    "jvm" -> lower.contains("jvm") || lower.contains("runtime") || lower.contains("java")
+                    else -> true
+                }
+                if (matchCat && (q.isBlank() || lower.contains(q))) {
+                    lines.add(line)
+                }
+            }
+            if (files.isNotEmpty()) {
+                addManagerSectionHeader(container, "File Log Tersimpan (${files.size})")
+                files.forEach { f ->
+                    addManagerCard(
+                        container = container,
+                        title = f.name,
+                        subtitle = if (f.isDirectory) "Direktori" else formatBytesCompact(f.length()),
+                        badge = if (f.isDirectory) "DIR" else "LOG",
+                        badgeActive = false,
+                        actions = emptyList()
+                    )
+                }
+            }
+            addManagerSectionHeader(container, "Aktivitas Terbaru (${lines.size} baris)")
+            if (lines.isEmpty()) {
+                addManagerEmpty(container, "Tidak ada log cocok dengan filter saat ini.")
+            } else {
+                val dp = resources.displayMetrics.density
+                container.addView(TextView(this@MainActivity).apply {
+                    text = lines.joinToString("\n")
+                    setTextColor(Color.parseColor("#E8E8F0"))
+                    textSize = 10.5f
+                    typeface = Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setBackgroundResource(R.drawable.bg_xora_row_card)
+                    setPadding((10f * dp).toInt(), (10f * dp).toInt(), (10f * dp).toInt(), (10f * dp).toInt())
+                })
+            }
+            binding.dashContent.tvMgrCountBadge.text = "${lines.size} baris"
+        }
+    }
+
+    private fun addManagerSectionHeader(container: LinearLayout, title: String) {
+        val dp = resources.displayMetrics.density
+        container.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.parseColor("#FFD27A"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding((4f * dp).toInt(), (6f * dp).toInt(), (4f * dp).toInt(), (6f * dp).toInt())
+        })
+    }
+
+    private fun addManagerEmpty(container: LinearLayout, message: String) {
+        val dp = resources.displayMetrics.density
+        container.addView(TextView(this).apply {
+            text = message
+            setTextColor(Color.parseColor("#D4D4DC"))
+            textSize = 12f
+            setBackgroundResource(R.drawable.bg_xora_row_card)
+            setPadding((14f * dp).toInt(), (14f * dp).toInt(), (14f * dp).toInt(), (14f * dp).toInt())
+        })
+    }
+
+    private fun addManagerChip(container: LinearLayout, label: String, active: Boolean, onClick: () -> Unit) {
+        val dp = resources.displayMetrics.density
+        container.addView(Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 10.5f
+            setTextColor(Color.WHITE)
+            minimumHeight = 0
+            minimumWidth = 0
+            setBackgroundResource(if (active) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+            setPadding((10f * dp).toInt(), (4f * dp).toInt(), (10f * dp).toInt(), (4f * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                (28f * dp).toInt()
+            ).apply { marginEnd = (6f * dp).toInt() }
+            setOnClickListener { onClick() }
+        })
+    }
+
+    private fun addManagerCard(
+        container: LinearLayout,
+        title: String,
+        subtitle: String,
+        badge: String,
+        badgeActive: Boolean,
+        actions: List<Pair<String, Pair<Boolean, () -> Unit>>>
+    ) {
+        val dp = resources.displayMetrics.density
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_xora_row_card)
+            setPadding((12f * dp).toInt(), (10f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8f * dp).toInt() }
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textCol.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+        })
+        textCol.addView(TextView(this).apply {
+            text = subtitle
+            setTextColor(Color.parseColor("#D4D4DC"))
+            textSize = 10.5f
+            maxLines = 2
+        })
+        top.addView(textCol)
+        top.addView(TextView(this).apply {
+            text = badge
+            setTextColor(if (badgeActive) Color.parseColor("#FFD27A") else Color.parseColor("#E4E4EA"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setBackgroundResource(if (badgeActive) R.drawable.bg_xora_part_ok else R.drawable.bg_xora_btn_glass)
+            setPadding((8f * dp).toInt(), (3f * dp).toInt(), (8f * dp).toInt(), (3f * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = (8f * dp).toInt() }
+        })
+        card.addView(top)
+
+        if (actions.isNotEmpty()) {
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8f * dp).toInt() }
+            }
+            actions.forEach { (btnLabel, pair) ->
+                val isPrimary = pair.first
+                val handler = pair.second
+                btnRow.addView(Button(this).apply {
+                    text = btnLabel
+                    isAllCaps = false
+                    textSize = 10.5f
+                    setTextColor(Color.WHITE)
+                    minimumHeight = 0
+                    minimumWidth = 0
+                    setBackgroundResource(if (isPrimary) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+                    setPadding((10f * dp).toInt(), (4f * dp).toInt(), (10f * dp).toInt(), (4f * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        (30f * dp).toInt()
+                    ).apply { marginStart = (6f * dp).toInt() }
+                    setOnClickListener { handler() }
+                })
+            }
+            card.addView(btnRow)
+        }
+        container.addView(card)
     }
 
     companion object {

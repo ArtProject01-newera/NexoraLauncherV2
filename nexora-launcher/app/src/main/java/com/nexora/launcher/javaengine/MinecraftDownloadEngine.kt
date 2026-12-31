@@ -442,13 +442,24 @@ class MinecraftDownloadEngine(
         if (!forceRefresh && fresh) {
             runCatching { return JSONObject(manifestCacheFile.readText(Charsets.UTF_8)) }
         }
-        val text = fetchTextWithRedirects(MOJANG_MANIFEST_URL)
-        val parsed = JSONObject(text)
-        require(parsed.has("versions") && parsed.has("latest")) {
-            "Format manifest resmi Mojang tidak valid."
+        val bundledFallback = File(JavaCoreEngine.requireInternalDir(), "version_manifest_cache.json")
+        return runCatching {
+            val text = fetchTextWithRedirects(MOJANG_MANIFEST_URL)
+            val parsed = JSONObject(text)
+            require(parsed.has("versions") && parsed.has("latest")) {
+                "Format manifest resmi Mojang tidak valid."
+            }
+            JavaCoreEngine.atomicWrite(manifestCacheFile, text)
+            parsed
+        }.getOrElse { err ->
+            when {
+                manifestCacheFile.exists() && manifestCacheFile.length() > 0L ->
+                    JSONObject(manifestCacheFile.readText(Charsets.UTF_8))
+                bundledFallback.exists() && bundledFallback.length() > 0L ->
+                    JSONObject(bundledFallback.readText(Charsets.UTF_8))
+                else -> throw err
+            }
         }
-        JavaCoreEngine.atomicWrite(manifestCacheFile, text)
-        return parsed
     }
 
     private fun fetchTextWithRedirects(rawUrl: String): String {

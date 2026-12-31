@@ -208,6 +208,11 @@ object JavaCoreEngine {
         return JSONObject().put("ok", true).put("logs", arr).toString()
     }
 
+    fun clearLogs() {
+        logRing.clear()
+        appendLog("[JAVA-ENGINE] Log buffer cleared by user")
+    }
+
     fun assertOfficialHttps(rawUrl: String): URL {
         val url = URL(rawUrl.trim())
         require(url.protocol.equals("https", ignoreCase = true)) {
@@ -274,25 +279,34 @@ object JavaCoreEngine {
 
     fun fetchVersionManifest(forceRefresh: Boolean, typeFilter: String): String {
         val cacheFile = File(requireCacheDir(), "downloads/version_manifest_v2.json")
+        val bundledFallback = File(requireInternalDir(), "version_manifest_cache.json")
         val raw = if (!forceRefresh && cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < 300_000L) {
             cacheFile.readText(Charsets.UTF_8)
         } else {
-            val url = assertOfficialHttps(MOJANG_MANIFEST_URL)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                setRequestProperty("User-Agent", "XoraLauncher/$ENGINE_VERSION (Android)")
-            }
-            try {
-                if (conn.responseCode !in 200..299) {
-                    throw IllegalStateException("Mojang manifest HTTP ${conn.responseCode}")
+            runCatching {
+                val url = assertOfficialHttps(MOJANG_MANIFEST_URL)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    setRequestProperty("User-Agent", "XoraLauncher/$ENGINE_VERSION (Android)")
                 }
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                atomicWrite(cacheFile, text)
-                text
-            } finally {
-                conn.disconnect()
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw IllegalStateException("Mojang manifest HTTP ${conn.responseCode}")
+                    }
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    atomicWrite(cacheFile, text)
+                    text
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrElse { err ->
+                when {
+                    cacheFile.exists() && cacheFile.length() > 0L -> cacheFile.readText(Charsets.UTF_8)
+                    bundledFallback.exists() && bundledFallback.length() > 0L -> bundledFallback.readText(Charsets.UTF_8)
+                    else -> throw err
+                }
             }
         }
         val parsed = JSONObject(raw)
@@ -340,6 +354,15 @@ object JavaCoreEngine {
         val arr = JSONArray()
         downloadQueue.forEach { arr.put(it) }
         return JSONObject().put("ok", true).put("queue", arr).toString()
+    }
+
+    fun clearFinishedDownloads(): Int {
+        val removable = downloadQueue.filter {
+            val s = it.optString("status")
+            s == "completed" || s == "cancelled" || s == "failed"
+        }
+        downloadQueue.removeAll(removable)
+        return removable.size
     }
 
     fun scanContent(category: String): String {

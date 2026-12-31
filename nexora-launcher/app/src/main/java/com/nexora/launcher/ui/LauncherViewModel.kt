@@ -37,6 +37,12 @@ data class VersionDownloadState(
     val failed: Boolean = false,
     val progress: Int = 0,
     val label: String = "",
+    val phase: String = "",
+    val currentFile: String = "",
+    val filesDone: Int = 0,
+    val filesTotal: Int = 0,
+    val bytesDone: Long = 0L,
+    val bytesTotal: Long = 0L,
     val error: String? = null
 )
 
@@ -60,6 +66,7 @@ class LauncherViewModel : ViewModel() {
     private val launchManager = GameLaunchManager()
     private val _state = MutableStateFlow(LauncherUiState())
     val state: StateFlow<LauncherUiState> = _state.asStateFlow()
+    @Volatile private var activeDownloadEngine: MinecraftDownloadEngine? = null
 
     fun bootstrap(initResponse: String) {
         val rendererReady = NativeBridge.isJavaEngineReady()
@@ -105,9 +112,29 @@ class LauncherViewModel : ViewModel() {
         }
     }
 
+    fun cancelActiveVersionDownload() {
+        val eng = activeDownloadEngine
+        if (eng != null) {
+            eng.cancelActiveDownload()
+        }
+        val cur = _state.value.versionDownload
+        if (cur.active) {
+            _state.value = _state.value.copy(
+                isBusy = false,
+                statusText = "Dibatalkan",
+                versionDownload = cur.copy(
+                    active = false,
+                    failed = true,
+                    label = "Unduhan dibatalkan",
+                    error = "Dibatalkan oleh pengguna"
+                )
+            )
+        }
+    }
+
     /**
      * Installs an official Mojang version with real progress callbacks piped to UI state
-     * (used by the inline Home #bar, expanded capsule #dlt, and Account Drawer #tasks).
+     * (used by the inline Home #bar, expanded capsule #dlt, Version Manager, Download Manager, and Account Drawer #tasks).
      */
     fun installMinecraftVersionWithProgress(versionId: String) {
         if (_state.value.versionDownload.active) return
@@ -121,16 +148,34 @@ class LauncherViewModel : ViewModel() {
                 failed = false,
                 progress = 0,
                 label = "Mengunduh 0%",
+                phase = "Menyiapkan metadata Mojang",
                 error = null
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val baseDir = JavaCoreEngine.requireBaseDir()
-                val engine = MinecraftDownloadEngine(
-                    minecraftRoot = File(baseDir, ".minecraft"),
+            val engine = runCatching {
+                MinecraftDownloadEngine(
+                    minecraftRoot = File(JavaCoreEngine.requireBaseDir(), ".minecraft"),
                     cacheRoot = JavaCoreEngine.requireCacheDir()
                 )
+            }.getOrElse { err ->
+                val msg = err.message ?: "Engine belum siap"
+                _state.value = _state.value.copy(
+                    isBusy = false,
+                    statusText = "Error",
+                    outputText = msg,
+                    versionDownload = VersionDownloadState(
+                        versionId = versionId,
+                        active = false,
+                        failed = true,
+                        label = "Gagal: $msg",
+                        error = msg
+                    )
+                )
+                return@launch
+            }
+            activeDownloadEngine = engine
+            runCatching {
                 val result = engine.installVersion(
                     versionId = versionId,
                     abi = JavaCoreEngine.targetAbi(),
@@ -152,6 +197,12 @@ class LauncherViewModel : ViewModel() {
                             failed = snap.state == "failed",
                             progress = pct,
                             label = label,
+                            phase = snap.phase,
+                            currentFile = snap.currentFile,
+                            filesDone = snap.filesDone,
+                            filesTotal = snap.filesTotal,
+                            bytesDone = snap.bytesDone,
+                            bytesTotal = snap.bytesTotal,
                             error = snap.error
                         )
                     )
@@ -184,6 +235,7 @@ class LauncherViewModel : ViewModel() {
                 }
                 result
             }.onSuccess { res ->
+                activeDownloadEngine = null
                 val ok = res.optBoolean("ok", false)
                 val errMsg = res.optString("error").takeIf { it.isNotBlank() }
                 _state.value = _state.value.copy(
@@ -198,6 +250,7 @@ class LauncherViewModel : ViewModel() {
                             failed = false,
                             progress = 100,
                             label = "Unduhan selesai",
+                            phase = "Selesai",
                             error = null
                         )
                     } else {
@@ -208,11 +261,13 @@ class LauncherViewModel : ViewModel() {
                             failed = true,
                             progress = _state.value.versionDownload.progress,
                             label = "Gagal: ${errMsg ?: "unduhan tidak lengkap"}",
+                            phase = "Gagal",
                             error = errMsg ?: "Unduhan gagal"
                         )
                     }
                 )
             }.onFailure { err ->
+                activeDownloadEngine = null
                 val msg = err.message ?: "Gagal mengunduh Minecraft $versionId"
                 _state.value = _state.value.copy(
                     isBusy = false,
@@ -225,6 +280,7 @@ class LauncherViewModel : ViewModel() {
                         failed = true,
                         progress = _state.value.versionDownload.progress,
                         label = "Gagal: $msg",
+                        phase = "Gagal",
                         error = msg
                     )
                 )
