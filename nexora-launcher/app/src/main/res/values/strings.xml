@@ -34,6 +34,7 @@
     <string name="mc_back">Kembali</string>
     <string name="mc_all_versions">Semua Versi Mojang</string>
 
+    <string name="xora_settings_title">Pengaturan</string>
     <string name="tab_dashboard">Dashboard</string>
     <string name="tab_game_options">Game options</string>
     <string name="tab_account">Akun</string>

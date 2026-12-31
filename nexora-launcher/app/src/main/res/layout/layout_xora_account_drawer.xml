@@ -91,87 +91,95 @@
     </LinearLayout>
 
     <!-- Sub-view 2: Character & Skin Editor -->
-    <LinearLayout
+    <ScrollView
         android:id="@+id/accViewChar"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical"
+        android:fillViewport="true"
+        android:scrollbars="none"
         android:visibility="gone">
-
-        <com.nexora.launcher.ui.XoraSkinView
-            android:id="@+id/xoraSkinPreview"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginBottom="8dp"
-            android:layout_weight="1" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Nama pengguna"
-            android:textColor="@color/nexora_text_secondary"
-            android:textSize="11sp" />
-
-        <EditText
-            android:id="@+id/etAccUsername"
-            android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="8dp"
-            android:autofillHints="username"
-            android:background="@drawable/bg_mc_input"
-            android:hint="Player"
-            android:inputType="text"
-            android:maxLength="16"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="Player"
-            android:textColor="@color/nexora_white"
-            android:textColorHint="#88FFFFFF"
-            android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:orientation="horizontal">
+            android:orientation="vertical">
+
+            <com.nexora.launcher.ui.XoraSkinView
+                android:id="@+id/xoraSkinPreview"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginBottom="8dp"
+                android:layout_weight="1"
+                android:minHeight="110dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Nama pengguna"
+                android:textColor="@color/nexora_text_secondary"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/etAccUsername"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="8dp"
+                android:autofillHints="username"
+                android:background="@drawable/bg_mc_input"
+                android:hint="Player"
+                android:inputType="text"
+                android:maxLength="16"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Player"
+                android:textColor="@color/nexora_white"
+                android:textColorHint="#88FFFFFF"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnAccImportSkin"
+                    style="@style/Widget.Nexora.GlassAction"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_mc_menu_btn"
+                    android:text="@string/xora_import_skin"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnAccApply"
+                    style="@style/Widget.Nexora.GlassAction"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_mc_play_btn"
+                    android:text="@string/xora_apply"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <Button
-                android:id="@+id/btnAccImportSkin"
+                android:id="@+id/btnAccAddAccount"
                 style="@style/Widget.Nexora.GlassAction"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
                 android:background="@drawable/bg_mc_menu_btn"
-                android:text="@string/xora_import_skin"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnAccApply"
-                style="@style/Widget.Nexora.GlassAction"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_mc_play_btn"
-                android:text="@string/xora_apply"
+                android:text="@string/xora_add_account"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btnAccAddAccount"
-            style="@style/Widget.Nexora.GlassAction"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_mc_menu_btn"
-            android:text="@string/xora_add_account"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+    </ScrollView>
 
     <!-- Sub-view 3: Download Tasks -->
     <ScrollView

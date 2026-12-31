@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowUpRight,
   Boxes,
   Cpu,
@@ -18,6 +17,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Upload,
   UserRound,
 } from 'lucide-react';
 import type {
@@ -59,6 +59,7 @@ const RESOLUTION_PRESETS = [
 type LauncherViewState = '' | 'set' | 'ver' | 'dash' | 'acc';
 type AccSubView = 'menu' | 'char' | 'task';
 type DashTab = 'Dashboard' | 'Game options' | 'Akun' | 'Mod & resource pack' | 'Tampilan';
+type VersionFilterType = 'release' | 'snapshot' | 'old_beta' | 'old_alpha' | 'installed';
 
 const MENU_TABS: DashTab[] = [
   'Dashboard',
@@ -67,6 +68,190 @@ const MENU_TABS: DashTab[] = [
   'Mod & resource pack',
   'Tampilan',
 ];
+
+const VERSION_FILTERS: Array<{ id: VersionFilterType; label: string }> = [
+  { id: 'release', label: 'Release' },
+  { id: 'snapshot', label: 'Snapshot' },
+  { id: 'old_beta', label: 'Old Beta' },
+  { id: 'old_alpha', label: 'Old Alpha' },
+  { id: 'installed', label: 'Installed' },
+];
+
+const PROTO_ICON: Record<string, string> = {
+  Dashboard: 'M4 4h7v9H4zM14 4h6v5h-6zM14 12h6v8h-6zM4 16h7v4H4z',
+  'Game options':
+    'M7 7h10a5 5 0 0 1 4 8c-1 3-3 3-5 0H8c-2 3-4 3-5 0a5 5 0 0 1 4-8zM8 9v4M6 11h4M16 11h.1',
+  Akun: 'M8 3h8v8H8zM4 21v-6h16v6',
+  'Mod & resource pack': 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+  Tampilan: 'M3 5h18v12H3zM8 21h8M6 14l4-4 3 3 2-2 3 3',
+  back: 'M11 5l-7 7 7 7M4 12h16',
+  ver: 'M5 8l7-4 7 4v8l-7 4-7-4zM9 12h6',
+};
+
+interface InspectedArchiveItem {
+  id: string;
+  fileName: string;
+  name: string;
+  kind: 'Mod' | 'Resource Pack' | 'Arsip';
+  version: string;
+  description: string;
+  iconUrl: string | null;
+}
+
+const ARCHIVE_GRADIENTS = [
+  'linear-gradient(135deg, rgba(255,101,0,0.42), rgba(24,20,32,0.88))',
+  'linear-gradient(135deg, rgba(255,176,0,0.34), rgba(24,20,32,0.88))',
+  'linear-gradient(135deg, rgba(232,93,0,0.38), rgba(19,19,24,0.9))',
+];
+
+async function readZipEntryBytes(
+  buffer: ArrayBuffer,
+  entry: { method: number; compSize: number; localOffset: number }
+): Promise<Uint8Array | null> {
+  const view = new DataView(buffer);
+  if (entry.localOffset + 30 > buffer.byteLength) return null;
+  if (view.getUint32(entry.localOffset, true) !== 0x04034b50) return null;
+  const nameLen = view.getUint16(entry.localOffset + 26, true);
+  const extraLen = view.getUint16(entry.localOffset + 28, true);
+  const dataStart = entry.localOffset + 30 + nameLen + extraLen;
+  if (dataStart + entry.compSize > buffer.byteLength) return null;
+  const compressed = new Uint8Array(buffer, dataStart, entry.compSize);
+  if (entry.method === 0) return compressed;
+  if (entry.method === 8 && typeof DecompressionStream !== 'undefined') {
+    try {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      writer.write(compressed);
+      writer.close();
+      const out = await new Response(ds.readable).arrayBuffer();
+      return new Uint8Array(out);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function inspectModOrPackFile(file: File): Promise<InspectedArchiveItem> {
+  const buffer = await file.arrayBuffer();
+  const view = new DataView(buffer);
+  const decoder = new TextDecoder('utf-8');
+  const entries: Array<{ name: string; method: number; compSize: number; localOffset: number }> = [];
+
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buffer.byteLength - 65558);
+  for (let i = buffer.byteLength - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+
+  if (eocdOffset >= 0) {
+    const cdCount = view.getUint16(eocdOffset + 10, true);
+    let offset = view.getUint32(eocdOffset + 16, true);
+    for (let i = 0; i < cdCount && offset + 46 <= buffer.byteLength; i++) {
+      if (view.getUint32(offset, true) !== 0x02014b50) break;
+      const method = view.getUint16(offset + 10, true);
+      const compSize = view.getUint32(offset + 20, true);
+      const nameLen = view.getUint16(offset + 28, true);
+      const extraLen = view.getUint16(offset + 30, true);
+      const commentLen = view.getUint16(offset + 32, true);
+      const localOffset = view.getUint32(offset + 42, true);
+      const name = decoder.decode(new Uint8Array(buffer, offset + 46, nameLen));
+      entries.push({ name, method, compSize, localOffset });
+      offset += 46 + nameLen + extraLen + commentLen;
+    }
+  }
+
+  let name = file.name.replace(/\.(jar|zip)$/i, '');
+  let kind: InspectedArchiveItem['kind'] = file.name.toLowerCase().endsWith('.jar')
+    ? 'Mod'
+    : file.name.toLowerCase().endsWith('.zip')
+      ? 'Resource Pack'
+      : 'Arsip';
+  let version = '—';
+  let description = 'File lokal dibaca langsung di browser';
+  let iconPath: string | null = null;
+
+  const fabricEntry = entries.find((e) => e.name === 'fabric.mod.json');
+  const packEntry = entries.find((e) => e.name === 'pack.mcmeta');
+  if (fabricEntry) {
+    const raw = await readZipEntryBytes(buffer, fabricEntry);
+    if (raw) {
+      try {
+        const meta = JSON.parse(decoder.decode(raw));
+        kind = 'Mod';
+        if (typeof meta.name === 'string' && meta.name.trim()) name = meta.name.trim();
+        if (typeof meta.version === 'string' && meta.version.trim()) version = meta.version.trim();
+        if (typeof meta.description === 'string' && meta.description.trim()) {
+          description = meta.description.trim();
+        }
+        if (typeof meta.icon === 'string' && meta.icon.trim()) iconPath = meta.icon.trim();
+      } catch {
+        // ignore malformed json
+      }
+    }
+  } else if (packEntry) {
+    const raw = await readZipEntryBytes(buffer, packEntry);
+    if (raw) {
+      try {
+        const meta = JSON.parse(decoder.decode(raw));
+        kind = 'Resource Pack';
+        const packFormat = meta?.pack?.pack_format;
+        if (packFormat !== undefined) version = `format ${packFormat}`;
+        const desc = meta?.pack?.description;
+        if (typeof desc === 'string' && desc.trim()) {
+          description = desc.replace(/§./g, '').trim();
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+    iconPath = 'pack.png';
+  }
+
+  let iconUrl: string | null = null;
+  const candidateIcon = iconPath
+    ? entries.find((e) => e.name === iconPath || e.name.endsWith(`/${iconPath}`))
+    : entries.find((e) => e.name.toLowerCase().endsWith('icon.png') || e.name === 'pack.png');
+  if (candidateIcon) {
+    const iconBytes = await readZipEntryBytes(buffer, candidateIcon);
+    if (iconBytes) {
+      const safeBytes = new Uint8Array(iconBytes.length);
+      safeBytes.set(iconBytes);
+      iconUrl = URL.createObjectURL(new Blob([safeBytes], { type: 'image/png' }));
+    }
+  }
+
+  return {
+    id: `insp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    fileName: file.name,
+    name,
+    kind,
+    version,
+    description,
+    iconUrl,
+  };
+}
+
+function ProtoSvgIcon({ name, className = 'w-[18px] h-[18px] shrink-0' }: { name: string; className?: string }) {
+  const path = PROTO_ICON[name] || PROTO_ICON.ver;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
 
 function estimateSizeMb(versionId: string): number {
   if (versionId.startsWith('26.') || versionId.startsWith('25.')) return 640;
@@ -196,11 +381,21 @@ export function HomeDashboard({
   const [activeTab, setActiveTab] = useState<DashTab>('Dashboard');
   const [previewVersion, setPreviewVersion] = useState<string>('1.21.4');
   const [ramDraft, setRamDraft] = useState(settings.defaultRamMb);
+  const [jvmArgsDraft, setJvmArgsDraft] = useState(settings.extraJvmArgs || '');
   const [toast, setToast] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntryItem[]>([]);
   const [sessions, setSessions] = useState<PlaySessionRecord[]>(() => readSessions());
+  const [versionFilter, setVersionFilter] = useState<VersionFilterType>('release');
   const [officialReleases, setOfficialReleases] = useState<Array<{ id: string; releaseTime: string }>>([]);
+  const [manifestLoading, setManifestLoading] = useState<boolean>(false);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
+  const [dismissingTaskIds, setDismissingTaskIds] = useState<Set<string>>(new Set());
+  const [hiddenTaskIds, setHiddenTaskIds] = useState<Set<string>>(new Set());
+  const [inspectedItems, setInspectedItems] = useState<InspectedArchiveItem[]>([]);
+  const [isIntro, setIsIntro] = useState<boolean>(false);
+  const introTimerRef = useRef<number | null>(null);
+  const lastAnimKeyRef = useRef<string>('');
+  const inspectedUrlsRef = useRef<string[]>([]);
 
   // Account drawer local profile editor state
   const [displayNameDraft, setDisplayNameDraft] = useState(activeAccount?.username || 'Player');
@@ -226,6 +421,19 @@ export function HomeDashboard({
   useEffect(() => {
     setRamDraft(settings.defaultRamMb);
   }, [settings.defaultRamMb]);
+
+  useEffect(() => {
+    setJvmArgsDraft(settings.extraJvmArgs || '');
+  }, [settings.extraJvmArgs]);
+
+  useEffect(() => {
+    return () => {
+      if (introTimerRef.current) window.clearTimeout(introTimerRef.current);
+      for (const url of inspectedUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (activeAccount?.username) {
@@ -261,9 +469,16 @@ export function HomeDashboard({
   }, [previewVersion]);
 
   useEffect(() => {
-    fetch('/api/mojang-manifest?type=release')
+    if (versionFilter === 'installed') {
+      setManifestLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setManifestLoading(true);
+    fetch(`/api/mojang-manifest?type=${encodeURIComponent(versionFilter)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        if (cancelled) return;
         if (data && Array.isArray(data.versions)) {
           setOfficialReleases(data.versions);
         }
@@ -271,8 +486,14 @@ export function HomeDashboard({
           setInstalledIds(new Set(data.installedVersionIds));
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setManifestLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [versionFilter]);
 
   useEffect(() => {
     if (viewState === 'dash') {
@@ -564,13 +785,93 @@ export function HomeDashboard({
     }
   };
 
+  const handleDismissTask = (taskId: string) => {
+    setDismissingTaskIds((prev) => {
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+    window.setTimeout(() => {
+      setHiddenTaskIds((prev) => {
+        const next = new Set(prev);
+        next.add(taskId);
+        return next;
+      });
+      setDismissingTaskIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+      fetch(`/api/downloads/${encodeURIComponent(taskId)}`, { method: 'DELETE' }).catch(() => {});
+    }, 240);
+  };
+
+  const handleInspectArchive = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const loaded: InspectedArchiveItem[] = [];
+    for (const file of files) {
+      try {
+        const item = await inspectModOrPackFile(file);
+        if (item.iconUrl) inspectedUrlsRef.current.push(item.iconUrl);
+        loaded.push(item);
+      } catch {
+        showToast(`Gagal membaca ${file.name}`);
+      }
+    }
+    if (loaded.length > 0) {
+      setInspectedItems((prev) => [...loaded, ...prev].slice(0, 12));
+      showToast(`${loaded.length} file lokal berhasil dibaca`);
+    }
+  };
+
+  const handleEnterFromSetup = () => {
+    setSetupHidden(true);
+    setIsIntro(true);
+    if (introTimerRef.current) window.clearTimeout(introTimerRef.current);
+    introTimerRef.current = window.setTimeout(() => {
+      setIsIntro(false);
+    }, 2400);
+  };
+
   const isExpandedCapsule = viewState === 'set' || viewState === 'ver';
+  const visibleTasks = downloads.filter((d) => !hiddenTaskIds.has(d.id));
+  const shouldAnimatePanel =
+    (viewState === 'set' || viewState === 'ver' || viewState === 'dash') &&
+    lastAnimKeyRef.current !== viewState;
+
+  useEffect(() => {
+    lastAnimKeyRef.current = viewState;
+  }, [viewState]);
+
+  const filteredVersions = useMemo(() => {
+    if (versionFilter === 'installed') {
+      const seen = new Set<string>();
+      const list: Array<{ id: string; releaseTime: string }> = [];
+      for (const inst of instances) {
+        if (!seen.has(inst.versionId)) {
+          seen.add(inst.versionId);
+          list.push({ id: inst.versionId, releaseTime: inst.updatedAt || inst.createdAt || '' });
+        }
+      }
+      for (const id of installedIds) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          list.push({ id, releaseTime: '' });
+        }
+      }
+      return list;
+    }
+    return officialReleases.slice(0, 28);
+  }, [installedIds, instances, officialReleases, versionFilter]);
 
   return (
     <div className="xora-viewport">
       <main
-        className="xora-stage"
+        className={`xora-stage ${isIntro ? 'is-intro' : ''}`}
         data-state={viewState}
+        data-anim={shouldAnimatePanel || viewState === 'set' || viewState === 'ver' || viewState === 'dash' ? 'true' : 'false'}
         aria-label="Xora Launcher Dashboard"
       >
         {/* Full-bleed Blurred Backdrop */}
@@ -605,7 +906,7 @@ export function HomeDashboard({
 
         {/* Slide-in Account & Character Drawer */}
         <aside className="xora-acc-drawer xora-morph" aria-label="Panel akun Xora">
-          <div className="flex items-center justify-between font-bold text-white px-1">
+          <div className="xora-acc-item flex items-center justify-between font-bold text-white px-1">
             <span className="text-sm">
               {accView === 'menu' ? 'Akun' : accView === 'char' ? 'Karakter' : 'Menu tugas'}
             </span>
@@ -618,7 +919,7 @@ export function HomeDashboard({
               aria-label="Kembali"
               className="w-8 h-8 rounded-full hover:bg-white/15 inline-flex items-center justify-center text-lg cursor-pointer"
             >
-              ←
+              <ProtoSvgIcon name="back" className="w-4 h-4" />
             </button>
           </div>
 
@@ -627,14 +928,14 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => setAccView('char')}
-                className="xora-btn flex-none py-5 text-sm"
+                className="xora-acc-item xora-btn flex-none py-5 text-sm"
               >
                 Karakter
               </button>
               <button
                 type="button"
                 onClick={() => setAccView('task')}
-                className="xora-btn flex-none py-5 text-sm"
+                className="xora-acc-item xora-btn flex-none py-5 text-sm"
               >
                 Menu tugas
               </button>
@@ -644,7 +945,7 @@ export function HomeDashboard({
                   setViewState('');
                   onNavigate('login');
                 }}
-                className="xora-btn flex-none py-3.5 text-xs text-amber-200 mt-auto"
+                className="xora-acc-item xora-btn flex-none py-3.5 text-xs text-amber-200 mt-auto"
               >
                 Kelola Akun Resmi →
               </button>
@@ -700,18 +1001,27 @@ export function HomeDashboard({
 
           {accView === 'task' && (
             <div className="flex flex-col gap-2.5 flex-1 min-h-0 overflow-y-auto xora-scroll">
-              {downloads.length === 0 ? (
-                <p className="text-xs text-zinc-200/85 px-1">
+              {visibleTasks.length === 0 ? (
+                <p className="xora-acc-item text-xs text-zinc-200/85 px-1">
                   Belum ada unduhan. Tekan Play untuk mulai.
                 </p>
               ) : (
-                downloads.slice(0, 12).map((task) => {
+                visibleTasks.slice(0, 12).map((task) => {
                   const pct = Math.max(0, Math.min(100, Math.round(task.progress || 0)));
+                  const isOut = dismissingTaskIds.has(task.id);
                   return (
                     <div
                       key={task.id}
-                      className="p-3 rounded-[14px] bg-white/15 border border-white/10 space-y-1.5"
+                      className={`xora-acc-item xora-task-row ${isOut ? 'is-out' : ''} p-3 rounded-[14px] bg-white/15 border border-white/10 space-y-1.5`}
                     >
+                      <button
+                        type="button"
+                        onClick={() => handleDismissTask(task.id)}
+                        className="xora-task-x"
+                        aria-label="Hapus dari daftar"
+                      >
+                        ×
+                      </button>
                       <div className="text-xs font-bold text-white truncate">{task.title}</div>
                       <div className="h-1.5 rounded-full bg-black/45 overflow-hidden">
                         <div
@@ -724,7 +1034,9 @@ export function HomeDashboard({
                           ? 'Unduhan selesai'
                           : task.status === 'failed'
                             ? 'Gagal'
-                            : `Mengunduh ${pct}%`}
+                            : task.status === 'cancelled'
+                              ? 'Dibatalkan'
+                              : `Mengunduh ${pct}%`}
                       </div>
                     </div>
                   );
@@ -814,6 +1126,7 @@ export function HomeDashboard({
 
         {/* Expanding Glass Menu / Version Picker Panel */}
         <aside className="xora-panel xora-morph" aria-label="Panel menu launcher">
+          <span className="xora-ptitle">Pengaturan</span>
           <nav className="h-full overflow-y-auto xora-scroll pt-[80px] pb-4 px-4 flex flex-col gap-2.5">
             {viewState === 'ver' ? (
               <>
@@ -821,19 +1134,42 @@ export function HomeDashboard({
                   type="button"
                   onClick={() => setViewState('set')}
                   className="xora-menu-btn cursor-pointer"
+                  style={{ animationDelay: '0.06s' }}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-2.5">
+                    <ProtoSvgIcon name="back" />
                     Kembali
                   </span>
                 </button>
 
-                {instances.length > 0 && (
-                  <div className="pt-2 space-y-2">
+                <div className="flex flex-wrap gap-1.5 pt-1" role="tablist" aria-label="Filter versi Minecraft">
+                  {VERSION_FILTERS.map((f) => {
+                    const active = versionFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setVersionFilter(f.id)}
+                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[#e85d00] border-[#ffd27a]/65 text-white'
+                            : 'bg-white/10 border-white/15 text-white/85 hover:bg-white/20'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {versionFilter === 'installed' && instances.length > 0 && (
+                  <div className="pt-1 space-y-2">
                     <div className="px-2 text-[11px] font-semibold text-amber-200/85">
                       Instance Terpasang ({instances.length})
                     </div>
-                    {instances.map((inst) => {
+                    {instances.map((inst, idx) => {
                       const active = previewMatchesInstalled?.id === inst.id;
                       return (
                         <button
@@ -845,9 +1181,13 @@ export function HomeDashboard({
                             showToast(`Instance ${inst.name} aktif`);
                             setViewState('set');
                           }}
+                          style={{ animationDelay: `${0.1 + idx * 0.04}s` }}
                           className={`xora-menu-btn cursor-pointer ${active ? 'is-active' : ''}`}
                         >
-                          <span className="truncate">{inst.name}</span>
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <ProtoSvgIcon name="ver" />
+                            <span className="truncate">{inst.name}</span>
+                          </span>
                           <span className="text-xs opacity-85 font-mono tabular-nums shrink-0">
                             {inst.versionId}
                           </span>
@@ -857,16 +1197,24 @@ export function HomeDashboard({
                   </div>
                 )}
 
-                <div className="pt-2 space-y-2">
+                <div className="pt-1 space-y-2">
                   <div className="px-2 text-[11px] font-semibold text-amber-200/85">
-                    Versi Resmi Mojang
+                    {versionFilter === 'installed'
+                      ? 'Versi Lokal Terpasang'
+                      : `Manifest Mojang (${VERSION_FILTERS.find((f) => f.id === versionFilter)?.label || versionFilter})`}
                   </div>
-                  {officialReleases.length === 0 ? (
+                  {manifestLoading ? (
                     <div className="px-3 py-2 text-xs text-white/75">
                       Memuat manifest resmi Mojang...
                     </div>
+                  ) : filteredVersions.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-white/75">
+                      {versionFilter === 'installed'
+                        ? 'Belum ada versi terpasang. Pilih tab Release untuk memasang.'
+                        : 'Tidak ada versi ditemukan untuk filter ini.'}
+                    </div>
                   ) : (
-                    officialReleases.slice(0, 20).map((item) => {
+                    filteredVersions.map((item, idx) => {
                       const isSelected = previewVersion === item.id;
                       const installed =
                         installedIds.has(item.id) || instances.some((i) => i.versionId === item.id);
@@ -875,11 +1223,15 @@ export function HomeDashboard({
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectClassicVersion(item.id)}
+                          style={{ animationDelay: `${Math.min(0.65, 0.08 + idx * 0.03)}s` }}
                           className={`xora-menu-btn cursor-pointer ${isSelected ? 'is-active' : ''}`}
                         >
-                          <span className="truncate">Java {item.id}</span>
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <ProtoSvgIcon name="ver" />
+                            <span className="truncate">Java {item.id}</span>
+                          </span>
                           <span className="text-xs opacity-85 tabular-nums shrink-0">
-                            {installed ? 'Installed' : item.releaseTime.slice(0, 4)}
+                            {installed ? 'Installed' : item.releaseTime ? item.releaseTime.slice(0, 4) : '—'}
                           </span>
                         </button>
                       );
@@ -889,18 +1241,22 @@ export function HomeDashboard({
               </>
             ) : (
               <>
-                {MENU_TABS.map((tab) => {
+                {MENU_TABS.map((tab, idx) => {
                   const isActive = viewState === 'dash' && activeTab === tab;
                   return (
                     <button
                       key={tab}
                       type="button"
                       onClick={() => handleMenuSelect(tab)}
+                      style={{ animationDelay: `${0.08 + idx * 0.06}s` }}
                       className={`xora-menu-btn cursor-pointer ${isActive ? 'is-active' : ''}`}
                     >
-                      <span className="truncate">{tab}</span>
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <ProtoSvgIcon name={tab} />
+                        <span className="truncate">{tab}</span>
+                      </span>
                       {tab === 'Dashboard' && isActive && (
-                        <ArrowLeft className="w-3.5 h-3.5 opacity-85 shrink-0" aria-hidden="true" />
+                        <ProtoSvgIcon name="back" className="w-3.5 h-3.5 opacity-85 shrink-0" />
                       )}
                     </button>
                   );
@@ -945,7 +1301,7 @@ export function HomeDashboard({
           {activeTab === 'Dashboard' && (
             <div className="h-full grid grid-cols-1 md:grid-cols-[1.25fr_1fr] md:grid-rows-[1fr_1.15fr] gap-4">
               {/* Today */}
-              <div className="xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
+              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
                 <div className="flex items-baseline justify-between gap-2">
                   <h2 className="font-display text-[17px] font-bold text-white">Today</h2>
                   <span className="text-xs text-white/75 tabular-nums">
@@ -957,8 +1313,8 @@ export function HomeDashboard({
                   {stats.barHeights.map((pct, i) => (
                     <div key={stats.barLabels[i]} className="flex-1 h-full flex flex-col justify-end items-center gap-1.5">
                       <div
-                        className="w-full rounded-t-[5px] bg-[#ffb000] transition-all duration-300"
-                        style={{ height: `${pct}%`, opacity: pct <= 14 ? 0.35 : 0.96 }}
+                        className="xora-bar-fill w-full rounded-t-[5px] bg-[#ffb000] transition-all duration-300"
+                        style={{ height: `${pct}%`, opacity: pct <= 14 ? 0.35 : 0.96, animationDelay: `${0.7 + i * 0.06}s` }}
                       />
                       <span className="text-[10px] font-mono text-white/70 tabular-nums whitespace-nowrap">
                         {stats.barLabels[i]}
@@ -975,7 +1331,7 @@ export function HomeDashboard({
               </div>
 
               {/* This month */}
-              <div className="xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
+              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col justify-between min-h-0 overflow-hidden">
                 <h2 className="font-display text-[17px] font-bold text-white mb-2">This month</h2>
                 <div className="flex-1 flex flex-col justify-center text-sm">
                   <div className="flex justify-between items-center py-2 border-b border-white/20">
@@ -1000,7 +1356,7 @@ export function HomeDashboard({
               </div>
 
               {/* Statistik */}
-              <div className="xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
+              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
                 <div className="flex items-baseline justify-between gap-2 mb-2">
                   <h2 className="font-display text-[17px] font-bold text-white">Statistik</h2>
                   <span className="text-xs text-white/75">7 hari terakhir</span>
@@ -1011,6 +1367,8 @@ export function HomeDashboard({
                     <line x1="10" y1="75" x2="290" y2="75" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
                     <line x1="10" y1="26" x2="290" y2="26" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="4 4" />
                     <polyline
+                      className="xora-line-draw"
+                      pathLength={1}
                       fill="none"
                       stroke="#ffb000"
                       strokeWidth="5"
@@ -1038,7 +1396,7 @@ export function HomeDashboard({
               </div>
 
               {/* Most played */}
-              <div className="xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
+              <div className="xora-dash-card xora-glass-card rounded-[22px] p-5 flex flex-col min-h-0 overflow-hidden">
                 <div className="flex items-baseline justify-between gap-2 mb-2">
                   <h2 className="font-display text-[17px] font-bold text-white">Most played</h2>
                   <button
@@ -1207,7 +1565,68 @@ export function HomeDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/20">
+                <label className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/10 border border-white/15 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Layar Penuh (Fullscreen)</div>
+                    <div className="text-[11px] text-white/70">Aktifkan saat game diluncurkan</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.fullscreenOnLaunch}
+                    onChange={(e) => onUpdateSettings({ fullscreenOnLaunch: e.target.checked })}
+                    className="w-4 h-4 accent-[#e85d00] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/10 border border-white/15">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Unduhan Paralel</div>
+                    <div className="text-[11px] text-white/70">Koneksi simultan</div>
+                  </div>
+                  <select
+                    value={settings.downloadConcurrency}
+                    onChange={(e) =>
+                      onUpdateSettings({ downloadConcurrency: Number(e.target.value) })
+                    }
+                    className="h-9 px-2.5 rounded-lg bg-[#131318]/90 border border-white/25 text-xs text-white font-mono"
+                  >
+                    {[1, 2, 4, 6, 8].map((n) => (
+                      <option key={n} value={n}>
+                        {n}x
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-white/90 block" htmlFor="xora-jvm-args">
+                  JVM Arguments Tambahan
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="xora-jvm-args"
+                    type="text"
+                    value={jvmArgsDraft}
+                    onChange={(e) => setJvmArgsDraft(e.target.value)}
+                    placeholder="-XX:+UseG1GC -XX:+ParallelRefProcEnabled"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#131318]/85 border border-white/25 text-xs font-mono text-white placeholder:text-white/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onUpdateSettings({ extraJvmArgs: jvmArgsDraft.trim() });
+                      showToast('JVM arguments disimpan');
+                    }}
+                    className="h-10 px-4 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-xs font-bold text-white cursor-pointer shrink-0"
+                  >
+                    Simpan
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => onNavigate('runtimes')}
@@ -1285,12 +1704,57 @@ export function HomeDashboard({
 
           {activeTab === 'Mod & resource pack' && (
             <div className="h-full xora-glass-card rounded-[24px] p-6 overflow-y-auto xora-scroll flex flex-col gap-5">
-              <div className="border-b border-white/20 pb-4">
-                <h2 className="font-display text-xl font-bold text-white">Mod &amp; resource pack</h2>
-                <p className="text-xs text-white/75 mt-0.5">
-                  Kelola mod, texture pack, shader, modpack, dan antrean unduhan resmi.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/20 pb-4">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white">Mod &amp; resource pack</h2>
+                  <p className="text-xs text-white/75 mt-0.5">
+                    Kelola mod, texture pack, shader, modpack, atau periksa file .jar / .zip lokal.
+                  </p>
+                </div>
+                <label className="px-4 py-2 rounded-xl bg-[#e85d00] hover:bg-[#ff6e0d] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  Import .jar / .zip
+                  <input
+                    type="file"
+                    accept=".jar,.zip"
+                    multiple
+                    className="hidden"
+                    onChange={handleInspectArchive}
+                  />
+                </label>
               </div>
+
+              {inspectedItems.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-[11px] font-semibold text-amber-200/90">
+                    Hasil Inspeksi Lokal ({inspectedItems.length})
+                  </div>
+                  <div className="flex gap-3 overflow-x-auto pb-1 xora-scroll">
+                    {inspectedItems.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="min-w-[230px] max-w-[260px] rounded-2xl p-3.5 border border-white/25 flex items-start gap-3 shrink-0"
+                        style={{ background: ARCHIVE_GRADIENTS[idx % ARCHIVE_GRADIENTS.length] }}
+                      >
+                        <div className="w-11 h-11 rounded-xl bg-black/35 border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
+                          {item.iconUrl ? (
+                            <img src={item.iconUrl} alt={item.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <Boxes className="w-5 h-5 text-[#ffd27a]" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-bold text-white truncate">{item.name}</div>
+                          <div className="text-[10px] font-mono text-amber-200/90 truncate">
+                            {item.kind} · {item.version}
+                          </div>
+                          <p className="text-[11px] text-white/80 line-clamp-2">{item.description}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {[
@@ -1329,11 +1793,11 @@ export function HomeDashboard({
               <div className="border-b border-white/20 pb-4">
                 <h2 className="font-display text-xl font-bold text-white">Tampilan &amp; Kontrol</h2>
                 <p className="text-xs text-white/75 mt-0.5">
-                  Atur tampilan awal, overlay sentuh, dan akses cepat ke alat sistem launcher.
+                  Atur tampilan awal, bahasa, intensitas efek, overlay sentuh, dan info launcher.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3.5">
+              <div className="grid grid-cols-1 gap-3">
                 <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
                   <div>
                     <div className="text-sm font-semibold text-white">Overlay Kontrol Sentuh</div>
@@ -1346,6 +1810,58 @@ export function HomeDashboard({
                     className="w-5 h-5 accent-[#e85d00] cursor-pointer"
                   />
                 </label>
+
+                <label className="flex items-center justify-between p-4 rounded-2xl bg-white/10 border border-white/15 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Tampilkan Layar Pembuka</div>
+                    <div className="text-xs text-white/70">Munculkan ringkasan awal saat startup</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.showWelcomeOnStartup}
+                    onChange={(e) => onUpdateSettings({ showWelcomeOnStartup: e.target.checked })}
+                    className="w-5 h-5 accent-[#e85d00] cursor-pointer"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">Bahasa</span>
+                    <div className="flex gap-1.5">
+                      {(['id', 'en'] as const).map((lang) => (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => onUpdateSettings({ language: lang })}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase cursor-pointer border transition-colors ${
+                            settings.language === lang
+                              ? 'bg-[#e85d00] border-[#ffd27a]/65 text-white'
+                              : 'bg-white/10 border-white/15 text-white/80 hover:bg-white/20'
+                          }`}
+                        >
+                          {lang}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">Glow Efek</span>
+                    <select
+                      value={settings.glowIntensity}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          glowIntensity: e.target.value as LauncherSettings['glowIntensity'],
+                        })
+                      }
+                      className="h-8 px-2.5 rounded-lg bg-[#131318]/90 border border-white/25 text-xs text-white"
+                    >
+                      <option value="minimal">Minimal</option>
+                      <option value="subtle">Subtle</option>
+                      <option value="normal">Normal</option>
+                    </select>
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -1380,6 +1896,16 @@ export function HomeDashboard({
                   <ArrowUpRight className="w-4 h-4 text-[#ffb000]" aria-hidden="true" />
                 </button>
               </div>
+
+              <div className="p-4 rounded-2xl bg-black/25 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-white/80">
+                <div>
+                  <div className="font-bold text-white">Tentang Nexora Launcher</div>
+                  <div className="text-[11px] text-white/70 mt-0.5">
+                    Xora UI v2 · Java Native Core Engine · com.nexora.launcher
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] text-[#ffd27a]">{settings.deviceAbi}</span>
+              </div>
             </div>
           )}
         </section>
@@ -1388,10 +1914,8 @@ export function HomeDashboard({
         <XoraSetupOverlay
           visible={!setupHidden}
           initialMcVersion={previewVersion || '1.21.4'}
-          onEnterLauncher={() => setSetupHidden(true)}
-          onStatusChange={(allInstalled) => {
-            if (!allInstalled && !setupHidden) return;
-          }}
+          onEnterLauncher={handleEnterFromSetup}
+          onStatusChange={() => {}}
         />
 
         {/* Add Account Modal */}

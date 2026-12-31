@@ -93,12 +93,16 @@ jobs:
           chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh
 
       - name: Decode optional release keystore
-        if: ${{ env.NEXORA_KEYSTORE_BASE64 != '' }}
         env:
           NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
         run: |
-          echo "$NEXORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nexora-release.jks"
-          echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
+          if [ -n "${NEXORA_KEYSTORE_BASE64:-}" ]; then
+            echo "$NEXORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nexora-release.jks"
+            echo "NEXORA_KEYSTORE_PATH=$RUNNER_TEMP/nexora-release.jks" >> "$GITHUB_ENV"
+            echo "Release keystore loaded from secrets."
+          else
+            echo "WARNING: NEXORA_KEYSTORE_BASE64 is not set; release APK will be unsigned unless signed manually."
+          fi
 
       - name: Build Debug & Release APKs for ${{ matrix.abi }}
         env:
@@ -112,8 +116,8 @@ jobs:
 
       - name: Verify generated APKs, strict ABI isolation, and SHA-256 checksums
         run: |
-          DEBUG_APK="app/build/outputs/apk/debug/xora-launcher-debug-${{ matrix.abi }}.apk"
-          RELEASE_APK="app/build/outputs/apk/release/xora-launcher-release-${{ matrix.abi }}.apk"
+          DEBUG_APK="app/build/outputs/apk/debug/Nexora-debug-${{ matrix.abi }}.apk"
+          RELEASE_APK="app/build/outputs/apk/release/Nexora-${{ matrix.abi }}.apk"
           if [ ! -s "$DEBUG_APK" ]; then
             echo "ERROR: Missing or empty Debug APK: $DEBUG_APK" >&2
             exit 1
@@ -132,7 +136,7 @@ jobs:
       - name: Upload ${{ matrix.abi }} Debug & Release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: xora-launcher-${{ matrix.abi }}
+          name: Nexora-${{ matrix.abi }}
           path: nexora-launcher/release-artifacts/*
           if-no-files-found: error
 
@@ -148,13 +152,13 @@ jobs:
       - name: Download ARMv7 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: xora-launcher-armeabi-v7a
+          name: Nexora-armeabi-v7a
           path: dist-release
 
       - name: Download ARM64 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: xora-launcher-arm64-v8a
+          name: Nexora-arm64-v8a
           path: dist-release
 
       - name: Combine SHA256SUMS.txt

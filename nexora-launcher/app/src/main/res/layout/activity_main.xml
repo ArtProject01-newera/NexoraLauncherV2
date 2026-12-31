@@ -10,7 +10,7 @@
         android:id="@+id/mcStage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_margin="10dp"
+        android:layout_margin="8dp"
         android:background="@drawable/bg_mc_stage"
         android:clipChildren="true"
         android:clipToPadding="true">
@@ -280,6 +280,20 @@
             android:background="@drawable/bg_mc_glass_panel"
             android:visibility="invisible">
 
+            <!-- Animated Panel Title (#ptitle: slides right in set/ver, left in dash) -->
+            <TextView
+                android:id="@+id/tvPanelTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="22dp"
+                android:letterSpacing="0.01"
+                android:text="@string/xora_settings_title"
+                android:textColor="@color/nexora_white"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
             <ScrollView
                 android:id="@+id/panelMenuScroll"
                 android:layout_width="match_parent"
@@ -287,6 +301,7 @@
                 android:fillViewport="true">
 
                 <LinearLayout
+                    android:id="@+id/panelMenuButtons"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
@@ -299,8 +314,10 @@
                         android:id="@+id/tabBtnDashboard"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
                         android:layout_marginBottom="8dp"
+                        android:drawableStart="@drawable/ic_tab_dashboard"
+                        android:drawablePadding="10dp"
                         android:gravity="start|center_vertical"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
@@ -312,8 +329,10 @@
                         android:id="@+id/tabBtnGameOptions"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
                         android:layout_marginBottom="8dp"
+                        android:drawableStart="@drawable/ic_tab_game"
+                        android:drawablePadding="10dp"
                         android:gravity="start|center_vertical"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
@@ -325,8 +344,10 @@
                         android:id="@+id/tabBtnAccounts"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
                         android:layout_marginBottom="8dp"
+                        android:drawableStart="@drawable/ic_tab_account"
+                        android:drawablePadding="10dp"
                         android:gravity="start|center_vertical"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
@@ -338,8 +359,10 @@
                         android:id="@+id/tabBtnContent"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
                         android:layout_marginBottom="8dp"
+                        android:drawableStart="@drawable/ic_tab_mods"
+                        android:drawablePadding="10dp"
                         android:gravity="start|center_vertical"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
@@ -351,7 +374,9 @@
                         android:id="@+id/tabBtnDisplay"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
+                        android:drawableStart="@drawable/ic_tab_display"
+                        android:drawablePadding="10dp"
                         android:gravity="start|center_vertical"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
@@ -454,6 +479,75 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Version Category Filter Chips -->
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnVerFilterRelease"
+                                style="@style/Widget.Nexora.GlassAction"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:layout_marginEnd="6dp"
+                                android:background="@drawable/bg_mc_menu_btn_active"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:text="Release"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnVerFilterSnapshot"
+                                style="@style/Widget.Nexora.GlassAction"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:text="Snapshot"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnVerFilterBeta"
+                                style="@style/Widget.Nexora.GlassAction"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:text="Old Beta"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnVerFilterAlpha"
+                                style="@style/Widget.Nexora.GlassAction"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:layout_marginEnd="6dp"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:text="Old Alpha"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnVerFilterInstalled"
+                                style="@style/Widget.Nexora.GlassAction"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:text="Installed"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+                    </HorizontalScrollView>
+
                     <TextView
                         android:id="@+id/tvVerInstancesHeader"
                         android:layout_width="wrap_content"
@@ -472,6 +566,7 @@
                         android:orientation="vertical" />
 
                     <TextView
+                        android:id="@+id/tvVerCategoryHeader"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="4dp"
@@ -584,14 +679,25 @@
             android:focusable="true"
             android:visibility="gone">
 
-            <LinearLayout
-                android:layout_width="320dp"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:background="@drawable/bg_xora_modal"
-                android:gravity="center_horizontal"
-                android:orientation="vertical"
-                android:padding="20dp">
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="320dp"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:background="@drawable/bg_xora_modal"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:padding="20dp">
 
                 <TextView
                     android:id="@+id/tvModalTitle"
@@ -716,7 +822,9 @@
                     android:text="Batal"
                     android:textSize="12sp"
                     android:textStyle="bold" />
-            </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
+            </ScrollView>
         </FrameLayout>
 
         <!-- 10. Siapkan Xora First-time Setup Overlay -->

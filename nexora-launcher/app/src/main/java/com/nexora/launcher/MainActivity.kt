@@ -4,6 +4,8 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
@@ -12,6 +14,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -90,6 +93,8 @@ class MainActivity : AppCompatActivity() {
     private var installedInstances: List<JavaInstance> = emptyList()
     private var selectedInstance: JavaInstance? = null
     private var mojangReleases: List<MojangReleaseItem> = emptyList()
+    private var activeVersionFilter: String = "release"
+    private var currentLanguage: String = "id"
     private var currentResolutionW: Int = 1280
     private var currentResolutionH: Int = 720
     private var currentRamMb: Int = 2048
@@ -136,6 +141,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
 
@@ -152,6 +158,13 @@ class MainActivity : AppCompatActivity() {
         bindControls(app)
         observeState()
 
+        binding.mcStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val sizeChanged = (right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)
+            if (sizeChanged && (right - left) > 0 && (bottom - top) > 0) {
+                binding.mcStage.post { applyStageLayout(stageState, animate = false) }
+            }
+        }
+
         binding.mcStage.post {
             applyStageLayout(StageState.HOME, animate = false)
             updateCapsuleTexts()
@@ -159,6 +172,23 @@ class MainActivity : AppCompatActivity() {
             updateDashboardMetrics()
             runLoadingSequence(app)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        enableImmersiveFullscreen()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        enableImmersiveFullscreen()
+        binding.mcStage.post { applyStageLayout(stageState, animate = false) }
     }
 
     override fun onDestroy() {
@@ -170,6 +200,9 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
             enableImmersiveFullscreen()
         }
     }
@@ -546,14 +579,106 @@ class MainActivity : AppCompatActivity() {
             .alpha(0f)
             .scaleX(1.04f)
             .scaleY(1.04f)
-            .setDuration(360)
+            .setDuration(if (isReducedMotion()) 0L else 360L)
             .withEndAction {
                 binding.setupOverlay.root.visibility = View.GONE
                 binding.setupOverlay.root.scaleX = 1f
                 binding.setupOverlay.root.scaleY = 1f
                 binding.setupOverlay.root.alpha = 1f
+                playHomeIntroAnimation()
             }
             .start()
+    }
+
+    private fun isReducedMotion(): Boolean {
+        return runCatching {
+            Settings.Global.getFloat(
+                contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
+    private fun playHomeIntroAnimation() {
+        if (isReducedMotion()) return
+        val dp = resources.displayMetrics.density
+        binding.ivBannerArt.scaleX = 1.08f
+        binding.ivBannerArt.scaleY = 1.08f
+        binding.ivBannerArt.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(1100L)
+            .setInterpolator(PathInterpolator(0.2f, 0.7f, 0.2f, 1f))
+            .start()
+
+        val targets = listOf(
+            binding.xoraBrandHeader to 120L,
+            binding.chipAccount to 240L,
+            binding.btnGear to 310L,
+            binding.mcCapsule to 400L,
+            binding.tagXoraVersion to 520L,
+            binding.tagMcVersion to 520L
+        )
+        targets.forEach { (view, delayMs) ->
+            view.alpha = 0f
+            view.translationY = 22f * dp
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(delayMs)
+                .setDuration(680L)
+                .setInterpolator(PathInterpolator(0.16f, 1f, 0.3f, 1f))
+                .start()
+        }
+    }
+
+    private fun animateMenuButtonsStaggered() {
+        if (isReducedMotion()) return
+        val dp = resources.displayMetrics.density
+        val container = binding.panelMenuButtons
+        var idx = 0
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child is Button || child.id == R.id.btnPanelPlay) {
+                child.alpha = 0f
+                child.translationX = 24f * dp
+                child.scaleX = 0.94f
+                child.scaleY = 0.94f
+                child.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(120L + minOf(idx, 6) * 55L)
+                    .setDuration(420L)
+                    .setInterpolator(PathInterpolator(0.2f, 0.9f, 0.25f, 1.15f))
+                    .start()
+                idx++
+            }
+        }
+    }
+
+    private fun animateAccDrawerItems() {
+        if (isReducedMotion()) return
+        val dp = resources.displayMetrics.density
+        val container = when (accSubView) {
+            AccSubView.MENU -> binding.accDrawer.accViewMenu
+            AccSubView.CHAR -> binding.accDrawer.accViewChar
+            AccSubView.TASK -> binding.accDrawer.accTasksContainer
+        }
+        for (i in 0 until minOf(container.childCount, 6)) {
+            val child = container.getChildAt(i)
+            child.alpha = 0f
+            child.translationX = -26f * dp
+            child.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setStartDelay(80L + i * 55L)
+                .setDuration(400L)
+                .setInterpolator(PathInterpolator(0.2f, 0.9f, 0.25f, 1.12f))
+                .start()
+        }
     }
 
     private fun enableImmersiveFullscreen() {
@@ -580,7 +705,13 @@ class MainActivity : AppCompatActivity() {
         binding.welcomeOverlay.cbSkipWelcome.isChecked = !showWelcome
         binding.dashContent.cbShowWelcome.isChecked = showWelcome
         binding.dashContent.cbTouchOverlay.isChecked = prefs.getBoolean(KEY_TOUCH_OVERLAY, true)
+        binding.dashContent.cbFullscreenLaunch.isChecked = prefs.getBoolean(KEY_FULLSCREEN, true)
+        binding.dashContent.etJvmArgs.setText(prefs.getString(KEY_JVM_ARGS, "") ?: "")
+        currentLanguage = prefs.getString(KEY_LANGUAGE, "id") ?: "id"
+        binding.dashContent.btnToggleLanguage.text = if (currentLanguage == "en") "English" else "Indonesia"
         binding.dashContent.tvStatAbi.text = abi
+        binding.dashContent.tvAboutMeta.text =
+            "Xora UI v2 · Engine ${JavaCoreEngine.ENGINE_VERSION} · $abi · com.nexora.launcher"
         binding.welcomeOverlay.tvWelcomeAbiFooter.text = "${abi.uppercase(Locale.US)} · Xora v1.0"
 
         val maxRamMb = if (abi == "armeabi-v7a") 1536 else 8192
@@ -593,6 +724,27 @@ class MainActivity : AppCompatActivity() {
 
         val savedChipName = prefs.getString(KEY_CHIP_USERNAME, "Player") ?: "Player"
         updateChipUsername(savedChipName)
+        refreshStorageSummary()
+    }
+
+    private fun refreshStorageSummary() {
+        val app = application as NexoraApplication
+        lifecycleScope.launch {
+            val (baseBytes, cacheBytes) = withContext(Dispatchers.IO) {
+                Pair(computeDirSize(app.storageManager.baseDir), computeDirSize(app.storageManager.cacheDir))
+            }
+            binding.dashContent.tvStorageSummary.text =
+                "Data: ${formatBytesCompact(baseBytes)} · Cache: ${formatBytesCompact(cacheBytes)}"
+        }
+    }
+
+    private fun computeDirSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        runCatching {
+            dir.walkTopDown().maxDepth(5).filter { it.isFile }.forEach { total += it.length() }
+        }
+        return total
     }
 
     private fun updateChipUsername(name: String) {
@@ -931,6 +1083,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnVerBack.setOnClickListener {
             setStageState(StageState.SET)
         }
+        binding.btnVerFilterRelease.setOnClickListener { switchVersionFilter("release") }
+        binding.btnVerFilterSnapshot.setOnClickListener { switchVersionFilter("snapshot") }
+        binding.btnVerFilterBeta.setOnClickListener { switchVersionFilter("old_beta") }
+        binding.btnVerFilterAlpha.setOnClickListener { switchVersionFilter("old_alpha") }
+        binding.btnVerFilterInstalled.setOnClickListener { switchVersionFilter("installed") }
 
         // Menu Tabs
         binding.tabBtnDashboard.setOnClickListener { selectDashTab(DashTab.DASHBOARD) }
@@ -1037,6 +1194,52 @@ class MainActivity : AppCompatActivity() {
             binding.welcomeOverlay.root.visibility = View.VISIBLE
             binding.welcomeOverlay.root.animate().alpha(1f).setDuration(220).start()
         }
+        binding.dashContent.cbFullscreenLaunch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(KEY_FULLSCREEN, isChecked).apply()
+            runCatching {
+                JavaCoreEngine.updateConfig(JSONObject().put("fullscreenOnLaunch", isChecked).toString())
+            }
+            showToast(if (isChecked) "Layar penuh otomatis aktif" else "Layar penuh otomatis dimatikan")
+        }
+        binding.dashContent.btnSaveJvmArgs.setOnClickListener {
+            val args = binding.dashContent.etJvmArgs.text?.toString()?.trim().orEmpty()
+            prefs.edit().putString(KEY_JVM_ARGS, args).apply()
+            runCatching {
+                JavaCoreEngine.updateConfig(JSONObject().put("extraJvmArgs", args).toString())
+            }
+            showToast("Argumen JVM disimpan")
+        }
+        binding.dashContent.btnToggleLanguage.setOnClickListener {
+            currentLanguage = if (currentLanguage == "id") "en" else "id"
+            prefs.edit().putString(KEY_LANGUAGE, currentLanguage).apply()
+            binding.dashContent.btnToggleLanguage.text = if (currentLanguage == "en") "English" else "Indonesia"
+            runCatching {
+                JavaCoreEngine.updateConfig(JSONObject().put("language", currentLanguage).toString())
+            }
+            showToast(if (currentLanguage == "en") "Language set to English" else "Bahasa diatur ke Indonesia")
+        }
+        binding.dashContent.btnClearCache.setOnClickListener {
+            lifecycleScope.launch {
+                val clearedBytes = withContext(Dispatchers.IO) {
+                    val dir = app.storageManager.cacheDir
+                    val before = computeDirSize(dir)
+                    runCatching {
+                        dir.listFiles()?.forEach { child ->
+                            if (child.isDirectory) child.deleteRecursively() else child.delete()
+                        }
+                    }
+                    before
+                }
+                refreshStorageSummary()
+                showToast("Cache dibersihkan (${formatBytesCompact(clearedBytes)})")
+            }
+        }
+        binding.dashContent.btnOpenSetupCheck.setOnClickListener {
+            binding.setupOverlay.root.alpha = 0f
+            binding.setupOverlay.root.visibility = View.VISIBLE
+            binding.setupOverlay.root.animate().alpha(1f).setDuration(if (isReducedMotion()) 0L else 220L).start()
+            refreshRealSetup(forceRefresh = true)
+        }
         binding.dashContent.btnOpenWorkbench.setOnClickListener {
             openWorkbench("Engine Workbench")
         }
@@ -1098,6 +1301,7 @@ class MainActivity : AppCompatActivity() {
         binding.accDrawer.accViewMenu.visibility = if (next == AccSubView.MENU) View.VISIBLE else View.GONE
         binding.accDrawer.accViewChar.visibility = if (next == AccSubView.CHAR) View.VISIBLE else View.GONE
         binding.accDrawer.accViewTask.visibility = if (next == AccSubView.TASK) View.VISIBLE else View.GONE
+        animateAccDrawerItems()
     }
 
     private fun refreshDrawerTasks() {
@@ -1119,25 +1323,61 @@ class MainActivity : AppCompatActivity() {
 
         for (i in 0 until minOf(queue.length(), 10)) {
             val obj = queue.optJSONObject(i) ?: continue
+            val taskId = obj.optString("id")
             val label = obj.optString("label", obj.optString("fileName", "Tugas unduhan"))
             val pct = obj.optInt("progress", 0).coerceIn(0, 100)
             val status = obj.optString("status", "queued")
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.bg_xora_part)
-                setPadding((12f * dp).toInt(), (10f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt())
+                setPadding((12f * dp).toInt(), (10f * dp).toInt(), (10f * dp).toInt(), (10f * dp).toInt())
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = (8f * dp).toInt() }
             }
-            row.addView(TextView(this).apply {
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(TextView(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
+            topRow.addView(TextView(this).apply {
+                text = "×"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                gravity = Gravity.CENTER
+                contentDescription = "Hapus dari daftar"
+                setBackgroundResource(R.drawable.bg_xora_close_x)
+                layoutParams = LinearLayout.LayoutParams((24f * dp).toInt(), (24f * dp).toInt())
+                setOnClickListener {
+                    if (taskId.isNotBlank()) {
+                        runCatching { JavaCoreEngine.setDownloadStatus(taskId, "cancelled") }
+                    }
+                    row.animate()
+                        .alpha(0f)
+                        .translationX(-40f * dp)
+                        .setDuration(if (isReducedMotion()) 0L else 220L)
+                        .withEndAction {
+                            container.removeView(row)
+                            if (container.childCount == 0) {
+                                container.addView(TextView(this@MainActivity).apply {
+                                    text = "Tidak ada tugas."
+                                    setTextColor(Color.parseColor("#D4D4DC"))
+                                    textSize = 12f
+                                })
+                            }
+                        }
+                        .start()
+                }
+            })
+            row.addView(topRow)
             row.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 100
                 progress = pct
@@ -1151,7 +1391,12 @@ class MainActivity : AppCompatActivity() {
                 }
             })
             row.addView(TextView(this).apply {
-                text = if (status == "completed") "Unduhan selesai" else "Mengunduh $pct%"
+                text = when (status) {
+                    "completed" -> "Unduhan selesai"
+                    "cancelled" -> "Dibatalkan"
+                    "failed" -> "Gagal"
+                    else -> "Mengunduh $pct%"
+                }
                 setTextColor(Color.parseColor("#E4E4EA"))
                 textSize = 10.5f
             })
@@ -1263,48 +1508,68 @@ class MainActivity : AppCompatActivity() {
         val stageH = binding.mcStage.height.toFloat()
         if (stageW <= 0f || stageH <= 0f) return
         val dp = resources.displayMetrics.density
-        val pad = 16f * dp
-        val gearSize = 50f * dp
+        val isCompactH = stageH < 410f * dp
+        val pad = (if (isCompactH) 10f else 16f) * dp
+        val gearSize = (if (isCompactH) 44f else 50f) * dp
+        val heroRatio = if (stageW < 760f * dp) 0.58f else 0.635f
+        val dashSidebarW = (stageW * 0.25f).coerceIn(176f * dp, 232f * dp)
+        val drawerW = (stageW * 0.42f).coerceIn(220f * dp, 290f * dp)
 
         val isSetOrVer = state == StageState.SET || state == StageState.VER
         val isHome = state == StageState.HOME
         val isAcc = state == StageState.ACC
 
+        val heroW = (stageW * heroRatio - pad * 1.5f).coerceAtLeast(180f * dp)
+        val panelSetW = (stageW - (stageW * heroRatio + pad * 0.5f) - pad).coerceAtLeast(180f * dp)
+
         val bannerTarget = when (state) {
-            StageState.HOME, StageState.ACC -> RectSpec(0f, 0f, stageW, stageH, 1f, 28f * dp)
-            StageState.SET, StageState.VER -> RectSpec(pad, pad, stageW * 0.635f - pad * 1.5f, stageH - pad * 2f, 1f, 22f * dp)
-            StageState.DASH -> RectSpec(0f, 0f, stageW, stageH, 0f, 28f * dp)
+            StageState.HOME, StageState.ACC -> RectSpec(0f, 0f, stageW, stageH, 1f, 24f * dp)
+            StageState.SET, StageState.VER -> RectSpec(pad, pad, heroW, stageH - pad * 2f, 1f, 20f * dp)
+            StageState.DASH -> RectSpec(0f, 0f, stageW, stageH, 0f, 24f * dp)
         }
 
-        val capWHome = 232f * dp
-        val capHHome = 60f * dp
+        val capWHome = (232f * dp).coerceAtMost(stageW - pad * 2f)
+        val capHHome = (if (isCompactH) 52f else 60f) * dp
+        val capHSet = (if (isCompactH) 60f else 72f) * dp
         val capTarget = when (state) {
-            StageState.HOME, StageState.ACC -> RectSpec((stageW - capWHome) * 0.5f, stageH - 86f * dp, capWHome, capHHome, 1f)
-            StageState.SET, StageState.VER -> RectSpec(pad + 16f * dp, stageH - 96f * dp, (stageW * 0.635f - pad * 1.5f) - 32f * dp, 72f * dp, 1f)
-            StageState.DASH -> RectSpec(pad + 16f * dp, stageH - 76f * dp, 240f * dp, 64f * dp, 0f)
+            StageState.HOME, StageState.ACC -> RectSpec((stageW - capWHome) * 0.5f, stageH - capHHome - (if (isCompactH) 18f else 26f) * dp, capWHome, capHHome, 1f)
+            StageState.SET, StageState.VER -> RectSpec(pad + 12f * dp, stageH - capHSet - (if (isCompactH) 18f else 24f) * dp, (heroW - 24f * dp).coerceAtLeast(160f * dp), capHSet, 1f)
+            StageState.DASH -> RectSpec(pad + 12f * dp, stageH - 70f * dp, capWHome, capHHome, 0f)
         }
 
         val panelTarget = when (state) {
             StageState.HOME, StageState.ACC -> RectSpec(stageW - gearSize - pad, pad, gearSize, gearSize, 0f)
-            StageState.SET, StageState.VER -> RectSpec(stageW * 0.635f + pad * 0.5f, pad, stageW * 0.365f - pad * 1.5f, stageH - pad * 2f, 1f)
-            StageState.DASH -> RectSpec(pad, pad, 212f * dp, stageH - pad * 2f, 1f)
+            StageState.SET, StageState.VER -> RectSpec(stageW * heroRatio + pad * 0.5f, pad, panelSetW, stageH - pad * 2f, 1f)
+            StageState.DASH -> RectSpec(pad, pad, dashSidebarW, stageH - pad * 2f, 1f)
         }
 
         val gearTarget = when (state) {
             StageState.HOME, StageState.ACC -> RectSpec(stageW - gearSize - pad, pad, gearSize, gearSize, 1f, gearRotation = 0f)
-            StageState.SET, StageState.VER -> RectSpec(stageW - gearSize - pad - 10f * dp, pad + 8f * dp, gearSize, gearSize, 1f, gearRotation = 720f)
-            StageState.DASH -> RectSpec(pad + 212f * dp - gearSize - 10f * dp, pad + 8f * dp, gearSize, gearSize, 1f, gearRotation = 1080f)
+            StageState.SET, StageState.VER -> RectSpec(stageW - gearSize - pad - 8f * dp, pad + 6f * dp, gearSize, gearSize, 1f, gearRotation = 720f)
+            StageState.DASH -> RectSpec(pad + 10f * dp, pad + 6f * dp, gearSize, gearSize, 1f, gearRotation = 1080f)
         }
 
-        val dashLeft = pad + 212f * dp + 12f * dp
+        // Animated panel title (#ptitle): left-aligned in SET/VER, slides next to left gear in DASH
+        val titleTargetX = when (state) {
+            StageState.DASH -> gearSize + 16f * dp
+            else -> 16f * dp
+        }
+        binding.tvPanelTitle.animate()
+            .translationX(titleTargetX - 20f * dp)
+            .alpha(if (isHome || isAcc) 0f else 1f)
+            .setDuration(if (animate && !isReducedMotion()) 420L else 0L)
+            .setInterpolator(morphInterpolator)
+            .start()
+
+        val dashLeft = pad + dashSidebarW + 10f * dp
         val dashTarget = when (state) {
-            StageState.DASH -> RectSpec(dashLeft, pad, stageW - dashLeft - pad, stageH - pad * 2f, 1f, dashTx = 0f)
-            else -> RectSpec(dashLeft, pad, stageW - dashLeft - pad, stageH - pad * 2f, 0f, dashTx = 56f * dp)
+            StageState.DASH -> RectSpec(dashLeft, pad, (stageW - dashLeft - pad).coerceAtLeast(200f * dp), stageH - pad * 2f, 1f, dashTx = 0f)
+            else -> RectSpec(dashLeft, pad, (stageW - dashLeft - pad).coerceAtLeast(200f * dp), stageH - pad * 2f, 0f, dashTx = 56f * dp)
         }
 
         val dlBarTarget = RectSpec(
             left = capTarget.left + 12f * dp,
-            top = capTarget.top + capTarget.height + 6f * dp,
+            top = (capTarget.top + capTarget.height + 4f * dp).coerceAtMost(stageH - 22f * dp),
             width = (capTarget.width - 24f * dp).coerceAtLeast(120f * dp),
             height = 20f * dp,
             alpha = 0f
@@ -1312,31 +1577,37 @@ class MainActivity : AppCompatActivity() {
 
         // Toggle capsule internal layout
         binding.mcCapsuleInfo.visibility = if (isSetOrVer) View.VISIBLE else View.GONE
-        binding.mcCapsuleDlBox.visibility = if (isSetOrVer) View.VISIBLE else View.GONE
+        binding.mcCapsuleDlBox.visibility = if (isSetOrVer && stageW >= 680f * dp) View.VISIBLE else View.GONE
         binding.mcCapsule.setBackgroundResource(
             if (isSetOrVer) R.drawable.bg_mc_glass_capsule_expanded else R.drawable.bg_mc_glass_capsule
         )
         binding.tvPlayBtnLabel.visibility = if (isSetOrVer) View.GONE else View.VISIBLE
         val playLp = binding.btnPlayCapsule.layoutParams as LinearLayout.LayoutParams
-        playLp.width = if (isSetOrVer) (56f * dp).toInt() else (216f * dp).toInt()
-        playLp.height = if (isSetOrVer) (56f * dp).toInt() else (48f * dp).toInt()
+        val playBtnCircle = (if (isCompactH) 46f else 56f) * dp
+        playLp.width = if (isSetOrVer) playBtnCircle.toInt() else (capWHome - 16f * dp).toInt()
+        playLp.height = if (isSetOrVer) playBtnCircle.toInt() else (capHHome - 12f * dp).toInt()
         binding.btnPlayCapsule.layoutParams = playLp
 
         // Show/hide home tags & account chip
         val showTags = isHome || isAcc
         val showChip = isHome || isAcc
-        binding.tagXoraVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(240).start()
-        binding.tagMcVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(240).start()
-        binding.chipAccount.animate().alpha(if (showChip) 1f else 0f).setDuration(240).start()
+        val quickDur = if (animate && !isReducedMotion()) 240L else 0L
+        binding.tagXoraVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(quickDur).start()
+        binding.tagMcVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(quickDur).start()
+        binding.chipAccount.animate().alpha(if (showChip) 1f else 0f).setDuration(quickDur).start()
         binding.chipAccount.isClickable = showChip
 
-        // Slide-in account drawer
+        // Slide-in account drawer sized responsively for Landscape phones & tablets
         val drawerLp = binding.accDrawer.root.layoutParams as FrameLayout.LayoutParams
-        val targetDrawerLeft = if (isAcc) (8f * dp).toInt() else (-300f * dp).toInt()
-        if (isAcc) binding.accDrawer.root.visibility = View.VISIBLE
+        drawerLp.width = drawerW.toInt()
+        val targetDrawerLeft = if (isAcc) (8f * dp).toInt() else -(drawerW + 24f * dp).toInt()
+        if (isAcc) {
+            binding.accDrawer.root.visibility = View.VISIBLE
+            animateAccDrawerItems()
+        }
         val startDrawerLeft = drawerLp.leftMargin
         ValueAnimator.ofInt(startDrawerLeft, targetDrawerLeft).apply {
-            duration = if (animate) 420L else 0L
+            duration = if (animate && !isReducedMotion()) 420L else 0L
             interpolator = morphInterpolator
             addUpdateListener { anim ->
                 drawerLp.leftMargin = anim.animatedValue as Int
@@ -1353,7 +1624,7 @@ class MainActivity : AppCompatActivity() {
         binding.mcPanel.visibility = View.VISIBLE
         binding.mcDashWorkspace.visibility = View.VISIBLE
 
-        if (!animate) {
+        if (!animate || isReducedMotion()) {
             setFrameSpec(binding.mcBanner, bannerTarget)
             bannerCornerRadiusPx = bannerTarget.radiusPx
             binding.mcBanner.invalidateOutline()
@@ -1367,6 +1638,10 @@ class MainActivity : AppCompatActivity() {
             binding.mcPanel.visibility = if (isHome || isAcc) View.INVISIBLE else View.VISIBLE
             binding.mcDashWorkspace.visibility = if (state == StageState.DASH) View.VISIBLE else View.INVISIBLE
             return
+        }
+
+        if (isSetOrVer || state == StageState.DASH) {
+            animateMenuButtonsStaggered()
         }
 
         val bannerStart = readFrameSpec(binding.mcBanner, bannerCornerRadiusPx)
@@ -1493,19 +1768,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadMojangReleasesInBackground() {
+    private fun switchVersionFilter(filter: String) {
+        activeVersionFilter = filter
+        val buttons = listOf(
+            binding.btnVerFilterRelease to "release",
+            binding.btnVerFilterSnapshot to "snapshot",
+            binding.btnVerFilterBeta to "old_beta",
+            binding.btnVerFilterAlpha to "old_alpha",
+            binding.btnVerFilterInstalled to "installed"
+        )
+        buttons.forEach { (btn, key) ->
+            btn.setBackgroundResource(if (key == filter) R.drawable.bg_mc_menu_btn_active else R.drawable.bg_mc_menu_btn)
+        }
+        binding.tvVerCategoryHeader.text = when (filter) {
+            "snapshot" -> "Versi Resmi Mojang (Snapshot)"
+            "old_beta" -> "Versi Resmi Mojang (Old Beta)"
+            "old_alpha" -> "Versi Resmi Mojang (Old Alpha)"
+            "installed" -> "Hanya Instance Terpasang"
+            else -> "Versi Resmi Mojang (Release)"
+        }
+        if (filter == "installed") {
+            populateVersionPicker()
+        } else {
+            loadMojangReleasesInBackground(filter)
+        }
+    }
+
+    private fun loadMojangReleasesInBackground(filter: String = activeVersionFilter) {
+        val targetFilter = if (filter == "installed") "release" else filter
         lifecycleScope.launch {
             val releases = withContext(Dispatchers.IO) {
                 runCatching {
-                    val raw = JavaCoreEngine.fetchVersionManifest(false, "release")
+                    val raw = JavaCoreEngine.fetchVersionManifest(false, targetFilter)
                     val arr = JSONObject(raw).optJSONArray("versions") ?: JSONArray()
-                    (0 until minOf(arr.length(), 20)).map { i ->
+                    (0 until minOf(arr.length(), 30)).map { i ->
                         val o = arr.getJSONObject(i)
                         MojangReleaseItem(o.optString("id"), o.optString("releaseTime"))
                     }
                 }.getOrDefault(emptyList())
             }
-            if (releases.isNotEmpty()) {
+            if (activeVersionFilter == filter) {
                 mojangReleases = releases
                 if (stageState == StageState.VER) populateVersionPicker()
             }
@@ -1533,20 +1835,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.verReleasesList.removeAllViews()
-        val list = if (mojangReleases.isNotEmpty()) mojangReleases else listOf(
-            MojangReleaseItem("1.21.4", "2024"),
-            MojangReleaseItem("1.21.1", "2024"),
-            MojangReleaseItem("1.20.6", "2024"),
-            MojangReleaseItem("1.20.1", "2023"),
-            MojangReleaseItem("1.19.4", "2023"),
-            MojangReleaseItem("1.18.2", "2022"),
-            MojangReleaseItem("1.17.1", "2021"),
-            MojangReleaseItem("1.16.5", "2021"),
-            MojangReleaseItem("1.12.2", "2017"),
-            MojangReleaseItem("1.8.9", "2015"),
-            MojangReleaseItem("1.7.10", "2014")
-        )
-        list.forEach { rel ->
+        if (activeVersionFilter == "installed") {
+            if (installedInstances.isEmpty()) {
+                binding.verReleasesList.addView(TextView(this).apply {
+                    text = "Belum ada versi terpasang. Pilih tab Release untuk mengunduh."
+                    setTextColor(Color.parseColor("#D4D4DC"))
+                    textSize = 11.5f
+                    setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
+                })
+            }
+            return
+        }
+
+        if (mojangReleases.isEmpty()) {
+            binding.verReleasesList.addView(TextView(this).apply {
+                text = "Memuat manifest resmi Mojang…"
+                setTextColor(Color.parseColor("#D4D4DC"))
+                textSize = 11.5f
+                setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
+            })
+            return
+        }
+
+        mojangReleases.forEach { rel ->
             val installed = installedInstances.any { it.versionId == rel.id }
             val active = selectedVersionId == rel.id
             val badge = if (installed) "Installed" else rel.releaseTime.take(4)
@@ -1637,62 +1948,147 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun readPlaySessions(): JSONArray {
+        val raw = prefs.getString(KEY_SESSIONS_JSON, "[]") ?: "[]"
+        return runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
+    }
+
     private fun recordPlaySession(versionId: String) {
-        val count = prefs.getInt(KEY_SESSION_COUNT, 0) + 1
-        val minutes = prefs.getInt(KEY_SESSION_MINUTES, 0) + 5
+        val existing = readPlaySessions()
+        val entry = JSONObject()
+            .put("versionId", versionId)
+            .put("startedAt", System.currentTimeMillis())
+            .put("durationMin", 1)
+        val updated = JSONArray()
+        updated.put(entry)
+        for (i in 0 until minOf(existing.length(), 199)) {
+            updated.put(existing.getJSONObject(i))
+        }
         prefs.edit()
-            .putInt(KEY_SESSION_COUNT, count)
-            .putInt(KEY_SESSION_MINUTES, minutes)
+            .putString(KEY_SESSIONS_JSON, updated.toString())
+            .putInt(KEY_SESSION_COUNT, updated.length())
             .putString(KEY_LAST_VERSION, versionId)
             .apply()
     }
 
+    private fun formatMinutesLabel(minutes: Int): String {
+        if (minutes <= 0) return "0 mnt"
+        val hrs = minutes / 60
+        val rem = minutes % 60
+        return when {
+            hrs == 0 -> "$rem mnt"
+            rem == 0 -> "$hrs jam"
+            else -> "$hrs jam $rem mnt"
+        }
+    }
+
     private fun updateDashboardMetrics() {
-        val sessions = prefs.getInt(KEY_SESSION_COUNT, 0)
-        val minutes = prefs.getInt(KEY_SESSION_MINUTES, 0)
+        val sessionsArr = readPlaySessions()
         val dlCount = runCatching {
             JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue")?.length() ?: 0
         }.getOrDefault(0)
 
-        binding.dashContent.tvTodayCount.text = "$sessions aktivitas tercatat"
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val monthFmt = SimpleDateFormat("yyyy-MM", Locale.US)
+        val now = Calendar.getInstance()
+        val todayKey = dateFmt.format(now.time)
+        val monthKey = monthFmt.format(now.time)
+
+        var todayMinutes = 0
+        var todaySessions = 0
+        var monthMinutes = 0
+        var monthSessions = 0
+        var longestMinutes = 0
+        val activeDayKeys = mutableSetOf<String>()
+        val hourBuckets = IntArray(5)
+        val dailyCounts = mutableMapOf<String, Int>()
+        val versionCounts = mutableMapOf<String, Int>()
+
+        for (i in 0 until sessionsArr.length()) {
+            val s = sessionsArr.optJSONObject(i) ?: continue
+            val ts = s.optLong("startedAt", 0L)
+            val dur = s.optInt("durationMin", 0).coerceAtLeast(0)
+            val ver = s.optString("versionId", "")
+            if (ts <= 0L) continue
+            val cal = Calendar.getInstance().apply { timeInMillis = ts }
+            val dk = dateFmt.format(cal.time)
+            val mk = monthFmt.format(cal.time)
+            dailyCounts[dk] = (dailyCounts[dk] ?: 0) + 1
+            if (ver.isNotBlank()) {
+                versionCounts[ver] = (versionCounts[ver] ?: 0) + 1
+            }
+            if (dk == todayKey) {
+                todaySessions++
+                todayMinutes += dur
+                val bucketIdx = ((cal.get(Calendar.HOUR_OF_DAY) / 24.0) * 5).toInt().coerceIn(0, 4)
+                hourBuckets[bucketIdx]++
+            }
+            if (mk == monthKey) {
+                monthSessions++
+                monthMinutes += dur
+                activeDayKeys.add(dk)
+                if (dur > longestMinutes) longestMinutes = dur
+            }
+        }
+
+        binding.dashContent.tvTodayCount.text = "$todaySessions aktivitas tercatat"
         binding.dashContent.tvTodayFooter.text =
-            if (minutes > 0) "$minutes mnt dimainkan · Ketuk Play untuk bermain"
+            if (todayMinutes > 0) "${formatMinutesLabel(todayMinutes)} dimainkan · Ketuk Play untuk mulai"
             else "Belum ada sesi hari ini · Tekan Play untuk mulai"
-        binding.dashContent.tvStatTotalTime.text = "$minutes mnt"
-        binding.dashContent.tvStatSessions.text = sessions.toString()
+        binding.dashContent.tvStatTotalTime.text = formatMinutesLabel(monthMinutes)
+        binding.dashContent.tvStatSessions.text = monthSessions.toString()
+        binding.dashContent.tvStatActiveDays.text = activeDayKeys.size.toString()
+        binding.dashContent.tvStatLongestSession.text = formatMinutesLabel(longestMinutes)
         binding.dashContent.tvStatAbi.text = JavaCoreEngine.targetAbi()
-        binding.dashContent.tvStatInstancesDownloads.text = "${installedInstances.size} · $dlCount"
+        binding.dashContent.tvStatInstancesDownloads.text = "${installedInstances.size} inst · $dlCount dl"
         binding.dashContent.tvCardDownloadsDesc.text = "$dlCount tugas dalam antrean HTTPS"
 
         val dayFormat = SimpleDateFormat("EEE", Locale("id", "ID"))
-        val cal = Calendar.getInstance()
         val dayLabels = Array(7) { "" }
-        val dayValues = FloatArray(7) { 0.14f }
+        val rawCounts = IntArray(7)
+        val calCursor = Calendar.getInstance()
         for (i in 6 downTo 0) {
-            dayLabels[i] = dayFormat.format(cal.time).take(3)
-            dayValues[i] = if (i == 6 && sessions > 0) (0.35f + minOf(sessions, 5) * 0.12f) else 0.12f + ((i % 3) * 0.09f)
-            cal.add(Calendar.DAY_OF_YEAR, -1)
+            dayLabels[i] = dayFormat.format(calCursor.time).take(3)
+            rawCounts[i] = dailyCounts[dateFmt.format(calCursor.time)] ?: 0
+            calCursor.add(Calendar.DAY_OF_YEAR, -1)
         }
-        binding.dashContent.chartWeeklyLine.setData(dayValues, dayLabels)
+        val maxDay = (rawCounts.maxOrNull() ?: 0).coerceAtLeast(1)
+        val dayValues = FloatArray(7) { idx -> rawCounts[idx].toFloat() / maxDay.toFloat() }
+        val shouldAnimate = stageState == StageState.DASH && activeTab == DashTab.DASHBOARD
+        binding.dashContent.chartWeeklyLine.setData(dayValues, dayLabels, animate = shouldAnimate)
 
-        val buckets = floatArrayOf(0.16f, 0.24f, if (sessions > 0) 0.78f else 0.18f, if (dlCount > 0) 0.54f else 0.16f, 0.22f)
-        binding.dashContent.chartTodayBars.setData(buckets, arrayOf("00-05", "05-10", "10-14", "14-19", "19-24"))
+        val maxBucket = (hourBuckets.maxOrNull() ?: 0).coerceAtLeast(1)
+        val buckets = FloatArray(5) { idx -> hourBuckets[idx].toFloat() / maxBucket.toFloat() }
+        binding.dashContent.chartTodayBars.setData(
+            buckets,
+            arrayOf("00-05", "05-10", "10-14", "14-19", "19-24"),
+            animate = shouldAnimate
+        )
 
         val dp = resources.displayMetrics.density
         binding.dashContent.dashMostPlayedContainer.removeAllViews()
-        if (installedInstances.isEmpty()) {
+        val combinedVersions = linkedMapOf<String, Int>()
+        installedInstances.forEach { inst -> combinedVersions[inst.versionId] = versionCounts[inst.versionId] ?: 0 }
+        versionCounts.forEach { (ver, count) ->
+            if (!combinedVersions.containsKey(ver)) combinedVersions[ver] = count
+        }
+        val sortedTop = combinedVersions.entries.sortedByDescending { it.value }.take(4)
+        if (sortedTop.isEmpty()) {
             binding.dashContent.dashMostPlayedContainer.addView(TextView(this).apply {
-                text = "Belum ada instance Minecraft terpasang.\nKetuk '+ Install' untuk memilih versi."
+                text = "Belum ada riwayat permainan atau instance terpasang.\nKetuk '+ Install' untuk memilih versi."
                 setTextColor(Color.parseColor("#E4E4EA"))
                 textSize = 11.5f
                 setPadding(0, (6f * dp).toInt(), 0, (6f * dp).toInt())
             })
         } else {
-            installedInstances.take(4).forEach { inst ->
+            sortedTop.forEach { (ver, count) ->
+                val inst = installedInstances.firstOrNull { it.versionId == ver }
+                val badge = if (count > 0) "$count sesi" else "Terpasang"
                 binding.dashContent.dashMostPlayedContainer.addView(
-                    createPickerRow(inst.versionId, inst.modLoader, selectedInstance?.id == inst.id, dp) {
+                    createPickerRow("Minecraft $ver", badge, selectedVersionId == ver, dp) {
                         selectedInstance = inst
-                        selectedVersionId = inst.versionId
+                        selectedVersionId = ver
+                        prefs.edit().putString(KEY_SELECTED_VERSION, ver).apply()
                         updateCapsuleTexts()
                         setStageState(StageState.SET)
                     }
@@ -1772,5 +2168,9 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_SESSION_COUNT = "play_session_count"
         private const val KEY_SESSION_MINUTES = "play_session_minutes"
         private const val KEY_LAST_VERSION = "last_played_version"
+        private const val KEY_SESSIONS_JSON = "play_sessions_json_v1"
+        private const val KEY_FULLSCREEN = "fullscreen_on_launch"
+        private const val KEY_JVM_ARGS = "extra_jvm_args"
+        private const val KEY_LANGUAGE = "ui_language"
     }
 }

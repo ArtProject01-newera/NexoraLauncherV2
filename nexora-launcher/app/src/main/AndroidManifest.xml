@@ -47,7 +47,8 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="false"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:theme="@style/Theme.NexoraLauncher.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -63,7 +64,8 @@
             android:launchMode="singleTop"
             android:process=":game"
             android:resizeableActivity="false"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:theme="@style/Theme.NexoraLauncher.Fullscreen" />
 
         <service

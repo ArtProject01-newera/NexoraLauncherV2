@@ -11,7 +11,11 @@
     native <methods>;
 }
 
-# Preserve classes invoked from JNI callbacks, input hooks, and managers
+# Preserve classes invoked from JNI callbacks, input hooks, and all full-feature managers
+-keep class com.nexora.launcher.NexoraApplication { *; }
+-keep class com.nexora.launcher.MainActivity { *; }
+-keep class com.nexora.launcher.GameActivity { *; }
+-keep class com.nexora.launcher.javaengine.** { *; }
 -keep class com.nexora.launcher.input.** { *; }
 -keep class com.nexora.launcher.launch.** { *; }
 -keep class com.nexora.launcher.account.** { *; }
@@ -22,6 +26,15 @@
 -keep class com.nexora.launcher.packs.** { *; }
 -keep class com.nexora.launcher.modpacks.** { *; }
 -keep class com.nexora.launcher.storage.** { *; }
+-keep class com.nexora.launcher.ui.** { *; }
+
+# Keep archive extraction dependencies used by First Download and Modpack Manager
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.tukaani.xz.**
+-dontwarn javax.management.**
+-dontwarn java.lang.management.**
 
 # Keep kotlinx.serialization serializers & metadata
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod

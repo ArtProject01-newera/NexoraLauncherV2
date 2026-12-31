@@ -70,7 +70,11 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter(com.android.build.OutputFile.ABI)
             if (abiFilter != null) {
-                output.outputFileName = "xora-launcher-${variant.buildType.name}-${abiFilter}.apk"
+                output.outputFileName = if (variant.buildType.name == "release") {
+                    "Nexora-${abiFilter}.apk"
+                } else {
+                    "Nexora-${variant.buildType.name}-${abiFilter}.apk"
+                }
             }
         }
     }
@@ -99,13 +103,17 @@ android {
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
             buildConfigField("boolean", "NEXORA_DEBUG", "true")
+            buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
+            buildConfigField("boolean", "NEXORA_FIRST_DOWNLOAD_ONLY", "true")
             buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
         }
         release {
             isDebuggable = false
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             buildConfigField("boolean", "NEXORA_DEBUG", "false")
+            buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
+            buildConfigField("boolean", "NEXORA_FIRST_DOWNLOAD_ONLY", "true")
             buildConfigField("int", "NEXORA_BUILD_NUMBER", "100")
             signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
