@@ -55,7 +55,7 @@ jobs:
           packages: |
             platform-tools
 
-      - name: Configure Android SDK env, accept licenses, and install packages
+      - name: Configure Android SDK env, accept licenses, and install stable packages
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_DIR" ]; then
@@ -64,16 +64,24 @@ jobs:
           fi
           echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "sdk.dir=${SDK_DIR}" > local.properties
           export ANDROID_HOME="$SDK_DIR"
           export ANDROID_SDK_ROOT="$SDK_DIR"
 
           SDKMANAGER="$(command -v sdkmanager || true)"
-          if [ -z "$SDKMANAGER" ]; then
+          if [ -z "$SDKMANAGER" ] && [ -x "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" ]; then
             SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
           fi
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found in PATH or ${SDK_DIR}/cmdline-tools/latest/bin" >&2
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found in PATH or ${SDK_DIR}/cmdline-tools" >&2
             exit 1
+          fi
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          if [ -d "${SDK_DIR}/platform-tools" ]; then
+            echo "${SDK_DIR}/platform-tools" >> "$GITHUB_PATH"
           fi
 
           { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null
@@ -90,13 +98,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+          cache-read-only: ${{ matrix.abi != 'arm64-v8a' }}
+          gradle-home-cache-cleanup: true
 
       - name: Ensure executable Gradle Wrapper and scripts
         run: |
-          if [ ! -f ./gradlew ]; then
+          if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
           chmod +x ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py
+          ./gradlew --version --no-daemon
 
       - name: Decode and validate optional release keystore from GitHub Secrets
         env:
@@ -152,7 +163,7 @@ jobs:
               echo "ERROR: require_signed_release=true but NEXORA_KEYSTORE_BASE64 secret is missing." >&2
               exit 1
             fi
-            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be UNSIGNED and NOT ready for installation."
+            echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be signed with the debug keystore fallback for testing."
           fi
 
       - name: Bundle offline core pack (Java 8/17/21/25, LWJGL, JNA, authlib, launcher-core) for ${{ matrix.abi }}
@@ -180,7 +191,7 @@ jobs:
             echo "::warning::NEXORA_KEYSTORE_BASE64 not configured; signing release APK for ${{ matrix.abi }} with debug keystore so it can be installed for testing."
           fi
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
-          ./gradlew :app:assembleDebug :app:assembleRelease \
+          ./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin :app:assembleDebug :app:assembleRelease \
             -PnexoraTargetAbis=${{ matrix.abi }} \
             -PnexoraRequireSignedRelease="${REQ_SIGNED_FLAG}" \
             -PnexoraSignReleaseWithDebugKey="${SIGN_RELEASE_DEBUG_FLAG}" \

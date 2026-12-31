@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
@@ -172,9 +173,9 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) {
             val app = application as NexoraApplication
             lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val result: Pair<Bitmap?, String?> = withContext(Dispatchers.IO) {
+                    runCatching<Pair<Bitmap?, String?>> {
+                        val bytes = contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
                             ?: return@runCatching Pair<Bitmap?, String?>(null, "File skin tidak bisa dibaca, pilih PNG lain")
                         val opts = BitmapFactory.Options().apply {
                             inScaled = false
@@ -186,12 +187,12 @@ class MainActivity : AppCompatActivity() {
                         if (!validRatio) {
                             return@runCatching Pair<Bitmap?, String?>(null, "Ukuran PNG tidak sesuai (gunakan 64×64 atau 64×32)")
                         }
-                        val outFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+                        val outFile = File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
                         outFile.parentFile?.mkdirs()
                         outFile.writeBytes(bytes)
-                        Pair(bmp, null)
+                        Pair<Bitmap?, String?>(bmp, null)
                     }.getOrElse {
-                        Pair(null, "File skin tidak bisa dibaca, pilih PNG lain")
+                        Pair<Bitmap?, String?>(null, "File skin tidak bisa dibaca, pilih PNG lain")
                     }
                 }
                 val (bmp, err) = result
@@ -990,10 +991,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadSavedCustomSkin(app: NexoraApplication) {
         lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                val savedFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+            val bmp: Bitmap? = withContext(Dispatchers.IO) {
+                val savedFile = File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
                 if (!savedFile.exists()) return@withContext null
-                runCatching {
+                runCatching<Bitmap?> {
                     val opts = BitmapFactory.Options().apply {
                         inScaled = false
                         inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -1264,7 +1265,7 @@ class MainActivity : AppCompatActivity() {
             pickSkinLauncher.launch(arrayOf("image/png"))
         }
         binding.accDrawer.btnAccResetSkin.setOnClickListener {
-            val savedFile = java.io.File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
+            val savedFile = File(app.storageManager.internalDataDir, "accounts/custom_skin.png")
             if (savedFile.exists()) savedFile.delete()
             binding.accDrawer.xoraSkinPreview.setSkinBitmap(null)
             binding.accDrawer.btnAccResetSkin.visibility = View.GONE
