@@ -2386,8 +2386,10 @@ class MainActivity : AppCompatActivity() {
         }
         val inst = selectedInstance
         if (inst != null && inst.versionId == selectedVersionId) {
-            recordPlaySession(inst.versionId)
-            launchSelectedInstance()
+            ensureActiveAccountBeforePlay {
+                recordPlaySession(inst.versionId)
+                performLaunchSelectedInstance()
+            }
         } else {
             // Stay right on the frosted-glass Xora UI (matching HTML prototype #bar & #dlt behavior)
             lastNotifiedCompletedVersion = null
@@ -2836,7 +2838,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensureActiveAccountBeforePlay(onReady: () -> Unit) {
+        lifecycleScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                val activeRaw = runCatching { JavaCoreEngine.getActiveAccount() }.getOrDefault("")
+                val hasActive = activeRaw.isNotBlank() && activeRaw != "null" && runCatching {
+                    val obj = JSONObject(activeRaw)
+                    obj.optString("username").isNotBlank() && obj.optString("uuid").isNotBlank()
+                }.getOrDefault(false)
+                if (hasActive) {
+                    "ready"
+                } else {
+                    val offlineCount = runCatching { JSONArray(JavaCoreEngine.listOfflineAccounts()).length() }.getOrDefault(0)
+                    val msCount = runCatching { JSONArray(JavaCoreEngine.listMicrosoftAccounts()).length() }.getOrDefault(0)
+                    if (offlineCount > 0 || msCount > 0) "select" else "create"
+                }
+            }
+            when (status) {
+                "ready" -> onReady()
+                "select" -> {
+                    showToast("Pilih akun terlebih dahulu sebelum bermain")
+                    selectDashTab(DashTab.ACCOUNTS)
+                    refreshAccountsUI()
+                }
+                else -> {
+                    showToast("Buat akun terlebih dahulu sebelum bermain")
+                    openAccountModalChoose()
+                    binding.tvModalTitle.text = "Buat akun terlebih dahulu"
+                }
+            }
+        }
+    }
+
     private fun launchSelectedInstance() {
+        ensureActiveAccountBeforePlay {
+            performLaunchSelectedInstance()
+        }
+    }
+
+    private fun performLaunchSelectedInstance() {
         if (!NativeBridge.isJavaEngineReady()) {
             openWorkbench("Native Loading Error")
             binding.dashContent.tvStatus.text = "Native Loading Error"

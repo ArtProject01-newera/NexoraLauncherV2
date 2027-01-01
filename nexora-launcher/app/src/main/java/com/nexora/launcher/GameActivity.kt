@@ -118,7 +118,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     ) { results ->
         val micGranted = LauncherPermissions.hasMicrophonePermission(this)
         appendLogLine(
-            if (micGranted) "[AUDIO] Izin mikrofon aktif (mod voice chat siap)."
+            if (micGranted) "[AUDIO] Izin mikrofon aktif (siap jika Anda memasang mod voice chat)."
             else "[AUDIO] Izin mikrofon belum diberikan ($results); game tetap dijalankan tanpa voice chat."
         )
         if (pendingLaunchAfterAudioPerms) {
@@ -155,10 +155,10 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val missingAudioPerms = LauncherPermissions.gameAudioPermissionsToRequest(this)
         if (missingAudioPerms.isNotEmpty()) {
             pendingLaunchAfterAudioPerms = true
-            updateLoadingStatus("Meminta izin mikrofon untuk voice chat mods...")
+            updateLoadingStatus("Meminta izin mikrofon (opsional untuk voice chat)...")
             audioPermissionsLauncher.launch(missingAudioPerms)
         } else {
-            appendLogLine("[AUDIO] Izin mikrofon aktif (mod voice chat siap).")
+            appendLogLine("[AUDIO] Izin mikrofon aktif (siap jika Anda memasang mod voice chat).")
             startNineStepLaunch()
         }
     }

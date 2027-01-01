@@ -1005,6 +1005,12 @@ export function HomeDashboard({
   const handlePlay = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (previewMatchesInstalled) {
+      if (!activeAccount) {
+        setAccView('menu');
+        setViewState('acc');
+        showToast('Buat akun terlebih dahulu sebelum bermain');
+        return;
+      }
       showToast(`Memulai ${previewMatchesInstalled.name} (MC ${previewMatchesInstalled.versionId})`);
       await onPlayInstance(previewMatchesInstalled.id);
       return;

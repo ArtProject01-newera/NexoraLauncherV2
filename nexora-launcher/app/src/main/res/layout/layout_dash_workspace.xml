@@ -1771,7 +1771,7 @@
                         android:id="@+id/tvPermissionsSummary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Diperlukan untuk mod voice chat &amp; file game"
+                        android:text="Opsional: aktifkan mikrofon jika memakai mod voice chat (mod tidak dipasang otomatis)"
                         android:textColor="@color/nexora_emerald_text_muted"
                         android:textSize="11sp" />
                 </LinearLayout>
