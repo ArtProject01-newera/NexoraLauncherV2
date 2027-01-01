@@ -120,8 +120,8 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
             return if (allowExperimental25) "internal-25" else "internal-21"
         }
         if (metadataJavaMajor in 21..24) return "internal-21"
-        if (metadataJavaMajor in 17..20) return "internal-17"
-        if (metadataJavaMajor in 8..16) return "internal-8"
+        if (metadataJavaMajor in 16..20) return "internal-17"
+        if (metadataJavaMajor in 8..15) return "internal-8"
 
         val clean = mcVersion.substringBefore('-').trim()
         val parts = clean.split('.')

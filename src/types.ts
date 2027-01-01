@@ -236,6 +236,8 @@ export interface VersionDownloadJob {
   updatedAt: string;
   finishedAt: string | null;
   isRepair: boolean;
+  forceReinstall?: boolean;
+  failedFiles?: Array<{ kind: string; path: string; reason: string }>;
   recentEvents: string[];
 }
 

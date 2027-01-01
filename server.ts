@@ -3201,10 +3201,16 @@ async function startServer() {
           (v) => v.id.toLowerCase().includes(q) || v.type.toLowerCase().includes(q) || v.releaseTime.toLowerCase().includes(q)
         );
       }
+      const sortOrder = req.query.sort === 'oldest' ? 'oldest' : 'newest';
+      filtered = [...filtered].sort((a, b) => {
+        const cmp = String(a.releaseTime || '').localeCompare(String(b.releaseTime || ''));
+        return sortOrder === 'oldest' ? cmp : -cmp;
+      });
 
       res.json({
         source: manifest.source,
         fetchedAt: manifest.fetchedAt,
+        sort: sortOrder,
         latest: manifest.latest,
         counts: {
           ...manifest.counts,
@@ -3362,7 +3368,41 @@ async function startServer() {
     }
   });
 
+  app.get('/api/versions/history', (_req: Request, res: Response) => {
+    const installed = versionManager.listInstalled();
+    const history = installed.map((r) => ({
+      versionId: r.versionId,
+      type: r.type,
+      integrityStatus: r.integrityStatus,
+      readyToLaunch: Boolean(r.readyToLaunch),
+      lastVerifiedAt: r.lastVerifiedAt,
+      installedAt: r.installedAt,
+    }));
+    res.json({ history });
+  });
+
   app.post('/api/versions/:versionId/repair', async (req: Request, res: Response) => {
+    try {
+      const rec = versionManager.getInstalledRecord(req.params.versionId);
+      const abi: TargetAbi = req.body?.abi === 'armeabi-v7a' ? 'armeabi-v7a' : rec?.deviceAbi || 'arm64-v8a';
+      const assetScope: AssetScope = req.body?.assetScope === 'core' ? 'core' : rec?.assetScope || 'full';
+      const forceReinstall = Boolean(req.body?.forceReinstall);
+      const settings = uiStore.getSettings();
+      const job = await versionManager.startDownload({
+        versionId: req.params.versionId,
+        abi,
+        assetScope,
+        concurrency: Math.max(2, Math.min(8, settings.downloadConcurrency || 6)),
+        isRepair: true,
+        forceReinstall,
+      });
+      res.status(202).json({ job, jobs: versionManager.listJobs() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memperbaiki file versi.' });
+    }
+  });
+
+  app.post('/api/versions/:versionId/reinstall', async (req: Request, res: Response) => {
     try {
       const rec = versionManager.getInstalledRecord(req.params.versionId);
       const abi: TargetAbi = req.body?.abi === 'armeabi-v7a' ? 'armeabi-v7a' : rec?.deviceAbi || 'arm64-v8a';
@@ -3373,11 +3413,12 @@ async function startServer() {
         abi,
         assetScope,
         concurrency: Math.max(2, Math.min(8, settings.downloadConcurrency || 6)),
-        isRepair: true,
+        isRepair: false,
+        forceReinstall: true,
       });
       res.status(202).json({ job, jobs: versionManager.listJobs() });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memperbaiki file versi.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menginstal ulang versi.' });
     }
   });
 

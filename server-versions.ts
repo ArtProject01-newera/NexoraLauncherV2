@@ -177,6 +177,8 @@ export interface VersionDownloadJob {
   updatedAt: string;
   finishedAt: string | null;
   isRepair: boolean;
+  forceReinstall?: boolean;
+  failedFiles?: Array<{ kind: string; path: string; reason: string }>;
   recentEvents: string[];
 }
 
@@ -972,6 +974,7 @@ export class WebVersionManager {
     assetScope?: AssetScope;
     concurrency?: number;
     isRepair?: boolean;
+    forceReinstall?: boolean;
   }): Promise<VersionDownloadJob> {
     const safeId = assertSafeVersionId(options.versionId);
     const abi: TargetAbi = options.abi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
@@ -1021,9 +1024,18 @@ export class WebVersionManager {
       updatedAt: now,
       finishedAt: null,
       isRepair: Boolean(options.isRepair),
+      forceReinstall: Boolean(options.forceReinstall),
+      failedFiles: [],
       recentEvents: [],
     };
-    this.pushJobEvent(job, options.isRepair ? `Memulai perbaikan integritas ${safeId}` : `Memulai unduhan resmi ${safeId} (${abi}, assets: ${assetScope})`);
+    this.pushJobEvent(
+      job,
+      options.forceReinstall
+        ? `Memulai instalasi ulang ${safeId}`
+        : options.isRepair
+          ? `Memulai perbaikan integritas ${safeId}`
+          : `Memulai unduhan resmi ${safeId} (${abi}, assets: ${assetScope})`
+    );
     this.emitJob(job, true);
 
     const ctrl: ActiveJobController = {
@@ -1485,8 +1497,8 @@ export class WebVersionManager {
         job.currentFile = task.label;
         job.activeConcurrency = pool.limit;
 
-        // Fast path: already verified (size + SHA-1) on disk
-        if (fs.existsSync(task.destPath)) {
+        // Fast path: already verified (size + SHA-1) on disk (unless forceReinstall)
+        if (!job.forceReinstall && fs.existsSync(task.destPath)) {
           const check = await verifyFileSha1(task.destPath, task.sha1, task.size || 0);
           if (check.ok) {
             bytesCompleted += task.size || check.sizeBytes;
@@ -1547,6 +1559,10 @@ export class WebVersionManager {
           job.activeConcurrency = pool.limit;
           const classified = classifyDownloadError(err, task.label);
           if (!firstError) firstError = new Error(classified);
+          if (!job.failedFiles) job.failedFiles = [];
+          if (job.failedFiles.length < 200) {
+            job.failedFiles.push({ kind: task.kind, path: task.label, reason: classified });
+          }
           this.pushJobEvent(job, `Gagal: ${task.label} (${classified})`);
         }
       };

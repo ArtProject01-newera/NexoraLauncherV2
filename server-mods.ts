@@ -1003,7 +1003,7 @@ export async function fetchOfficialLoaderVersions(
       loader,
       mcVersion,
       source: 'https://meta.fabricmc.net',
-      versions: data.slice(0, 25).map((item) => ({
+      versions: data.map((item) => ({
         version: item.loader.version,
         stable: Boolean(item.loader.stable),
         installerUrl: `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
@@ -1029,7 +1029,7 @@ export async function fetchOfficialLoaderVersions(
       loader,
       mcVersion,
       source: 'https://meta.quiltmc.org',
-      versions: data.slice(0, 25).map((item) => ({
+      versions: data.map((item) => ({
         version: item.loader.version,
         stable: !item.loader.version.includes('beta'),
         installerUrl: `https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(mcVersion)}/${encodeURIComponent(item.loader.version)}/profile/json`,
@@ -1058,14 +1058,14 @@ export async function fetchOfficialLoaderVersions(
     const all = data.versions || [];
     let filtered: string[] = [];
     if (isLegacy1201) {
-      filtered = all.filter((v) => v.startsWith('1.20.1-')).slice(-25).reverse();
+      filtered = all.filter((v) => v.startsWith('1.20.1-')).reverse();
     } else {
       const parts = mcVersion.split('.');
       const prefix =
         parts.length >= 2 && parts[0] === '1'
           ? `${parts[1]}.${parts[2] || '0'}.`
           : '';
-      filtered = prefix ? all.filter((v) => v.startsWith(prefix)).slice(-25).reverse() : [];
+      filtered = prefix ? all.filter((v) => v.startsWith(prefix)).reverse() : [];
     }
     const artifact = isLegacy1201 ? 'forge' : 'neoforge';
     const out = {
@@ -1090,33 +1090,83 @@ export async function fetchOfficialLoaderVersions(
     return out;
   }
 
-  // Forge official promotions index + maven metadata
-  const url = 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json';
-  assertOfficialHttpsUrl(url);
-  const res = await fetch(url, {
-    headers: { 'User-Agent': MOD_USER_AGENT },
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) throw new Error(`Forge Promotions API HTTP ${res.status}`);
-  const data = (await res.json()) as { promos?: Record<string, string> };
-  const promos = data.promos || {};
+  // Forge official promotions index + full maven-metadata.xml catalog
+  const promoUrl = 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json';
+  const metaUrl = 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml';
+  assertOfficialHttpsUrl(promoUrl);
+  assertOfficialHttpsUrl(metaUrl);
+
   const versions: LoaderVersionEntry[] = [];
   const seen = new Set<string>();
-  for (const tag of ['recommended', 'latest']) {
-    const fv = promos[`${mcVersion}-${tag}`];
-    if (fv) {
-      const fullVer = `${mcVersion}-${fv}`;
-      if (seen.has(fullVer)) continue;
+  let recommendedVer: string | null = null;
+  let latestVer: string | null = null;
+
+  try {
+    const res = await fetch(promoUrl, {
+      headers: { 'User-Agent': MOD_USER_AGENT },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { promos?: Record<string, string> };
+      const promos = data.promos || {};
+      if (promos[`${mcVersion}-recommended`]) {
+        recommendedVer = `${mcVersion}-${promos[`${mcVersion}-recommended`]}`;
+      }
+      if (promos[`${mcVersion}-latest`]) {
+        latestVer = `${mcVersion}-${promos[`${mcVersion}-latest`]}`;
+      }
+    }
+  } catch {
+    // Fall back to maven-metadata.xml below
+  }
+
+  for (const [fullVer, isStable] of [
+    [recommendedVer, true],
+    [latestVer, false],
+  ] as const) {
+    if (fullVer && !seen.has(fullVer)) {
       seen.add(fullVer);
       versions.push({
         version: fullVer,
-        stable: tag === 'recommended',
+        stable: isStable,
         installerUrl: `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(fullVer)}/forge-${encodeURIComponent(fullVer)}-installer.jar`,
-        metadataUrl: url,
+        metadataUrl: promoUrl,
         sourceHost: 'maven.minecraftforge.net',
       });
     }
   }
+
+  try {
+    const xmlRes = await fetch(metaUrl, {
+      headers: { 'User-Agent': MOD_USER_AGENT, Accept: 'application/xml,text/xml' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (xmlRes.ok) {
+      const xml = await xmlRes.text();
+      const prefix = `${mcVersion}-`;
+      const matches: string[] = [];
+      const re = /<version>\s*([^<\s]+)\s*<\/version>/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(xml)) !== null) {
+        const v = m[1].trim();
+        if (v.startsWith(prefix)) matches.push(v);
+      }
+      for (const fullVer of matches.reverse()) {
+        if (seen.has(fullVer)) continue;
+        seen.add(fullVer);
+        versions.push({
+          version: fullVer,
+          stable: fullVer === recommendedVer,
+          installerUrl: `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(fullVer)}/forge-${encodeURIComponent(fullVer)}-installer.jar`,
+          metadataUrl: metaUrl,
+          sourceHost: 'maven.minecraftforge.net',
+        });
+      }
+    }
+  } catch {
+    // Keep promoted versions if maven-metadata.xml fails
+  }
+
   const out = {
     loader: 'forge' as const,
     mcVersion,

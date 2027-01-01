@@ -12,7 +12,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
 
 data class LoaderVersionEntry(
     val version: String,
@@ -74,9 +76,15 @@ object LoaderCatalogClient {
 
     private val ALLOWED_HOSTS = setOf(
         "piston-meta.mojang.com",
+        "piston-data.mojang.com",
+        "launchermeta.mojang.com",
+        "launcher.mojang.com",
+        "libraries.minecraft.net",
         "optifine.net",
         "meta.fabricmc.net",
+        "maven.fabricmc.net",
         "meta.quiltmc.org",
+        "maven.quiltmc.org",
         "files.minecraftforge.net",
         "maven.minecraftforge.net",
         "maven.neoforged.net",
@@ -225,7 +233,7 @@ object LoaderCatalogClient {
         val body = httpGet(url)
         val arr = JSONArray(body)
         val list = mutableListOf<LoaderVersionEntry>()
-        for (i in 0 until minOf(arr.length(), 25)) {
+        for (i in 0 until arr.length()) {
             val loaderObj = arr.optJSONObject(i)?.optJSONObject("loader") ?: continue
             val ver = loaderObj.optString("version").trim()
             if (ver.isBlank()) continue
@@ -257,7 +265,7 @@ object LoaderCatalogClient {
         val body = httpGet(url)
         val arr = JSONArray(body)
         val list = mutableListOf<LoaderVersionEntry>()
-        for (i in 0 until minOf(arr.length(), 25)) {
+        for (i in 0 until arr.length()) {
             val loaderObj = arr.optJSONObject(i)?.optJSONObject("loader") ?: continue
             val ver = loaderObj.optString("version").trim()
             if (ver.isBlank()) continue
@@ -297,7 +305,7 @@ object LoaderCatalogClient {
             if (v.isNotBlank()) all.add(v)
         }
         val filtered = if (isLegacy1201) {
-            all.filter { it.startsWith("1.20.1-") }.takeLast(25).reversed()
+            all.filter { it.startsWith("1.20.1-") }.reversed()
         } else {
             val parts = mcVersion.split(".")
             val prefix = if (parts.size >= 2 && parts[0] == "1") {
@@ -305,7 +313,7 @@ object LoaderCatalogClient {
             } else {
                 ""
             }
-            if (prefix.isNotBlank()) all.filter { it.startsWith(prefix) }.takeLast(25).reversed() else emptyList()
+            if (prefix.isNotBlank()) all.filter { it.startsWith(prefix) }.reversed() else emptyList()
         }
         val artifact = if (isLegacy1201) "forge" else "neoforge"
         val list = filtered.map { ver ->
@@ -333,27 +341,63 @@ object LoaderCatalogClient {
     }
 
     private fun fetchForgeVersions(mcVersion: String): LoaderVersionsPayload {
-        val url = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
-        val body = httpGet(url)
-        val promos = JSONObject(body).optJSONObject("promos") ?: JSONObject()
+        val promoUrl = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+        val metadataUrl = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
         val list = mutableListOf<LoaderVersionEntry>()
         val seen = mutableSetOf<String>()
-        for (tag in listOf("recommended", "latest")) {
-            val fv = promos.optString("$mcVersion-$tag").trim()
-            if (fv.isBlank()) continue
-            val fullVer = "$mcVersion-$fv"
-            if (!seen.add(fullVer)) continue
-            val encVer = URLEncoder.encode(fullVer, "UTF-8")
-            list.add(
-                LoaderVersionEntry(
-                    version = fullVer,
-                    stable = tag == "recommended",
-                    installerUrl = "https://maven.minecraftforge.net/net/minecraftforge/forge/$encVer/forge-$encVer-installer.jar",
-                    metadataUrl = url,
-                    sourceHost = "maven.minecraftforge.net"
-                )
-            )
+
+        var recommendedVer: String? = null
+        var latestVer: String? = null
+        runCatching {
+            val promos = JSONObject(httpGet(promoUrl)).optJSONObject("promos") ?: JSONObject()
+            recommendedVer = promos.optString("$mcVersion-recommended").trim().takeIf { it.isNotBlank() }?.let { "$mcVersion-$it" }
+            latestVer = promos.optString("$mcVersion-latest").trim().takeIf { it.isNotBlank() }?.let { "$mcVersion-$it" }
         }
+
+        // Prioritize promoted entries (recommended first, then latest)
+        listOfNotNull(
+            recommendedVer?.let { it to true },
+            latestVer?.let { it to false }
+        ).forEach { (fullVer, isStable) ->
+            if (seen.add(fullVer)) {
+                val encVer = URLEncoder.encode(fullVer, "UTF-8")
+                list.add(
+                    LoaderVersionEntry(
+                        version = fullVer,
+                        stable = isStable,
+                        installerUrl = "https://maven.minecraftforge.net/net/minecraftforge/forge/$encVer/forge-$encVer-installer.jar",
+                        metadataUrl = promoUrl,
+                        sourceHost = "maven.minecraftforge.net"
+                    )
+                )
+            }
+        }
+
+        // Append full catalog from maven-metadata.xml (newest first)
+        runCatching {
+            val xml = httpGet(metadataUrl, accept = "application/xml,text/xml")
+            val matchRe = Regex("<version>\\s*([^<\\s]+)\\s*</version>")
+            val prefix = "$mcVersion-"
+            val extra = mutableListOf<String>()
+            for (m in matchRe.findAll(xml)) {
+                val v = m.groupValues[1].trim()
+                if (v.startsWith(prefix)) extra.add(v)
+            }
+            for (fullVer in extra.reversed()) {
+                if (!seen.add(fullVer)) continue
+                val encVer = URLEncoder.encode(fullVer, "UTF-8")
+                list.add(
+                    LoaderVersionEntry(
+                        version = fullVer,
+                        stable = fullVer == recommendedVer,
+                        installerUrl = "https://maven.minecraftforge.net/net/minecraftforge/forge/$encVer/forge-$encVer-installer.jar",
+                        metadataUrl = metadataUrl,
+                        sourceHost = "maven.minecraftforge.net"
+                    )
+                )
+            }
+        }
+
         return LoaderVersionsPayload(
             loader = "forge",
             mcVersion = mcVersion,
@@ -460,9 +504,14 @@ object LoaderCatalogClient {
         mcVersion: String,
         loaderVersion: String?,
         installerUrl: String?,
-        gameDir: File
+        gameDir: File,
+        minecraftRoot: File? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        val cleanLoader = loader.lowercase()
+        if (minecraftRoot != null) {
+            return@withContext installLoader(loader, mcVersion, loaderVersion, installerUrl, gameDir, minecraftRoot)
+                .optBoolean("ok", false)
+        }
+        val cleanLoader = loader.lowercase(Locale.US)
         if (cleanLoader == "vanilla") return@withContext true
         runCatching {
             gameDir.mkdirs()
@@ -473,6 +522,7 @@ object LoaderCatalogClient {
                 obj.put("nexoraLoader", cleanLoader)
                 obj.put("nexoraMcVersion", mcVersion)
                 obj.put("nexoraLoaderVersion", loaderVersion ?: "")
+                obj.put("isStubOnly", false)
                 outFile.writeText(obj.toString(2))
             } else {
                 val meta = JSONObject()
@@ -481,11 +531,346 @@ object LoaderCatalogClient {
                     .put("nexoraLoaderVersion", loaderVersion ?: "")
                     .put("installerUrl", installerUrl ?: JSONObject.NULL)
                     .put("requiresManualInstaller", cleanLoader == "optifine")
+                    .put("isStubOnly", true)
                     .put("installedAt", System.currentTimeMillis())
                 outFile.writeText(meta.toString(2))
             }
-            true
+            cleanLoader != "optifine"
         }.getOrDefault(false)
+    }
+
+    /**
+     * Installs an official modloader profile + downloads & verifies all declared Maven libraries
+     * into `.minecraft/libraries/`. Never marks Forge/NeoForge ready when installer processors
+     * still require JVM execution.
+     */
+    suspend fun installLoader(
+        loader: String,
+        mcVersion: String,
+        loaderVersion: String?,
+        installerUrl: String?,
+        gameDir: File,
+        minecraftRoot: File
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val cleanLoader = loader.lowercase(Locale.US).trim()
+        if (cleanLoader == "vanilla") {
+            return@withContext JSONObject()
+                .put("ok", true)
+                .put("status", "installed")
+                .put("loader", "vanilla")
+                .put("mcVersion", mcVersion)
+                .put("readyToLaunch", true)
+        }
+        if (cleanLoader == "optifine") {
+            gameDir.mkdirs()
+            val meta = JSONObject()
+                .put("nexoraLoader", "optifine")
+                .put("nexoraMcVersion", mcVersion)
+                .put("nexoraLoaderVersion", loaderVersion ?: "")
+                .put("installerUrl", installerUrl ?: "https://optifine.net/downloads")
+                .put("requiresManualInstaller", true)
+                .put("isStubOnly", true)
+                .put("installedAt", System.currentTimeMillis())
+            File(gameDir, "nexora-loader.json").writeText(meta.toString(2))
+            return@withContext JSONObject()
+                .put("ok", false)
+                .put("status", "manual_required")
+                .put("loader", "optifine")
+                .put("mcVersion", mcVersion)
+                .put("readyToLaunch", false)
+                .put("error", "OptiFine tidak menyediakan API unduhan langsung; unduh installer manual dari optifine.net.")
+        }
+        if (loaderVersion.isNullOrBlank() || installerUrl.isNullOrBlank()) {
+            return@withContext JSONObject()
+                .put("ok", false)
+                .put("status", "error")
+                .put("loader", cleanLoader)
+                .put("readyToLaunch", false)
+                .put("error", "Versi loader atau URL installer resmi tidak tersedia.")
+        }
+
+        val librariesDir = File(minecraftRoot, "libraries").apply { mkdirs() }
+        val versionsDir = File(minecraftRoot, "versions").apply { mkdirs() }
+        val loadersDir = File(minecraftRoot, "loaders").apply { mkdirs() }
+        gameDir.mkdirs()
+
+        return@withContext runCatching {
+            var profileObj: JSONObject
+            var processorsCount = 0
+            var processorsPending = false
+
+            if (cleanLoader == "fabric" || cleanLoader == "quilt") {
+                val rawProfile = httpGet(installerUrl)
+                profileObj = JSONObject(rawProfile)
+            } else {
+                // Forge / NeoForge: download official installer JAR & extract version.json + install_profile.json
+                val safeVer = loaderVersion.replace(Regex("[^a-zA-Z0-9._+-]"), "_")
+                val installerFile = File(loadersDir, "$cleanLoader-$safeVer-installer.jar")
+                downloadFileVerified(installerUrl, installerFile, expectedSha1 = null, expectedSize = 0L)
+                var extractedVersionJson: String? = null
+                var extractedInstallProfile: String? = null
+                ZipFile(installerFile).use { zip ->
+                    zip.getEntry("version.json")?.let { e ->
+                        extractedVersionJson = zip.getInputStream(e).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
+                    zip.getEntry("install_profile.json")?.let { e ->
+                        extractedInstallProfile = zip.getInputStream(e).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
+                }
+                val vJsonStr = extractedVersionJson
+                    ?: error("Installer $cleanLoader-$loaderVersion tidak berisi version.json yang valid.")
+                profileObj = JSONObject(vJsonStr)
+                if (!extractedInstallProfile.isNullOrBlank()) {
+                    val ipObj = JSONObject(extractedInstallProfile!!)
+                    val procs = ipObj.optJSONArray("processors")
+                    processorsCount = procs?.length() ?: 0
+                    processorsPending = processorsCount > 0
+                    // Merge install_profile libraries so they are downloaded too
+                    val ipLibs = ipObj.optJSONArray("libraries")
+                    val vLibs = profileObj.optJSONArray("libraries") ?: JSONArray()
+                    if (ipLibs != null) {
+                        for (i in 0 until ipLibs.length()) {
+                            vLibs.put(ipLibs.get(i))
+                        }
+                        profileObj.put("libraries", vLibs)
+                    }
+                }
+            }
+
+            // Save custom version profile JSON under .minecraft/versions/<id>/<id>.json
+            val customId = profileObj.optString("id", "$cleanLoader-$loaderVersion-$mcVersion")
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val customVerDir = File(versionsDir, customId).apply { mkdirs() }
+            File(customVerDir, "$customId.json").writeText(profileObj.toString(2))
+
+            // Download & verify declared Maven libraries
+            val libsArr = profileObj.optJSONArray("libraries") ?: JSONArray()
+            val abi = JavaCoreEngine.targetAbi()
+            val defaultBaseUrl = when (cleanLoader) {
+                "fabric" -> "https://maven.fabricmc.net/"
+                "quilt" -> "https://maven.quiltmc.org/repository/release/"
+                "forge" -> "https://maven.minecraftforge.net/"
+                "neoforge" -> "https://maven.neoforged.net/releases/"
+                else -> "https://libraries.minecraft.net/"
+            }
+            var totalLibs = 0
+            var downloadedLibs = 0
+            var skippedLibs = 0
+            val missingLibs = JSONArray()
+            val seenPaths = mutableSetOf<String>()
+
+            for (i in 0 until libsArr.length()) {
+                val lib = libsArr.optJSONObject(i) ?: continue
+                val rules = lib.optJSONArray("rules")
+                if (rules != null && !MinecraftDownloadEngine.isLibraryAllowed(rules, abi)) continue
+
+                val art = lib.optJSONObject("downloads")?.optJSONObject("artifact")
+                val relPath = art?.optString("path", "")?.takeIf { it.isNotBlank() }
+                    ?: JavaModLoaderManager.mavenCoordToPath(lib.optString("name", ""))
+                    ?: continue
+                if (relPath.contains("..") || relPath.contains('\u0000') || !seenPaths.add(relPath)) continue
+
+                val dlUrl = art?.optString("url", "")?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        val base = lib.optString("url", defaultBaseUrl).let { if (it.endsWith("/")) it else "$it/" }
+                        "$base$relPath"
+                    }
+                val expectedSha1 = art?.optString("sha1", "")?.takeIf { it.isNotBlank() }
+                val expectedSize = art?.optLong("size", 0L) ?: 0L
+                val dest = File(librariesDir, relPath)
+                totalLibs++
+
+                if (dest.exists() && dest.length() > 0L && (expectedSize <= 0L || dest.length() == expectedSize)) {
+                    skippedLibs++
+                    continue
+                }
+                val res = runCatching {
+                    downloadFileVerified(dlUrl, dest, expectedSha1, expectedSize)
+                }
+                if (res.isSuccess) {
+                    downloadedLibs++
+                } else {
+                    missingLibs.put("libraries/$relPath (${res.exceptionOrNull()?.message ?: "gagal"})")
+                }
+            }
+
+            profileObj.put("nexoraLoader", cleanLoader)
+            profileObj.put("nexoraMcVersion", mcVersion)
+            profileObj.put("nexoraLoaderVersion", loaderVersion)
+            profileObj.put("nexoraCustomVersionId", customId)
+            profileObj.put("isStubOnly", false)
+            profileObj.put("processorsCount", processorsCount)
+            profileObj.put("processorsPending", processorsPending)
+            profileObj.put("librariesTotal", totalLibs)
+            profileObj.put("librariesMissing", missingLibs)
+            profileObj.put("installedAt", System.currentTimeMillis())
+            File(gameDir, "nexora-loader.json").writeText(profileObj.toString(2))
+
+            val status = when {
+                missingLibs.length() > 0 -> "incomplete"
+                processorsPending -> "processors_pending"
+                else -> "installed"
+            }
+            val ready = status == "installed"
+            JSONObject()
+                .put("ok", ready)
+                .put("status", status)
+                .put("loader", cleanLoader)
+                .put("mcVersion", mcVersion)
+                .put("loaderVersion", loaderVersion)
+                .put("customVersionId", customId)
+                .put("librariesTotal", totalLibs)
+                .put("librariesDownloaded", downloadedLibs)
+                .put("librariesSkipped", skippedLibs)
+                .put("missingLibraries", missingLibs)
+                .put("processorsCount", processorsCount)
+                .put("processorsPending", processorsPending)
+                .put("readyToLaunch", ready)
+                .put(
+                    "note",
+                    when (status) {
+                        "processors_pending" -> "Profil & library $cleanLoader terpasang, tetapi $processorsCount installer processor masih membutuhkan eksekusi JVM sebelum siap Play."
+                        "incomplete" -> "${missingLibs.length()} library $cleanLoader gagal diunduh. Jalankan Repair."
+                        else -> "Loader $cleanLoader $loaderVersion terpasang dan terverifikasi penuh."
+                    }
+                )
+        }.getOrElse { err ->
+            JSONObject()
+                .put("ok", false)
+                .put("status", "error")
+                .put("loader", cleanLoader)
+                .put("mcVersion", mcVersion)
+                .put("readyToLaunch", false)
+                .put("error", err.message ?: "Gagal memasang loader $cleanLoader.")
+        }
+    }
+
+    fun verifyLoaderStatus(gameDir: File, minecraftRoot: File, loader: String, loaderVersion: String?): JSONObject {
+        val cleanLoader = loader.lowercase(Locale.US)
+        if (cleanLoader == "vanilla") {
+            return JSONObject().put("installed", true).put("status", "installed").put("loader", "vanilla")
+                .put("librariesTotal", 0).put("missingLibraries", JSONArray()).put("processorsPending", false)
+        }
+        val manifestFile = File(gameDir, "nexora-loader.json")
+        if (!manifestFile.exists()) {
+            return JSONObject().put("installed", false).put("status", "not_installed").put("loader", cleanLoader)
+                .put("loaderVersion", loaderVersion ?: JSONObject.NULL)
+                .put("librariesTotal", 0).put("missingLibraries", JSONArray().put("nexora-loader.json"))
+                .put("processorsPending", false)
+        }
+        val parsed = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return JSONObject().put("installed", false).put("status", "corrupted").put("loader", cleanLoader)
+                .put("missingLibraries", JSONArray().put("nexora-loader.json (JSON rusak)"))
+        if (parsed.optBoolean("requiresManualInstaller", false)) {
+            return JSONObject().put("installed", false).put("status", "manual_required").put("loader", cleanLoader)
+                .put("missingLibraries", JSONArray()).put("processorsPending", false)
+        }
+        val libsDir = File(minecraftRoot, "libraries")
+        val libsArr = parsed.optJSONArray("libraries") ?: JSONArray()
+        val abi = JavaCoreEngine.targetAbi()
+        var total = 0
+        val missing = JSONArray()
+        for (i in 0 until libsArr.length()) {
+            val lib = libsArr.optJSONObject(i) ?: continue
+            val rules = lib.optJSONArray("rules")
+            if (rules != null && !MinecraftDownloadEngine.isLibraryAllowed(rules, abi)) continue
+            val rel = lib.optJSONObject("downloads")?.optJSONObject("artifact")?.optString("path", "")?.takeIf { it.isNotBlank() }
+                ?: JavaModLoaderManager.mavenCoordToPath(lib.optString("name", "")) ?: continue
+            if (rel.contains("..") || rel.contains('\u0000')) continue
+            total++
+            val jar = File(libsDir, rel)
+            val expSize = lib.optJSONObject("downloads")?.optJSONObject("artifact")?.optLong("size", 0L) ?: 0L
+            if (!jar.exists() || jar.length() <= 0L || (expSize > 0L && jar.length() != expSize)) {
+                missing.put("libraries/$rel")
+            }
+        }
+        val procsPending = parsed.optBoolean("processorsPending", false)
+        val isStub = parsed.optBoolean("isStubOnly", false) || (total == 0 && parsed.optString("mainClass", "").isBlank())
+        val status = when {
+            isStub -> "incomplete"
+            missing.length() > 0 -> "incomplete"
+            procsPending -> "processors_pending"
+            else -> "installed"
+        }
+        return JSONObject()
+            .put("installed", status == "installed")
+            .put("status", status)
+            .put("loader", cleanLoader)
+            .put("loaderVersion", parsed.optString("nexoraLoaderVersion", loaderVersion ?: ""))
+            .put("librariesTotal", total)
+            .put("missingLibraries", missing)
+            .put("processorsCount", parsed.optInt("processorsCount", 0))
+            .put("processorsPending", procsPending)
+    }
+
+    private fun downloadFileVerified(
+        dlUrl: String,
+        dest: File,
+        expectedSha1: String?,
+        expectedSize: Long
+    ) {
+        assertOfficialHttps(dlUrl)
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, "${dest.name}.part")
+        var currentUrl = dlUrl
+        var finalConn: HttpURLConnection? = null
+        for (hop in 0..5) {
+            assertOfficialHttps(currentUrl)
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                instanceFollowRedirects = false
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) error("Redirect kosong")
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                continue
+            }
+            finalConn = conn
+            break
+        }
+        val conn = finalConn ?: error("Terlalu banyak redirect")
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            val digest = MessageDigest.getInstance("SHA-1")
+            var written = 0L
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        digest.update(buf, 0, read)
+                        written += read
+                    }
+                }
+            }
+            if (expectedSize > 0L && written != expectedSize) {
+                tmp.delete()
+                error("Ukuran tidak cocok ($written/$expectedSize)")
+            }
+            if (!expectedSha1.isNullOrBlank()) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha1, ignoreCase = true)) {
+                    tmp.delete()
+                    error("SHA-1 tidak cocok")
+                }
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     suspend fun downloadFabricApiJar(info: FabricApiInfo, modsDir: File): Result<File> =

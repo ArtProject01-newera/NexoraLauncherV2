@@ -43,7 +43,8 @@ class VersionManager {
     fun getVersionCatalog(
         typeFilter: String = "all",
         query: String = "",
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        sort: String = "newest"
     ): String {
         val manifest = downloadEngine.fetchManifest(forceRefresh)
         val versions = manifest.optJSONArray("versions") ?: JSONArray()
@@ -59,7 +60,7 @@ class VersionManager {
 
         val normalizedFilter = typeFilter.trim().lowercase(Locale.US)
         val normalizedQuery = query.trim().lowercase(Locale.US)
-        val filtered = JSONArray()
+        val filteredList = mutableListOf<JSONObject>()
 
         for (i in 0 until versions.length()) {
             val item = versions.optJSONObject(i) ?: continue
@@ -84,9 +85,17 @@ class VersionManager {
             if (matchesType && matchesQuery) {
                 val enriched = JSONObject(item.toString())
                 enriched.put("installed", installedIds.contains(id))
-                filtered.put(enriched)
+                val javaReq = com.nexora.launcher.javaengine.LoaderCatalogClient.inferJavaReqForMc(id, minecraftRoot)
+                enriched.put("requiredJavaMajor", javaReq.major)
+                filteredList.add(enriched)
             }
         }
+        val sortedList = if (sort.equals("oldest", ignoreCase = true)) {
+            filteredList.sortedBy { it.optString("releaseTime", "") }
+        } else {
+            filteredList.sortedByDescending { it.optString("releaseTime", "") }
+        }
+        val filtered = JSONArray().apply { sortedList.forEach { put(it) } }
 
         val counts = JSONObject()
             .put("all", versions.length())
@@ -102,6 +111,7 @@ class VersionManager {
             .put("source", MinecraftDownloadEngine.MOJANG_MANIFEST_URL)
             .put("latest", manifest.optJSONObject("latest") ?: JSONObject())
             .put("counts", counts)
+            .put("sort", if (sort.equals("oldest", ignoreCase = true)) "oldest" else "newest")
             .put("versions", filtered)
             .put("installedVersions", JSONArray(installedList))
             .put("activeVersionId", defaultId ?: JSONObject.NULL)
@@ -218,8 +228,29 @@ class VersionManager {
         downloadEngine.installVersion(
             versionId = versionId,
             abi = JavaCoreEngine.targetAbi(),
-            assetScope = "full"
+            assetScope = "full",
+            forceReinstall = false
         ).toString(2)
+
+    fun reinstallVersion(versionId: String): String =
+        downloadEngine.installVersion(
+            versionId = versionId,
+            abi = JavaCoreEngine.targetAbi(),
+            assetScope = "full",
+            forceReinstall = true
+        ).toString(2)
+
+    fun getInstallHistory(): String {
+        val items = readInstalledRecords().map { rec ->
+            JSONObject()
+                .put("versionId", rec.optString("versionId"))
+                .put("type", rec.optString("type", "release"))
+                .put("integrityStatus", rec.optString("integrityStatus", "installed"))
+                .put("readyToLaunch", rec.optBoolean("readyToLaunch", false))
+                .put("lastVerifiedAt", rec.optLong("lastVerifiedAt", 0L))
+        }
+        return JSONObject().put("ok", true).put("history", JSONArray(items)).toString(2)
+    }
 
     fun extractNatives(versionId: String): String =
         downloadEngine.extractNativesOnly(
@@ -236,6 +267,7 @@ class VersionManager {
                     .put("name", inst.name)
                     .put("versionId", inst.versionId)
                     .put("modLoader", inst.modLoader)
+                    .put("modLoaderVersion", inst.modLoaderVersion ?: JSONObject.NULL)
                     .put("runtimeId", inst.runtimeId)
                     .put("maxMemoryMb", inst.maxMemoryMb)
                     .put("gameDir", inst.gameDir.absolutePath)
@@ -248,12 +280,15 @@ class VersionManager {
         name: String,
         versionId: String,
         javaRuntimeId: String = "",
-        maxMemoryMb: Int = 2048
+        maxMemoryMb: Int = 2048,
+        modLoader: String = "vanilla",
+        modLoaderVersion: String? = null
     ): String {
         val inst = instanceManager.createInstance(
             name = name,
             versionId = versionId,
-            modLoader = "vanilla",
+            modLoader = modLoader,
+            modLoaderVersion = modLoaderVersion,
             runtimeId = javaRuntimeId.ifBlank { "auto" },
             maxMemoryMb = maxMemoryMb
         )
@@ -262,6 +297,8 @@ class VersionManager {
             .put("id", inst.id)
             .put("name", inst.name)
             .put("versionId", inst.versionId)
+            .put("modLoader", inst.modLoader)
+            .put("modLoaderVersion", inst.modLoaderVersion ?: JSONObject.NULL)
             .put("gameDir", inst.gameDir.absolutePath)
             .toString(2)
     }

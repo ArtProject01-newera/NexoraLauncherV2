@@ -418,6 +418,11 @@ export default function App() {
           return (
             <VersionsView
               deviceAbi={settings.deviceAbi}
+              instances={instances}
+              selectedInstanceId={selectedInstanceId}
+              onSelectInstance={setSelectedInstanceId}
+              onInstancesUpdated={setInstances}
+              onOpenFile={handleOpenFile}
               activeInstanceVersionId={activeInstance?.versionId || null}
               onSelectActiveInstance={(inst) => {
                 setInstances((prev) => [inst, ...prev.filter((i) => i.id !== inst.id)]);

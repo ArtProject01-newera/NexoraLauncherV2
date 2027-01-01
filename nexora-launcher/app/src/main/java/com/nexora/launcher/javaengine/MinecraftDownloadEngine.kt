@@ -15,8 +15,13 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipFile
 import kotlin.math.max
 import kotlin.math.min
@@ -101,7 +106,12 @@ class MinecraftDownloadEngine(
         }
 
         fun mavenNameToPath(coord: String): String? {
-            val parts = coord.split(":")
+            val trimmed = coord.trim()
+            if (trimmed.isEmpty()) return null
+            val atIdx = trimmed.indexOf('@')
+            val ext = if (atIdx >= 0) trimmed.substring(atIdx + 1).trim().ifEmpty { "jar" } else "jar"
+            val base = if (atIdx >= 0) trimmed.substring(0, atIdx) else trimmed
+            val parts = base.split(":")
             if (parts.size < 3) return null
             val group = parts[0].trim()
             val artifact = parts[1].trim()
@@ -110,7 +120,7 @@ class MinecraftDownloadEngine(
             if (group.isEmpty() || artifact.isEmpty() || version.isEmpty()) return null
             val groupPath = group.replace('.', '/')
             val suffix = if (classifier.isNotEmpty()) "-$classifier" else ""
-            val rel = "$groupPath/$artifact/$version/$artifact-$version$suffix.jar"
+            val rel = "$groupPath/$artifact/$version/$artifact-$version$suffix.$ext"
             return if (rel.contains("..") || rel.contains('\u0000')) null else rel
         }
 
@@ -176,6 +186,7 @@ class MinecraftDownloadEngine(
             val parentDir = resolveInside(versionsDir, parentId)
             val parentJsonFile = resolveInside(parentDir, "$parentId.json")
             if (!parentJsonFile.exists()) {
+                meta.put("_missingParent", parentId)
                 return meta
             }
 
@@ -618,21 +629,24 @@ class MinecraftDownloadEngine(
         expectedSha1: String,
         expectedSize: Long,
         label: String,
+        forceReinstall: Boolean = false,
         onDelta: (Long) -> Unit
     ): Pair<Boolean, Boolean> {
         assertAllowedMojangUrl(url)
         destFile.parentFile?.mkdirs()
 
-        // Skip if existing file already matches size + SHA-1
-        if (destFile.exists()) {
+        val hadExisting = destFile.exists()
+        // Skip if existing file already matches size + SHA-1 (unless forceReinstall requested)
+        if (hadExisting && !forceReinstall) {
             val existingCheck = verifyFile(destFile, expectedSha1, expectedSize)
             if (existingCheck.ok) {
                 return true to false // skipped=true, repaired=false
             }
             destFile.delete()
+        } else if (hadExisting && forceReinstall) {
+            destFile.delete()
         }
 
-        val hadExisting = destFile.exists()
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
         var lastError: Throwable? = null
 
@@ -763,6 +777,7 @@ class MinecraftDownloadEngine(
         versionId: String,
         abi: String = JavaCoreEngine.targetAbi(),
         assetScope: String = "full",
+        forceReinstall: Boolean = false,
         onProgress: ((ProgressSnapshot) -> Unit)? = null
     ): JSONObject {
         cancelFlag.set(false)
@@ -775,24 +790,31 @@ class MinecraftDownloadEngine(
         versionDir.mkdirs()
         nativesDir.mkdirs()
 
-        var skipped = 0
-        var verified = 0
-        var repaired = 0
-        var failed = 0
-        var bytesDone = 0L
+        val skippedAtomic = AtomicInteger(0)
+        val verifiedAtomic = AtomicInteger(0)
+        val repairedAtomic = AtomicInteger(0)
+        val failedAtomic = AtomicInteger(0)
+        val bytesDoneAtomic = AtomicLong(0L)
+        val filesDoneAtomic = AtomicInteger(0)
+        val lastReportMs = AtomicLong(0L)
+        val failedFilesList = Collections.synchronizedList(mutableListOf<JSONObject>())
         var bytesTotal = 0L
-        var filesDone = 0
         var filesTotal = 0
         val startMs = System.currentTimeMillis()
 
-        fun report(state: String, phase: String, currentFile: String, error: String? = null) {
-            val elapsedSec = max(0.25, (System.currentTimeMillis() - startMs) / 1000.0)
-            val speed = (bytesDone / elapsedSec).toLong()
-            val eta = if (speed > 0L && bytesTotal > bytesDone) (bytesTotal - bytesDone) / speed else null
+        fun report(state: String, phase: String, currentFile: String, error: String? = null, force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && state == "downloading" && now - lastReportMs.get() < 120L) return
+            lastReportMs.set(now)
+            val bDone = bytesDoneAtomic.get()
+            val fDone = filesDoneAtomic.get()
+            val elapsedSec = max(0.25, (now - startMs) / 1000.0)
+            val speed = (bDone / elapsedSec).toLong()
+            val eta = if (speed > 0L && bytesTotal > bDone) (bytesTotal - bDone) / speed else null
             val pct = if (state == "completed") 100 else if (bytesTotal > 0L) {
-                min(97, ((bytesDone * 96L) / bytesTotal).toInt())
+                min(97, ((bDone * 96L) / bytesTotal).toInt())
             } else if (filesTotal > 0) {
-                min(97, (filesDone * 96) / filesTotal)
+                min(97, (fDone * 96) / filesTotal)
             } else 0
             val snap = ProgressSnapshot(
                 versionId = safeId,
@@ -800,14 +822,14 @@ class MinecraftDownloadEngine(
                 phase = phase,
                 currentFile = currentFile,
                 progressPercent = pct,
-                bytesDone = bytesDone,
+                bytesDone = bDone,
                 bytesTotal = bytesTotal,
-                filesDone = filesDone,
+                filesDone = fDone,
                 filesTotal = filesTotal,
-                skippedVerified = skipped,
-                verified = verified,
-                repaired = repaired,
-                failed = failed,
+                skippedVerified = skippedAtomic.get(),
+                verified = verifiedAtomic.get(),
+                repaired = repairedAtomic.get(),
+                failed = failedAtomic.get(),
                 speedBytesPerSec = speed,
                 etaSeconds = eta,
                 error = error
@@ -817,21 +839,25 @@ class MinecraftDownloadEngine(
         }
 
         return try {
-            report("downloading", "Mengambil manifest resmi Mojang...", "version_manifest_v2.json")
+            report("downloading", "Mengambil manifest resmi Mojang...", "version_manifest_v2.json", force = true)
             val entry = resolveVersionEntry(safeId)
             val jsonSha1 = entry.optString("sha1", "")
 
             // 1. Version JSON
-            report("downloading", "Mengunduh version JSON...", "$safeId.json")
+            report("downloading", "Mengunduh version JSON...", "$safeId.json", force = true)
             val (jsonSkipped, jsonRepaired) = downloadWithResumeAndVerify(
                 url = entry.getString("url"),
                 destFile = versionJsonFile,
                 expectedSha1 = jsonSha1,
                 expectedSize = 0L,
                 label = "$safeId.json",
+                forceReinstall = forceReinstall,
                 onDelta = {}
             )
-            if (jsonSkipped) skipped++ else { verified++; if (jsonRepaired) repaired++ }
+            if (jsonSkipped) skippedAtomic.incrementAndGet() else {
+                verifiedAtomic.incrementAndGet()
+                if (jsonRepaired) repairedAtomic.incrementAndGet()
+            }
 
             val meta = loadAndMergeVersionJson(safeId)
 
@@ -842,16 +868,20 @@ class MinecraftDownloadEngine(
             if (assetIndexObj != null) {
                 assetIndexId = assetIndexObj.optString("id", assetIndexId)
                 val indexFile = resolveInside(assetsIndexesDir, "$assetIndexId.json")
-                report("downloading", "Mengunduh asset index $assetIndexId.json...", "assets/indexes/$assetIndexId.json")
+                report("downloading", "Mengunduh asset index $assetIndexId.json...", "assets/indexes/$assetIndexId.json", force = true)
                 val (idxSkipped, idxRepaired) = downloadWithResumeAndVerify(
                     url = assetIndexObj.getString("url"),
                     destFile = indexFile,
                     expectedSha1 = assetIndexObj.optString("sha1", ""),
                     expectedSize = assetIndexObj.optLong("size", 0L),
                     label = "asset index $assetIndexId",
+                    forceReinstall = forceReinstall,
                     onDelta = {}
                 )
-                if (idxSkipped) skipped++ else { verified++; if (idxRepaired) repaired++ }
+                if (idxSkipped) skippedAtomic.incrementAndGet() else {
+                    verifiedAtomic.incrementAndGet()
+                    if (idxRepaired) repairedAtomic.incrementAndGet()
+                }
                 assetIndexData = runCatching { JSONObject(indexFile.readText(Charsets.UTF_8)) }.getOrElse {
                     indexFile.delete()
                     throw IOException("Asset index $assetIndexId.json rusak (JSON tidak valid).")
@@ -991,7 +1021,7 @@ class MinecraftDownloadEngine(
             // 4. Pre-flight disk space check (only count missing or mismatched files)
             var remainingBytes = 0L
             for (t in tasks) {
-                if (!t.destFile.exists() || (t.size > 0L && t.destFile.length() != t.size)) {
+                if (forceReinstall || !t.destFile.exists() || (t.size > 0L && t.destFile.length() != t.size)) {
                     remainingBytes += t.size
                 }
             }
@@ -999,51 +1029,86 @@ class MinecraftDownloadEngine(
             if (!hasSpace) {
                 val msg = "Penyimpanan tidak cukup untuk Minecraft $safeId. " +
                     "Dibutuhkan ${formatBytes(remainingBytes + MIN_FREE_MARGIN_BYTES)}, tersedia ${formatBytes(freeBytes ?: 0L)}."
-                report("failed", msg, "", msg)
+                report("failed", msg, "", msg, force = true)
                 return JSONObject().put("ok", false).put("versionId", safeId).put("error", msg)
             }
 
-            // 5. Execute downloads
+            // 5. Execute bounded parallel downloads (4 workers), continue on single-file failure
             filesTotal = tasks.size
             bytesTotal = tasks.sumOf { it.size }
-            report("downloading", "Mengunduh $filesTotal file resmi Mojang...", tasks.firstOrNull()?.label.orEmpty())
+            report("downloading", "Mengunduh $filesTotal file resmi Mojang...", tasks.firstOrNull()?.label.orEmpty(), force = true)
 
-            for (task in tasks) {
-                if (cancelFlag.get()) {
-                    report("cancelled", "Unduhan dibatalkan.", task.label)
-                    return JSONObject().put("ok", false).put("versionId", safeId).put("status", "cancelled")
-                }
-                val fileStartBytes = bytesDone
-                val (wasSkipped, wasRepaired) = downloadWithResumeAndVerify(
-                    url = task.url,
-                    destFile = task.destFile,
-                    expectedSha1 = task.sha1,
-                    expectedSize = task.size,
-                    label = task.label,
-                    onDelta = { delta ->
-                        bytesDone += delta
-                        if (bytesDone - fileStartBytes >= 65_536L) {
-                            report("downloading", "Mengunduh ${task.kind}...", task.label)
+            val workerCount = max(1, min(4, tasks.size))
+            val pool = Executors.newFixedThreadPool(workerCount)
+            val futures = mutableListOf<Future<Unit>>()
+            try {
+                for (task in tasks) {
+                    futures.add(pool.submit<Unit> {
+                        if (cancelFlag.get()) return@submit
+                        try {
+                            val (wasSkipped, wasRepaired) = downloadWithResumeAndVerify(
+                                url = task.url,
+                                destFile = task.destFile,
+                                expectedSha1 = task.sha1,
+                                expectedSize = task.size,
+                                label = task.label,
+                                forceReinstall = forceReinstall,
+                                onDelta = { delta ->
+                                    bytesDoneAtomic.addAndGet(delta)
+                                    report("downloading", "Mengunduh ${task.kind}...", task.label)
+                                }
+                            )
+                            if (wasSkipped) {
+                                skippedAtomic.incrementAndGet()
+                                bytesDoneAtomic.addAndGet(task.size)
+                            } else {
+                                verifiedAtomic.incrementAndGet()
+                                if (wasRepaired) repairedAtomic.incrementAndGet()
+                            }
+                        } catch (err: Throwable) {
+                            if (cancelFlag.get() || err.message == "ABORTED") return@submit
+                            failedAtomic.incrementAndGet()
+                            val reason = classifyError(err, task.label)
+                            if (failedFilesList.size < 200) {
+                                failedFilesList.add(
+                                    JSONObject()
+                                        .put("kind", task.kind)
+                                        .put("path", task.label)
+                                        .put("reason", reason)
+                                )
+                            }
+                        } finally {
+                            val done = filesDoneAtomic.incrementAndGet()
+                            report("downloading", "Terverifikasi $done/$filesTotal", task.label)
                         }
-                    }
-                )
-                if (wasSkipped) {
-                    skipped++
-                    bytesDone += task.size
-                } else {
-                    verified++
-                    if (wasRepaired) repaired++
+                    })
                 }
-                filesDone++
-                report("downloading", "Terverifikasi ${filesDone}/$filesTotal", task.label)
+                for (f in futures) {
+                    runCatching { f.get() }
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+
+            if (cancelFlag.get()) {
+                report("cancelled", "Unduhan dibatalkan.", "", force = true)
+                return JSONObject().put("ok", false).put("versionId", safeId).put("status", "cancelled")
             }
 
             // 6. Verify client JAR ZIP integrity & extract natives
-            report("installing", "Memverifikasi client JAR & mengekstrak natives...", "$safeId.jar")
-            val (jarOk, jarErr) = verifyZipReadable(clientJarFile)
-            if (!jarOk) {
-                clientJarFile.delete()
-                throw IOException("Client JAR rusak: $jarErr")
+            report("installing", "Memverifikasi client JAR & mengekstrak natives...", "$safeId.jar", force = true)
+            val clientJarOk = if (clientJarFile.exists() && clientJarFile.length() > 0L) {
+                val (jarOk, jarErr) = verifyZipReadable(clientJarFile)
+                if (!jarOk) {
+                    clientJarFile.delete()
+                    failedAtomic.incrementAndGet()
+                    failedFilesList.add(
+                        JSONObject().put("kind", "client-jar").put("path", "versions/$safeId/$safeId.jar").put("reason", jarErr ?: "JAR rusak")
+                    )
+                    false
+                } else true
+            } else {
+                false
             }
 
             val extractedNatives = mutableSetOf<String>()
@@ -1062,16 +1127,25 @@ class MinecraftDownloadEngine(
                 .put("generatedAt", System.currentTimeMillis())
             JavaCoreEngine.atomicWrite(File(nativesDir, "natives-manifest.json"), nativesManifest.toString(2))
 
-            // 7. Save install-manifest.json
-            val allAssetsDone = scope == "full" && seenAssetHashes.size >= allUniqueHashes.size
+            // 7. Save install-manifest.json honestly
+            val failedCount = failedAtomic.get()
+            val corruptedArr = JSONArray().apply { failedFilesList.forEach { put(it) } }
+            val allAssetsDone = scope == "full" && seenAssetHashes.size >= allUniqueHashes.size && failedCount == 0
             val hasLogging = loggingFile == null || (loggingFile.exists() && loggingFile.length() > 0L)
-            val readyToLaunch = allAssetsDone && hasLogging && extractErrors.length() == 0 && clientJarFile.exists()
+            val readyToLaunch = failedCount == 0 && allAssetsDone && hasLogging && extractErrors.length() == 0 && clientJarOk
+            val integrityStatus = when {
+                !clientJarOk -> "corrupted"
+                failedCount > 0 -> "partial"
+                !readyToLaunch -> "partial"
+                else -> "installed"
+            }
 
             val installManifest = JSONObject()
                 .put("versionId", safeId)
                 .put("type", meta.optString("type", entry.optString("type", "release")))
                 .put("manifestSha1", jsonSha1)
                 .put("mainClass", meta.optString("mainClass", "net.minecraft.client.main.Main"))
+                .put("requiredJavaMajor", meta.optJSONObject("javaVersion")?.optInt("majorVersion", 0) ?: 0)
                 .put("deviceAbi", abi)
                 .put("assetScope", scope)
                 .put("assetIndexId", assetIndexId)
@@ -1085,41 +1159,60 @@ class MinecraftDownloadEngine(
                 .put("assetsTotalInIndex", objectsObj.length())
                 .put("assetsDownloaded", seenAssetHashes.size)
                 .put("assetsBytes", assetsBytes)
-                .put("loggingConfigId", loggingFileObj?.optString("id", JSONObject.NULL.toString()) ?: JSONObject.NULL)
+                .put("loggingConfigId", loggingFileObj?.optString("id", "")?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 .put("loggingConfigPath", if (loggingFile != null) "assets/log_configs/${loggingFile.name}" else JSONObject.NULL)
                 .put("loggingConfigSha1", loggingFileObj?.optString("sha1", "") ?: JSONObject.NULL)
                 .put("loggingConfigSize", loggingFileObj?.optLong("size", 0L) ?: 0L)
                 .put("loggingConfigArgument", loggingArg ?: JSONObject.NULL)
-                .put("integrityStatus", if (readyToLaunch) "installed" else "partial")
+                .put("integrityStatus", integrityStatus)
                 .put("readyToLaunch", readyToLaunch)
-                .put("corruptedFiles", JSONArray())
+                .put("corruptedFiles", corruptedArr)
                 .put("lastVerifiedAt", System.currentTimeMillis())
 
             JavaCoreEngine.atomicWrite(File(versionDir, "install-manifest.json"), installManifest.toString(2))
+
+            if (failedCount > 0) {
+                val errMsg = "$failedCount file gagal diunduh/diverifikasi. Gunakan tombol Repair untuk mengulangi file yang gagal."
+                report("failed", errMsg, "", errMsg, force = true)
+                return JSONObject()
+                    .put("ok", false)
+                    .put("versionId", safeId)
+                    .put("status", integrityStatus)
+                    .put("readyToLaunch", false)
+                    .put("failed", failedCount)
+                    .put("corruptedFiles", corruptedArr)
+                    .put("skippedVerified", skippedAtomic.get())
+                    .put("repaired", repairedAtomic.get())
+                    .put("error", errMsg)
+            }
+
             report(
                 "completed",
                 if (readyToLaunch) "Lengkap & siap dimainkan." else "Core terinstal (unduh aset lengkap sebelum Play).",
-                "Selesai"
+                "Selesai",
+                force = true
             )
             JSONObject()
                 .put("ok", true)
                 .put("versionId", safeId)
-                .put("status", if (readyToLaunch) "installed" else "partial")
+                .put("status", integrityStatus)
                 .put("readyToLaunch", readyToLaunch)
                 .put("librariesCount", librariesCount)
                 .put("assetsDownloaded", seenAssetHashes.size)
                 .put("assetsTotalInIndex", objectsObj.length())
-                .put("skippedVerified", skipped)
-                .put("repaired", repaired)
+                .put("skippedVerified", skippedAtomic.get())
+                .put("repaired", repairedAtomic.get())
+                .put("failed", 0)
         } catch (err: Throwable) {
-            failed++
+            failedAtomic.incrementAndGet()
             val msg = classifyError(err, safeId)
-            report("failed", "Gagal: $msg", "", msg)
+            report("failed", "Gagal: $msg", "", msg, force = true)
             JSONObject()
                 .put("ok", false)
                 .put("versionId", safeId)
                 .put("status", "failed")
                 .put("readyToLaunch", false)
+                .put("failed", failedAtomic.get())
                 .put("error", msg)
         }
     }
@@ -1150,9 +1243,8 @@ class MinecraftDownloadEngine(
 
         // 1. Version JSON
         checked++
-        val expectedJsonSha = runCatching { resolveVersionEntry(safeId).optString("sha1", "") }.getOrDefault(
-            rec?.optString("manifestSha1", "").orEmpty()
-        )
+        val expectedJsonSha = runCatching { resolveVersionEntry(safeId).optString("sha1", "") }
+            .getOrElse { rec?.optString("manifestSha1", "").orEmpty() }
         val jsonCheck = verifyFile(jsonFile, expectedJsonSha, 0L)
         if (!jsonCheck.ok) {
             if (!jsonFile.exists()) missing++
@@ -1167,7 +1259,7 @@ class MinecraftDownloadEngine(
                 .put("missingFiles", missing)
                 .put("corruptedFiles", corrupted)
         }
-        val meta = runCatching { loadAndMergeVersionJson(safeId) }.getOrNull()
+        val meta = runCatching { loadAndMergeLocalVersionJson(versionsDir, safeId) }.getOrNull()
         if (meta == null) {
             addIssue("version-json", "versions/$safeId/$safeId.json", "Format JSON tidak valid")
             return JSONObject()

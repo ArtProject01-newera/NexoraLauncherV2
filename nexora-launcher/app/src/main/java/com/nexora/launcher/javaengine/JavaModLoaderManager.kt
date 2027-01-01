@@ -9,7 +9,12 @@ data class ResolvedLoaderProfile(
     val mainClass: String,
     val extraLibraries: List<File>,
     val extraJvmArgs: List<String>,
-    val extraGameArgs: List<String>
+    val extraGameArgs: List<String>,
+    val installed: Boolean = true,
+    val librariesTotal: Int = 0,
+    val missingLibraries: List<String> = emptyList(),
+    val processorsCount: Int = 0,
+    val processorsPending: Boolean = false
 )
 
 /**
@@ -47,7 +52,12 @@ object JavaModLoaderManager {
                 mainClass = vanillaMainClass,
                 extraLibraries = emptyList(),
                 extraJvmArgs = emptyList(),
-                extraGameArgs = emptyList()
+                extraGameArgs = emptyList(),
+                installed = true,
+                librariesTotal = 0,
+                missingLibraries = emptyList(),
+                processorsCount = 0,
+                processorsPending = false
             )
         }
 
@@ -55,16 +65,36 @@ object JavaModLoaderManager {
         if (manifestFile.exists()) {
             val parsed = runCatching { JSONObject(manifestFile.readText()) }.getOrNull()
             if (parsed != null) {
-                val mainClass = parsed.optString("mainClass", "").ifBlank { defaultMainClass(instance.modLoader, vanillaMainClass) }
+                val mainClass = parsed.optString("mainClass", "").ifBlank {
+                    defaultMainClass(instance.modLoader, vanillaMainClass)
+                }
                 val libsDir = File(minecraftRoot, "libraries")
                 val libs = mutableListOf<File>()
+                val missing = mutableListOf<String>()
+                var totalLibs = 0
                 val libsArr = parsed.optJSONArray("libraries")
                 if (libsArr != null) {
+                    val abi = JavaCoreEngine.targetAbi()
                     for (i in 0 until libsArr.length()) {
                         val libObj = libsArr.optJSONObject(i) ?: continue
-                        val rel = mavenCoordToPath(libObj.optString("name", "")) ?: continue
+                        val rules = libObj.optJSONArray("rules")
+                        if (rules != null && !MinecraftDownloadEngine.isLibraryAllowed(rules, abi)) continue
+                        val artifactPath = libObj.optJSONObject("downloads")
+                            ?.optJSONObject("artifact")
+                            ?.optString("path", "")
+                            ?.takeIf { it.isNotBlank() }
+                        val rel = artifactPath ?: mavenCoordToPath(libObj.optString("name", "")) ?: continue
+                        if (rel.contains("..") || rel.contains('\u0000')) continue
+                        totalLibs++
                         val jar = File(libsDir, rel)
-                        if (jar.exists()) libs.add(jar)
+                        val expectedSize = libObj.optJSONObject("downloads")
+                            ?.optJSONObject("artifact")
+                            ?.optLong("size", 0L) ?: 0L
+                        if (jar.exists() && jar.length() > 0L && (expectedSize <= 0L || jar.length() == expectedSize)) {
+                            libs.add(jar)
+                        } else {
+                            missing.add("libraries/$rel")
+                        }
                     }
                 }
                 val jvmArgs = mutableListOf<String>()
@@ -90,13 +120,25 @@ object JavaModLoaderManager {
                         gameArgs.add(launchTarget)
                     }
                 }
+                val processorsCount = parsed.optInt("processorsCount", 0)
+                val processorsPending = parsed.optBoolean("processorsPending", false)
+                val requiresManual = parsed.optBoolean("requiresManualInstaller", false)
+                val hasStubOnly = parsed.optBoolean("isStubOnly", false) ||
+                    (totalLibs == 0 && parsed.optString("mainClass", "").isBlank())
+                val isInstalled = !hasStubOnly && !requiresManual && missing.isEmpty() && !processorsPending
+
                 return ResolvedLoaderProfile(
                     loader = instance.modLoader,
                     loaderVersion = instance.modLoaderVersion,
                     mainClass = mainClass,
                     extraLibraries = libs,
                     extraJvmArgs = jvmArgs,
-                    extraGameArgs = gameArgs
+                    extraGameArgs = gameArgs,
+                    installed = isInstalled,
+                    librariesTotal = totalLibs,
+                    missingLibraries = missing,
+                    processorsCount = processorsCount,
+                    processorsPending = processorsPending
                 )
             }
         }
@@ -107,7 +149,12 @@ object JavaModLoaderManager {
             mainClass = defaultMainClass(instance.modLoader, vanillaMainClass),
             extraLibraries = emptyList(),
             extraJvmArgs = emptyList(),
-            extraGameArgs = emptyList()
+            extraGameArgs = emptyList(),
+            installed = false,
+            librariesTotal = 0,
+            missingLibraries = listOf("nexora-loader.json"),
+            processorsCount = 0,
+            processorsPending = false
         )
     }
 
@@ -118,13 +165,20 @@ object JavaModLoaderManager {
         else -> fallback
     }
 
-    private fun mavenCoordToPath(coord: String): String? {
-        val parts = coord.split(":")
+    fun mavenCoordToPath(coord: String): String? {
+        val trimmed = coord.trim()
+        if (trimmed.isEmpty()) return null
+        val atIdx = trimmed.indexOf('@')
+        val ext = if (atIdx >= 0) trimmed.substring(atIdx + 1).trim().ifEmpty { "jar" } else "jar"
+        val base = if (atIdx >= 0) trimmed.substring(0, atIdx) else trimmed
+        val parts = base.split(":")
         if (parts.size < 3) return null
-        val group = parts[0].replace('.', '/')
-        val artifact = parts[1]
-        val version = parts[2]
-        val classifier = if (parts.size >= 4) "-${parts[3]}" else ""
-        return "$group/$artifact/$version/$artifact-$version$classifier.jar"
+        val group = parts[0].trim().replace('.', '/')
+        val artifact = parts[1].trim()
+        val version = parts[2].trim()
+        if (group.isEmpty() || artifact.isEmpty() || version.isEmpty()) return null
+        val classifier = if (parts.size >= 4 && parts[3].trim().isNotEmpty()) "-${parts[3].trim()}" else ""
+        val rel = "$group/$artifact/$version/$artifact-$version$classifier.$ext"
+        return if (rel.contains("..") || rel.contains('\u0000')) null else rel
     }
 }

@@ -394,20 +394,35 @@ class NexoraWebBridge(
                 runtimeId = runtimeId,
                 rendererId = "auto"
             )
+            var loaderStatus: JSONObject? = null
             if (loader != "vanilla" && loader != "optifine" && loaderVersion != null) {
                 val payload = runCatching { LoaderCatalogClient.fetchOfficialLoaderVersions(loader, versionId) }.getOrNull()
                 val entry = payload?.versions?.firstOrNull { it.version == loaderVersion }
-                if (entry != null) {
-                    runCatching {
-                        LoaderCatalogClient.saveLoaderProfileJson(
-                            loader = loader,
-                            mcVersion = versionId,
-                            loaderVersion = entry.version,
-                            installerUrl = entry.installerUrl ?: entry.metadataUrl,
-                            gameDir = inst.gameDir
-                        )
-                    }
+                loaderStatus = if (entry != null) {
+                    LoaderCatalogClient.installLoader(
+                        loader = loader,
+                        mcVersion = versionId,
+                        loaderVersion = entry.version,
+                        installerUrl = entry.installerUrl ?: entry.metadataUrl,
+                        gameDir = inst.gameDir,
+                        minecraftRoot = app.storageManager.minecraftDir
+                    )
+                } else {
+                    JSONObject()
+                        .put("ok", false)
+                        .put("status", "not_found")
+                        .put("loader", loader)
+                        .put("error", "Versi $loader '$loaderVersion' tidak ditemukan pada katalog resmi.")
                 }
+            } else if (loader == "optifine") {
+                loaderStatus = LoaderCatalogClient.installLoader(
+                    loader = "optifine",
+                    mcVersion = versionId,
+                    loaderVersion = loaderVersion,
+                    installerUrl = null,
+                    gameDir = inst.gameDir,
+                    minecraftRoot = app.storageManager.minecraftDir
+                )
             }
             if (loader == "fabric" && installFabricApi) {
                 val fapi = runCatching { LoaderCatalogClient.fetchFabricApiDependency(versionId) }.getOrNull()
@@ -415,13 +430,14 @@ class NexoraWebBridge(
                     runCatching { LoaderCatalogClient.downloadFabricApiJar(fapi, inst.modsDir) }
                 }
             }
-            return okJson(
-                JSONObject()
-                    .put("instance", instanceToJson(inst))
-                    .put("instances", listInstancesJson())
-                    .put("vanillaDownloadStarted", false),
-                status = 201
-            )
+            val resp = JSONObject()
+                .put("instance", instanceToJson(inst))
+                .put("instances", listInstancesJson())
+                .put("vanillaDownloadStarted", false)
+            if (loaderStatus != null) {
+                resp.put("loaderStatus", loaderStatus)
+            }
+            return okJson(resp, status = 201)
         }
         if (rawPath.startsWith("/api/instances/") && rawPath.endsWith("/duplicate") && method == "POST") {
             val id = decodeSeg(rawPath.removePrefix("/api/instances/").removeSuffix("/duplicate"))
@@ -731,13 +747,16 @@ class NexoraWebBridge(
         if (rawPath == "/api/mojang-manifest" && method == "GET") {
             val force = query["refresh"] == "true" || query["force"] == "true"
             val typeFilter = (query["type"] ?: "all").lowercase(Locale.US)
+            val searchQ = (query["query"] ?: query["q"] ?: "").trim().lowercase(Locale.US)
+            val sortOrder = if ((query["sort"] ?: "newest").equals("oldest", ignoreCase = true)) "oldest" else "newest"
             val manifest = downloadEngine.fetchManifest(forceRefresh = force)
             val allVers = manifest.optJSONArray("versions") ?: JSONArray()
-            val filtered = JSONArray()
+            val matchedList = mutableListOf<JSONObject>()
             var countRel = 0; var countSnap = 0; var countBeta = 0; var countAlpha = 0
             val installedIds = listInstalledVersionIds()
             for (i in 0 until allVers.length()) {
                 val v = allVers.optJSONObject(i) ?: continue
+                val id = v.optString("id", "")
                 val t = v.optString("type", "")
                 when (t) {
                     "release" -> countRel++
@@ -745,14 +764,23 @@ class NexoraWebBridge(
                     "old_beta" -> countBeta++
                     "old_alpha" -> countAlpha++
                 }
-                if (typeFilter == "all" || typeFilter == t || (typeFilter == "installed" && installedIds.contains(v.optString("id")))) {
-                    filtered.put(v)
+                val matchType = typeFilter == "all" || typeFilter == t || (typeFilter == "installed" && installedIds.contains(id))
+                val matchQuery = searchQ.isEmpty() || id.lowercase(Locale.US).contains(searchQ) || t.contains(searchQ)
+                if (matchType && matchQuery) {
+                    matchedList.add(v)
                 }
             }
+            val sortedList = if (sortOrder == "oldest") {
+                matchedList.sortedBy { it.optString("releaseTime", "") }
+            } else {
+                matchedList.sortedByDescending { it.optString("releaseTime", "") }
+            }
+            val filtered = JSONArray().apply { sortedList.forEach { put(it) } }
             return okJson(
                 JSONObject()
                     .put("source", "piston-meta.mojang.com")
                     .put("fetchedAt", nowIso())
+                    .put("sort", sortOrder)
                     .put("latest", manifest.optJSONObject("latest") ?: JSONObject())
                     .put("counts", JSONObject()
                         .put("all", allVers.length())
@@ -775,6 +803,22 @@ class NexoraWebBridge(
                     .put("activeVersionId", prefs.getString("activeVersionId", null) ?: JSONObject.NULL)
             )
         }
+        if (rawPath == "/api/versions/history" && method == "GET") {
+            val history = JSONArray()
+            val installedArr = listInstalledVersionsJson()
+            for (i in 0 until installedArr.length()) {
+                val rec = installedArr.optJSONObject(i) ?: continue
+                history.put(
+                    JSONObject()
+                        .put("versionId", rec.optString("versionId"))
+                        .put("type", rec.optString("type", "release"))
+                        .put("integrityStatus", rec.optString("integrityStatus", "installed"))
+                        .put("readyToLaunch", rec.optBoolean("readyToLaunch", false))
+                        .put("lastVerifiedAt", rec.opt("lastVerifiedAt") ?: JSONObject.NULL)
+                )
+            }
+            return okJson(JSONObject().put("history", history))
+        }
         if (rawPath == "/api/versions/active" && method == "POST") {
             val verId = bodyJson().optString("versionId", "").trim()
             prefs.edit().putString("activeVersionId", verId).apply()
@@ -787,70 +831,43 @@ class NexoraWebBridge(
             val b = bodyJson()
             val versionId = b.optString("versionId", "").trim()
             val scopeStr = if (b.optString("assetScope", "full") == "core") "core" else "full"
-            val abi = JavaCoreEngine.targetAbi()
-            if (versionId.isBlank()) return errJson(400, "versionId wajib diisi.")
-            if (versionJobRunning.get()) return errJson(409, "Unduhan versi lain sedang berjalan.")
-            val jobId = "job_${UUID.randomUUID().toString().replace("-", "").take(10)}"
-            val job = JSONObject()
-                .put("id", jobId)
-                .put("versionId", versionId)
-                .put("type", "release")
-                .put("abi", abi)
-                .put("assetScope", scopeStr)
-                .put("state", "downloading")
-                .put("phase", "Menyiapkan metadata Mojang")
-                .put("currentFile", "")
-                .put("progress", 0)
-                .put("bytesDone", 0)
-                .put("bytesTotal", 0)
-                .put("filesDone", 0)
-                .put("filesTotal", 0)
-                .put("startedAt", nowIso())
-                .put("updatedAt", nowIso())
-                .put("isRepair", b.optBoolean("isRepair", false))
-                .put("recentEvents", JSONArray())
-            versionJobs[jobId] = job
-            versionJobRunning.set(true)
-            broadcastVersionJobs()
-
-            scope.launch(Dispatchers.IO) {
-                try {
-                    downloadEngine.installVersion(versionId, abi, scopeStr) { snap ->
-                        job.put("state", snap.state)
-                            .put("phase", snap.phase)
-                            .put("currentFile", snap.currentFile)
-                            .put("progress", snap.progressPercent)
-                            .put("bytesDone", snap.bytesDone)
-                            .put("bytesTotal", snap.bytesTotal)
-                            .put("filesDone", snap.filesDone)
-                            .put("filesTotal", snap.filesTotal)
-                            .put("verifiedCount", snap.verified)
-                            .put("skippedVerifiedCount", snap.skippedVerified)
-                            .put("repairedCount", snap.repaired)
-                            .put("failedCount", snap.failed)
-                            .put("speedBytesPerSec", snap.speedBytesPerSec)
-                            .put("etaSeconds", snap.etaSeconds ?: JSONObject.NULL)
-                            .put("error", snap.error ?: JSONObject.NULL)
-                            .put("updatedAt", nowIso())
-                        broadcastVersionJobs()
-                    }
-                    job.put("state", "completed").put("progress", 100).put("finishedAt", nowIso())
-                    prefs.edit().putString("activeVersionId", versionId).apply()
-                } catch (err: Throwable) {
-                    job.put("state", "failed")
-                        .put("error", err.message ?: "Gagal mengunduh versi Minecraft.")
-                        .put("finishedAt", nowIso())
-                } finally {
-                    versionJobRunning.set(false)
-                    broadcastVersionJobs()
-                }
-            }
-            return okJson(JSONObject().put("job", job).put("jobs", buildVersionJobsPayload().optJSONArray("jobs")), status = 202)
+            val forceReinstall = b.optBoolean("forceReinstall", false)
+            val isRepair = b.optBoolean("isRepair", false)
+            return startNativeVersionJob(versionId, scopeStr, isRepair, forceReinstall)
+        }
+        if (rawPath.startsWith("/api/versions/") && rawPath.endsWith("/repair") && method == "POST") {
+            val verId = decodeSeg(rawPath.removePrefix("/api/versions/").removeSuffix("/repair"))
+            val b = runCatching { bodyJson() }.getOrElse { JSONObject() }
+            val forceReinstall = b.optBoolean("forceReinstall", false)
+            return startNativeVersionJob(verId, "full", isRepair = true, forceReinstall = forceReinstall)
+        }
+        if (rawPath.startsWith("/api/versions/") && rawPath.endsWith("/reinstall") && method == "POST") {
+            val verId = decodeSeg(rawPath.removePrefix("/api/versions/").removeSuffix("/reinstall"))
+            return startNativeVersionJob(verId, "full", isRepair = false, forceReinstall = true)
         }
         if (rawPath.startsWith("/api/versions/jobs/") && rawPath.endsWith("/cancel") && method == "POST") {
             downloadEngine.cancelActiveDownload()
+            val jobId = decodeSeg(rawPath.removePrefix("/api/versions/jobs/").removeSuffix("/cancel"))
+            versionJobs[jobId]?.put("state", "cancelled")?.put("updatedAt", nowIso())
             broadcastVersionJobs()
             return okJson(JSONObject().put("ok", true))
+        }
+        if (rawPath.startsWith("/api/versions/jobs/") && rawPath.endsWith("/pause") && method == "POST") {
+            downloadEngine.cancelActiveDownload()
+            val jobId = decodeSeg(rawPath.removePrefix("/api/versions/jobs/").removeSuffix("/pause"))
+            versionJobs[jobId]?.put("state", "paused")?.put("phase", "Dijeda (progress tersimpan)")?.put("updatedAt", nowIso())
+            broadcastVersionJobs()
+            return okJson(JSONObject().put("ok", true))
+        }
+        if (rawPath.startsWith("/api/versions/jobs/") && rawPath.endsWith("/resume") && method == "POST") {
+            val jobId = decodeSeg(rawPath.removePrefix("/api/versions/jobs/").removeSuffix("/resume"))
+            val existing = versionJobs[jobId] ?: return errJson(404, "Job unduhan tidak ditemukan.")
+            return startNativeVersionJob(
+                existing.optString("versionId"),
+                existing.optString("assetScope", "full"),
+                isRepair = existing.optBoolean("isRepair", false),
+                forceReinstall = false
+            )
         }
         if (rawPath.startsWith("/api/versions/") && rawPath.endsWith("/verify") && method == "POST") {
             val verId = decodeSeg(rawPath.removePrefix("/api/versions/").removeSuffix("/verify"))
@@ -928,6 +945,53 @@ class NexoraWebBridge(
                     .put("versions", arr)
                     .put("note", payload.note ?: JSONObject.NULL)
             )
+        }
+        if (rawPath.startsWith("/api/loaders/status/") && method == "GET") {
+            val instId = decodeSeg(rawPath.removePrefix("/api/loaders/status/"))
+            val inst = instanceManager.getInstance(instId) ?: return errJson(404, "Instance tidak ditemukan.")
+            val status = LoaderCatalogClient.verifyLoaderStatus(
+                gameDir = inst.gameDir,
+                minecraftRoot = app.storageManager.minecraftDir,
+                loader = inst.modLoader,
+                loaderVersion = inst.modLoaderVersion
+            )
+            return okJson(status.put("instanceId", inst.id).put("versionId", inst.versionId))
+        }
+        if (rawPath.startsWith("/api/mods/instances/") && rawPath.endsWith("/loader") && method == "PUT") {
+            val instId = decodeSeg(rawPath.removePrefix("/api/mods/instances/").removeSuffix("/loader"))
+            val inst = instanceManager.getInstance(instId) ?: return errJson(404, "Instance tidak ditemukan.")
+            val b = bodyJson()
+            val loader = b.optString("loader", "vanilla").trim().lowercase(Locale.US)
+            val loaderVer = b.optString("loaderVersion", "").trim().ifBlank { null }
+            val updated = instanceManager.updateInstance(instId) { cur ->
+                cur.copy(modLoader = loader, modLoaderVersion = if (loader == "vanilla") null else loaderVer)
+            } ?: inst
+            val result = if (loader != "vanilla" && loader != "optifine" && loaderVer != null) {
+                val payload = runCatching { LoaderCatalogClient.fetchOfficialLoaderVersions(loader, updated.versionId) }.getOrNull()
+                val entry = payload?.versions?.firstOrNull { it.version == loaderVer }
+                if (entry != null) {
+                    LoaderCatalogClient.installLoader(
+                        loader = loader,
+                        mcVersion = updated.versionId,
+                        loaderVersion = entry.version,
+                        installerUrl = entry.installerUrl ?: entry.metadataUrl,
+                        gameDir = updated.gameDir,
+                        minecraftRoot = app.storageManager.minecraftDir
+                    )
+                } else {
+                    JSONObject().put("ok", false).put("status", "not_found").put("error", "Versi loader tidak ditemukan.")
+                }
+            } else {
+                LoaderCatalogClient.installLoader(
+                    loader = loader,
+                    mcVersion = updated.versionId,
+                    loaderVersion = loaderVer,
+                    installerUrl = null,
+                    gameDir = updated.gameDir,
+                    minecraftRoot = app.storageManager.minecraftDir
+                )
+            }
+            return okJson(JSONObject().put("instance", instanceToJson(updated)).put("loaderStatus", result))
         }
 
         // ---- Mods / Resource Packs / Shaders / Modrinth Search ----
@@ -1721,43 +1785,145 @@ class NexoraWebBridge(
         }.orEmpty().map { it.name }.toSet()
     }
 
+    private fun startNativeVersionJob(
+        versionId: String,
+        scopeStr: String,
+        isRepair: Boolean,
+        forceReinstall: Boolean
+    ): JSONObject {
+        val abi = JavaCoreEngine.targetAbi()
+        if (versionId.isBlank()) return errJson(400, "versionId wajib diisi.")
+        if (versionJobRunning.get()) return errJson(409, "Unduhan versi lain sedang berjalan.")
+        val jobId = "job_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val job = JSONObject()
+            .put("id", jobId)
+            .put("versionId", versionId)
+            .put("type", "release")
+            .put("abi", abi)
+            .put("assetScope", scopeStr)
+            .put("state", "downloading")
+            .put("phase", if (forceReinstall) "Memulai instalasi ulang" else if (isRepair) "Memperbaiki file rusak" else "Menyiapkan metadata Mojang")
+            .put("currentFile", "")
+            .put("progress", 0)
+            .put("bytesDone", 0)
+            .put("bytesTotal", 0)
+            .put("filesDone", 0)
+            .put("filesTotal", 0)
+            .put("startedAt", nowIso())
+            .put("updatedAt", nowIso())
+            .put("isRepair", isRepair)
+            .put("forceReinstall", forceReinstall)
+            .put("failedFiles", JSONArray())
+            .put("recentEvents", JSONArray())
+        versionJobs[jobId] = job
+        versionJobRunning.set(true)
+        broadcastVersionJobs()
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                val res = downloadEngine.installVersion(versionId, abi, scopeStr, forceReinstall) { snap ->
+                    job.put("state", snap.state)
+                        .put("phase", snap.phase)
+                        .put("currentFile", snap.currentFile)
+                        .put("progress", snap.progressPercent)
+                        .put("bytesDone", snap.bytesDone)
+                        .put("bytesTotal", snap.bytesTotal)
+                        .put("filesDone", snap.filesDone)
+                        .put("filesTotal", snap.filesTotal)
+                        .put("verifiedCount", snap.verified)
+                        .put("skippedVerifiedCount", snap.skippedVerified)
+                        .put("repairedCount", snap.repaired)
+                        .put("failedCount", snap.failed)
+                        .put("speedBytesPerSec", snap.speedBytesPerSec)
+                        .put("etaSeconds", snap.etaSeconds ?: JSONObject.NULL)
+                        .put("error", snap.error ?: JSONObject.NULL)
+                        .put("updatedAt", nowIso())
+                    broadcastVersionJobs()
+                }
+                val ok = res.optBoolean("ok", false)
+                val status = res.optString("status", if (ok) "installed" else "failed")
+                if (status == "cancelled") {
+                    job.put("state", "cancelled").put("finishedAt", nowIso())
+                } else if (ok && res.optInt("failed", 0) == 0) {
+                    job.put("state", "completed").put("progress", 100).put("finishedAt", nowIso())
+                    prefs.edit().putString("activeVersionId", versionId).apply()
+                } else {
+                    job.put("state", "failed")
+                        .put("error", res.optString("error", "Sebagian file gagal diunduh/diverifikasi."))
+                        .put("failedFiles", res.optJSONArray("corruptedFiles") ?: JSONArray())
+                        .put("finishedAt", nowIso())
+                }
+            } catch (err: Throwable) {
+                job.put("state", "failed")
+                    .put("error", err.message ?: "Gagal mengunduh versi Minecraft.")
+                    .put("finishedAt", nowIso())
+            } finally {
+                versionJobRunning.set(false)
+                broadcastVersionJobs()
+            }
+        }
+        return okJson(JSONObject().put("job", job).put("jobs", buildVersionJobsPayload().optJSONArray("jobs")), status = 202)
+    }
+
     private fun listInstalledVersionsJson(): JSONArray {
         val arr = JSONArray()
         val abi = JavaCoreEngine.targetAbi()
-        for (id in listInstalledVersionIds().sorted()) {
-            val verDir = File(app.storageManager.minecraftDir, "versions/$id")
+        val versionsDir = File(app.storageManager.minecraftDir, "versions")
+        val candidates = versionsDir.listFiles { f -> f.isDirectory }.orEmpty().sortedBy { it.name }
+        for (verDir in candidates) {
+            val id = verDir.name
+            val jsonFile = File(verDir, "$id.json")
             val jar = File(verDir, "$id.jar")
+            val manifestFile = File(verDir, "install-manifest.json")
+            if (!jsonFile.exists() && !jar.exists() && !manifestFile.exists()) continue
+
+            val rec = if (manifestFile.exists()) {
+                runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            } else null
             val javaReq = LoaderCatalogClient.inferJavaReqForMc(id, app.storageManager.minecraftDir)
+            val expectedSize = rec?.optLong("clientJarSize", 0L) ?: 0L
+            val jarOk = jar.exists() && jar.length() > 0L && (expectedSize <= 0L || jar.length() == expectedSize)
+            val corrupted = rec?.optJSONArray("corruptedFiles") ?: JSONArray()
+            val status = when {
+                !jsonFile.exists() && !jar.exists() -> "missing"
+                !jsonFile.exists() || !jarOk -> "corrupted"
+                rec == null -> "partial"
+                corrupted.length() > 0 -> "corrupted"
+                rec.optString("assetScope") == "core" -> "partial"
+                else -> rec.optString("integrityStatus", "partial")
+            }
+            val ready = status == "installed" && corrupted.length() == 0
+            val reqJavaMajor = rec?.optInt("requiredJavaMajor", 0)?.takeIf { it >= 8 } ?: javaReq.major
             arr.put(
                 JSONObject()
                     .put("versionId", id)
-                    .put("type", "release")
-                    .put("releaseTime", "")
-                    .put("manifestSha1", "")
-                    .put("mainClass", "net.minecraft.client.main.Main")
-                    .put("requiredJavaMajor", javaReq.major)
-                    .put("recommendedRuntimeId", if (javaReq.major <= 8) "internal-8" else if (javaReq.major <= 17) "internal-17" else "internal-21")
-                    .put("deviceAbi", abi)
-                    .put("assetScope", "full")
-                    .put("assetIndexId", "")
-                    .put("clientJarSize", jar.length())
-                    .put("clientJarSha1", "")
-                    .put("librariesCount", 0)
-                    .put("librariesBytes", 0)
-                    .put("nativesCount", 0)
-                    .put("nativesExtracted", JSONArray())
-                    .put("assetsTotalInIndex", 0)
-                    .put("assetsDownloaded", 0)
-                    .put("assetsBytes", 0)
+                    .put("type", rec?.optString("type", "release") ?: "release")
+                    .put("releaseTime", rec?.optString("releaseTime", "") ?: "")
+                    .put("manifestSha1", rec?.optString("manifestSha1", "") ?: "")
+                    .put("mainClass", rec?.optString("mainClass", "net.minecraft.client.main.Main") ?: "net.minecraft.client.main.Main")
+                    .put("requiredJavaMajor", reqJavaMajor)
+                    .put("recommendedRuntimeId", if (reqJavaMajor <= 8) "internal-8" else if (reqJavaMajor <= 17) "internal-17" else "internal-21")
+                    .put("deviceAbi", rec?.optString("deviceAbi", abi) ?: abi)
+                    .put("assetScope", rec?.optString("assetScope", "full") ?: "full")
+                    .put("assetIndexId", rec?.optString("assetIndexId", "") ?: "")
+                    .put("clientJarSize", if (jar.exists()) jar.length() else 0L)
+                    .put("clientJarSha1", rec?.optString("clientJarSha1", "") ?: "")
+                    .put("librariesCount", rec?.optInt("librariesCount", 0) ?: 0)
+                    .put("librariesBytes", rec?.optLong("librariesBytes", 0L) ?: 0L)
+                    .put("nativesCount", rec?.optInt("nativesCount", 0) ?: 0)
+                    .put("nativesExtracted", rec?.optJSONArray("nativesExtracted") ?: JSONArray())
+                    .put("assetsTotalInIndex", rec?.optInt("assetsTotalInIndex", 0) ?: 0)
+                    .put("assetsDownloaded", rec?.optInt("assetsDownloaded", 0) ?: 0)
+                    .put("assetsBytes", rec?.optLong("assetsBytes", 0L) ?: 0L)
                     .put("totalBytesOnDisk", directorySize(verDir))
-                    .put("integrityStatus", "installed")
-                    .put("corruptedFiles", JSONArray())
-                    .put("lastVerifiedAt", JSONObject.NULL)
-                    .put("installedAt", nowIso())
+                    .put("integrityStatus", status)
+                    .put("corruptedFiles", corrupted)
+                    .put("lastVerifiedAt", rec?.opt("lastVerifiedAt") ?: JSONObject.NULL)
+                    .put("installedAt", rec?.opt("installedAt") ?: nowIso())
                     .put("updatedAt", nowIso())
                     .put("minecraftArgumentsPreview", "")
-                    .put("lwjglGeneration", if (javaReq.major <= 8) 2 else 3)
-                    .put("readyToLaunch", true)
+                    .put("lwjglGeneration", if (reqJavaMajor <= 8) 2 else 3)
+                    .put("readyToLaunch", ready)
             )
         }
         return arr

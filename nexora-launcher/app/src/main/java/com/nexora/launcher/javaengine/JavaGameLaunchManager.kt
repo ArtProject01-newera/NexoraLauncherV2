@@ -116,14 +116,37 @@ class JavaGameLaunchManager(
         val assetIndexId = assetIndexObj?.optString("id", "legacy") ?: "legacy"
         val requiredJavaMajor = versionMeta.optJSONObject("javaVersion")?.optInt("majorVersion", 0) ?: 0
         val loaderProfile = JavaModLoaderManager.resolveProfile(instance, minecraftRoot, vanillaMainClass)
-
-        checks.put(
-            checkItem(
-                "Minecraft ${instance.versionId} (${loaderProfile.loader})",
-                "pass",
-                "mainClass=${loaderProfile.mainClass}, assetIndex=$assetIndexId"
+        if (loaderProfile.loader != "vanilla") {
+            when {
+                loaderProfile.processorsPending -> {
+                    val msg = "Mod Loader (${loaderProfile.loader}): ${loaderProfile.processorsCount} installer processor belum dijalankan."
+                    blocking.put(msg)
+                    checks.put(checkItem("Mod loader (${loaderProfile.loader})", "fail", msg))
+                }
+                !loaderProfile.installed || loaderProfile.missingLibraries.isNotEmpty() -> {
+                    val msg = "Mod Loader (${loaderProfile.loader}): ${loaderProfile.missingLibraries.size} library hilang/belum terpasang. Jalankan Repair."
+                    blocking.put(msg)
+                    checks.put(checkItem("Mod loader (${loaderProfile.loader})", "fail", msg))
+                }
+                else -> {
+                    checks.put(
+                        checkItem(
+                            "Minecraft ${instance.versionId} (${loaderProfile.loader})",
+                            "pass",
+                            "mainClass=${loaderProfile.mainClass}, assetIndex=$assetIndexId, loaderLibs=${loaderProfile.extraLibraries.size}/${loaderProfile.librariesTotal}"
+                        )
+                    )
+                }
+            }
+        } else {
+            checks.put(
+                checkItem(
+                    "Minecraft ${instance.versionId} (${loaderProfile.loader})",
+                    "pass",
+                    "mainClass=${loaderProfile.mainClass}, assetIndex=$assetIndexId"
+                )
             )
-        )
+        }
 
         // Check Java Runtime strictly (never treat folder or config presence alone as active)
         val rawRequestedRt = runtimeId?.takeIf { it.isNotBlank() && it != "auto" }
@@ -205,19 +228,19 @@ class JavaGameLaunchManager(
         for (i in 0 until libsArr.length()) {
             val lib = libsArr.optJSONObject(i) ?: continue
             if (!MinecraftDownloadEngine.isLibraryAllowed(lib.optJSONArray("rules"), abi)) continue
-            val artifact = lib.optJSONObject("downloads")?.optJSONObject("artifact") ?: continue
-            val relPath = artifact.optString("path", "").ifBlank {
-                MinecraftDownloadEngine.mavenNameToPath(lib.optString("name", "")).orEmpty()
-            }
+            val artifact = lib.optJSONObject("downloads")?.optJSONObject("artifact")
+            val relPath = artifact?.optString("path", "")?.takeIf { it.isNotBlank() }
+                ?: MinecraftDownloadEngine.mavenNameToPath(lib.optString("name", "")).orEmpty()
             if (relPath.isBlank() || !seenLibPaths.add(relPath)) continue
-            val expectedSize = artifact.optLong("size", 0L)
+            val expectedSize = artifact?.optLong("size", 0L) ?: 0L
             val jarFile = File(librariesDir, relPath)
-            if (jarFile.exists() && (expectedSize <= 0L || jarFile.length() == expectedSize)) {
+            if (jarFile.exists() && jarFile.length() > 0L && (expectedSize <= 0L || jarFile.length() == expectedSize)) {
                 classpathEntries.add(jarFile.absolutePath)
             } else {
-                missingLibs.put(relPath)
+                missingLibs.put("libraries/$relPath")
             }
         }
+        loaderProfile.missingLibraries.forEach { missingLibs.put(it) }
         loaderProfile.extraLibraries.forEach { jar ->
             if (!classpathEntries.contains(jar.absolutePath)) {
                 classpathEntries.add(jar.absolutePath)
@@ -467,6 +490,26 @@ class JavaGameLaunchManager(
             .put("resolution_width", width.coerceIn(320, 3840))
             .put("resolution_height", height.coerceIn(240, 2160))
 
+        val validationSteps = JSONArray()
+            .put(JSONObject().put("stage", 1).put("id", "minecraft_install").put("label", "Instalasi Minecraft")
+                .put("status", if (versionJsonFile.exists() && clientJarFile.exists() && loaderProfile.installed) "pass" else "fail"))
+            .put(JSONObject().put("stage", 2).put("id", "account").put("label", "Akun & profil")
+                .put("status", if (blocking.toString().contains("Authentication Error:")) "fail" else "pass"))
+            .put(JSONObject().put("stage", 3).put("id", "java_runtime").put("label", "Runtime Java (${rtSpec.majorVersion})")
+                .put("status", if (rtSpec.isRunnable && (requiredJavaMajor == 0 || rtSpec.majorVersion >= requiredJavaMajor)) "pass" else "fail"))
+            .put(JSONObject().put("stage", 4).put("id", "libraries_natives_assets").put("label", "Libraries, natives & assets")
+                .put("status", if (missingLibs.length() == 0 && !blocking.toString().contains("asset", ignoreCase = true)) "pass" else "fail"))
+            .put(JSONObject().put("stage", 5).put("id", "renderer").put("label", "Renderer OpenGL ES ($chosenRenderer)")
+                .put("status", if (NativeBridge.isJavaEngineReady()) "pass" else "fail"))
+            .put(JSONObject().put("stage", 6).put("id", "main_class").put("label", "Main class (${loaderProfile.mainClass})")
+                .put("status", if (loaderProfile.mainClass.isNotBlank() && missingLibs.length() == 0) "pass" else "fail"))
+            .put(JSONObject().put("stage", 7).put("id", "game_loading").put("label", "Proses loading game")
+                .put("status", "pending"))
+            .put(JSONObject().put("stage", 8).put("id", "main_menu").put("label", "Menu utama Minecraft")
+                .put("status", "pending"))
+            .put(JSONObject().put("stage", 9).put("id", "touch_controls").put("label", "Kontrol sentuh (aktif setelah game berjalan)")
+                .put("status", "pending"))
+
         return JSONObject()
             .put("ok", true)
             .put(
@@ -475,7 +518,10 @@ class JavaGameLaunchManager(
                     .put("ready_to_launch", blocking.length() == 0)
                     .put("engine", "java_native")
                     .put("blocking_reasons", blocking)
+                    .put("missing_files", missingLibs)
+                    .put("can_repair", missingLibs.length() > 0 || blocking.toString().contains("Missing Libraries:"))
                     .put("checks", checks)
+                    .put("steps", validationSteps)
                     .put("config", config)
             )
             .toString()
