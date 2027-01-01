@@ -94,19 +94,71 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
 
-      - name: Install npm dependencies, type-check, build React UI, and sync to Android assets
+      - name: Validate Node.js & npm versions
         working-directory: .
         run: |
-          npm install --no-audit --no-fund
+          NODE_VER="$(node -v)"
+          NPM_VER="$(npm -v)"
+          echo "Node.js: ${NODE_VER} | npm: ${NPM_VER}"
+          node -e '
+            const [maj, min] = process.versions.node.split(".").map(Number);
+            if (maj < 22 || (maj === 22 && min < 12)) {
+              console.error(`ERROR: Node.js ${process.versions.node} does not satisfy Vite 8 requirement (>=22.12.0).`);
+              process.exit(1);
+            }
+          '
+
+      - name: Install dependencies (npm ci), type-check, build React UI, verify dist & sync Android assets
+        working-directory: .
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "ERROR: Missing package-lock.json. Commit package-lock.json before running npm ci." >&2
+            exit 1
+          fi
+          npm ci --no-audit --no-fund
+          npm ls vite esbuild @vitejs/plugin-react @tailwindcss/vite tsx --depth=0
           npm run lint
           rm -rf dist nexora-launcher/app/src/main/assets/www
           npm run build
+          test -s dist/index.html
+          test -d dist/assets
+          test -n "$(find dist/assets -type f -print -quit)"
           mkdir -p nexora-launcher/app/src/main/assets/www
           cp -r dist/. nexora-launcher/app/src/main/assets/www/
           rm -rf nexora-launcher/app/src/main/assets/www/assets/aistudio
           test -s nexora-launcher/app/src/main/assets/www/index.html
           test -d nexora-launcher/app/src/main/assets/www/assets
+          python3 - <<'PY'
+          import hashlib, os, sys
+          dist_root = "dist"
+          www_root = "nexora-launcher/app/src/main/assets/www"
+          def file_sha(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+          def collect(root):
+              out = {}
+              for dirpath, dirnames, filenames in os.walk(root):
+                  dirnames[:] = [d for d in dirnames if not (os.path.relpath(os.path.join(dirpath, d), root) == os.path.join("assets", "aistudio"))]
+                  for fn in filenames:
+                      full = os.path.join(dirpath, fn)
+                      rel = os.path.relpath(full, root).replace(os.sep, "/")
+                      out[rel] = file_sha(full)
+              return out
+          d_map = collect(dist_root)
+          w_map = collect(www_root)
+          if d_map != w_map:
+              missing = sorted(set(d_map) - set(w_map))
+              extra = sorted(set(w_map) - set(d_map))
+              mismatch = sorted(k for k in set(d_map) & set(w_map) if d_map[k] != w_map[k])
+              sys.exit(f"ERROR: assets/www mismatch! missing={missing} extra={extra} mismatch={mismatch}")
+          print(f"Verified SHA-256 for all {len(w_map)} synced frontend files in {www_root}.")
+          PY
           EXPECTED_SHA="$(sha256sum dist/index.html | awk '{print $1}')"
           COPIED_SHA="$(sha256sum nexora-launcher/app/src/main/assets/www/index.html | awk '{print $1}')"
           echo "EXPECTED_WEB_UI_SHA256=${EXPECTED_SHA}" >> "$GITHUB_ENV"
