@@ -570,6 +570,16 @@ jobs:
             --require-tools \
             "${PIN_ARGS[@]}"
           cp "$DEBUG_APK" "release-artifacts/Xora-Launcher-${SHORT}-debug.apk"
+          (cd release-artifacts && sha256sum -c SHA256SUMS-debug.txt)
+          python3 - "release-artifacts/Xora-Launcher-${SHORT}-debug.apk" <<'PY'
+          import sys, zipfile
+          p = sys.argv[1]
+          with zipfile.ZipFile(p, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  sys.exit(f"ERROR: CRC32 check failed inside {p} at entry: {bad}")
+          print(f"Verified copied APK CRC32 OK: {p}")
+          PY
           {
             echo "### Xora Launcher ${{ matrix.short }} (${{ matrix.abi }}) — Debug APK"
             if [ "${NEXORA_HAS_PERSISTENT_DEBUG_KEY:-false}" = "true" ]; then
@@ -578,6 +588,7 @@ jobs:
               echo "- **Debug Signing:** ⚠️ Cached fallback keystore (configure \`NEXORA_DEBUG_KEYSTORE_BASE64\` for permanent update compatibility)"
             fi
             echo "- **Base versionCode:** \`${NEXORA_VERSION_CODE}\`"
+            echo "- **CRC32 & SHA-256:** PASS (artifact uploaded with standard DEFLATE \`compression-level: 6\` for ZArchiver compatibility)"
             echo '```'
             cat "release-artifacts/APK-AUDIT-debug.txt"
             echo '```'
@@ -591,7 +602,8 @@ jobs:
             nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.apk
             nexora-launcher/release-artifacts/SHA256SUMS-debug.txt
             nexora-launcher/release-artifacts/APK-AUDIT-debug.txt
-          compression-level: 0
+          # Use standard DEFLATE (level 6), NOT level 0 (STORE + streaming data descriptors triggers CRC errors in ZArchiver).
+          compression-level: 6
           if-no-files-found: error
 
       - name: Clean up temporary debug keystore
@@ -900,10 +912,21 @@ jobs:
             --require-tools \
             "${PIN_ARGS[@]}"
           cp "$RELEASE_APK" "release-artifacts/Xora-Launcher-${SHORT}-release.apk"
+          (cd release-artifacts && sha256sum -c SHA256SUMS-release.txt)
+          python3 - "release-artifacts/Xora-Launcher-${SHORT}-release.apk" <<'PY'
+          import sys, zipfile
+          p = sys.argv[1]
+          with zipfile.ZipFile(p, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  sys.exit(f"ERROR: CRC32 check failed inside {p} at entry: {bad}")
+          print(f"Verified copied APK CRC32 OK: {p}")
+          PY
           {
             echo "### Xora Launcher ${{ matrix.short }} (${{ matrix.abi }}) — Release APK"
             echo "- **Release Signing:** ✅ Signed with validated Release Keystore (\`NEXORA_KEYSTORE_BASE64\`)"
             echo "- **Base versionCode:** \`${NEXORA_VERSION_CODE}\`"
+            echo "- **CRC32 & SHA-256:** PASS (artifact uploaded with standard DEFLATE \`compression-level: 6\` for ZArchiver compatibility)"
             echo '```'
             cat "release-artifacts/APK-AUDIT-release.txt"
             echo '```'
@@ -917,7 +940,8 @@ jobs:
             nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-release.apk
             nexora-launcher/release-artifacts/SHA256SUMS-release.txt
             nexora-launcher/release-artifacts/APK-AUDIT-release.txt
-          compression-level: 0
+          # Use standard DEFLATE (level 6), NOT level 0 (STORE + streaming data descriptors triggers CRC errors in ZArchiver).
+          compression-level: 6
           if-no-files-found: error
 
       - name: Clean up temporary release keystore
@@ -987,6 +1011,22 @@ jobs:
           done
           ls -lh dist-release/publish/
           cat dist-release/publish/SHA256SUMS.txt
+
+      - name: Verify downloaded APK SHA-256 & CRC32 before publishing
+        run: |
+          (cd dist-release/publish && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import glob, sys, zipfile
+          apks = sorted(glob.glob("dist-release/publish/*.apk"))
+          if not apks:
+              sys.exit("ERROR: No APK files found in dist-release/publish/")
+          for apk in apks:
+              with zipfile.ZipFile(apk, "r") as zf:
+                  bad = zf.testzip()
+                  if bad is not None:
+                      sys.exit(f"ERROR: CRC32 check failed in downloaded {apk} at entry: {bad}")
+                  print(f"OK downloaded APK CRC32 ({len(zf.infolist())} entries): {apk}")
+          PY
 
       - name: Create Tagged GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

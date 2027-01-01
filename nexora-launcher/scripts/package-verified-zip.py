@@ -63,14 +63,18 @@ def main() -> int:
         ) as zf:
             for p in inputs:
                 zf.write(p, arcname=os.path.basename(p))
-            zf.close()
 
-        # Verify CRC32, entry sizes, and full round-trip extraction SHA-256
+        # Verify CRC32, entry sizes, non-streaming headers, and full round-trip extraction SHA-256
         with zipfile.ZipFile(tmp_zip, mode="r") as zf:
             bad = zf.testzip()
             if bad is not None:
                 raise RuntimeError(f"CRC32 check failed on entry: {bad}")
             infos = {info.filename: info for info in zf.infolist()}
+            for fn, info in infos.items():
+                if info.flag_bits & 0x08:
+                    raise RuntimeError(
+                        f"Streaming data descriptor flag set on {fn}; may cause CRC errors in ZArchiver."
+                    )
             if set(infos.keys()) != set(expected.keys()):
                 raise RuntimeError(
                     f"Archive entries mismatch: got {sorted(infos.keys())}, expected {sorted(expected.keys())}"
