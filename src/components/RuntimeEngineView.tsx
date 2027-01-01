@@ -48,8 +48,12 @@ function formatEta(sec: number | null): string {
 function isActive(status: RuntimeAbiMatrixEntryView['status']): boolean {
   return (
     status === 'downloading' ||
+    status === 'retrying' ||
+    status === 'download_complete' ||
     status === 'extracting' ||
     status === 'verifying' ||
+    status === 'validating_runtime' ||
+    status === 'testing_jvm' ||
     status === 'installing'
   );
 }
@@ -58,14 +62,27 @@ function statusDisplay(status: RuntimeAbiMatrixEntryView['status']): { label: st
   switch (status) {
     case 'installed':
       return { label: 'Installed', color: 'text-emerald-400' };
+    case 'queued':
+      return { label: 'Queued', color: 'text-white/75' };
     case 'downloading':
       return { label: 'Downloading', color: 'text-amber-300' };
+    case 'retrying':
+      return { label: 'Retrying', color: 'text-amber-300' };
+    case 'download_complete':
+      return { label: 'Downloaded', color: 'text-sky-300' };
     case 'extracting':
       return { label: 'Extracting', color: 'text-amber-300' };
     case 'verifying':
-      return { label: 'Verifying', color: 'text-sky-300' };
+    case 'validating_runtime':
+      return { label: 'Validating', color: 'text-sky-300' };
+    case 'testing_jvm':
+      return { label: 'JVM Probe', color: 'text-sky-300' };
     case 'installing':
       return { label: 'Installing', color: 'text-amber-300' };
+    case 'paused_offline':
+      return { label: 'Paused (Offline)', color: 'text-amber-300' };
+    case 'incompatible':
+      return { label: 'Incompatible', color: 'text-red-400' };
     case 'update_available':
       return { label: 'Update Available', color: 'text-amber-400' };
     case 'failed':
@@ -480,17 +497,25 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                         : `${entry.progressPct}%`}
                     </span>
                     <span>
-                      {running && entry.status === 'downloading'
+                      {running && (entry.status === 'downloading' || entry.status === 'retrying')
                         ? [
                             `${formatBytes(entry.downloadedBytes)} / ${formatBytes(entry.downloadSizeBytes)}`,
                             formatSpeed(entry.speedBytesPerSec),
                             formatEta(entry.etaSeconds),
+                            entry.attempt && entry.attempt > 1 ? `retry ${entry.attempt}/${entry.maxAttempts ?? 3}` : '',
                           ]
                             .filter(Boolean)
                             .join(' · ')
-                        : entry.checksumVerified
-                          ? 'Checksum OK'
-                          : ''}
+                        : running && entry.status === 'extracting'
+                          ? [
+                              entry.extractionPct ? `${entry.extractionPct}%` : '',
+                              entry.extractedFiles ? `${entry.extractedFiles} file` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : entry.checksumVerified
+                            ? 'Checksum OK'
+                            : ''}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
@@ -509,8 +534,10 @@ export function RuntimeEngineView({ onOpenFile }: RuntimeEngineViewProps) {
                     {entry.error}
                   </p>
                 )}
-                {!entry.error && entry.runtimeTestNote && (
-                  <p className="text-[11px] text-[#A5A5AE] leading-snug">{entry.runtimeTestNote}</p>
+                {!entry.error && (entry.validationNote || entry.runtimeTestNote) && (
+                  <p className="text-[11px] text-[#A5A5AE] leading-snug break-words">
+                    {running && entry.validationNote ? entry.validationNote : entry.runtimeTestNote || entry.validationNote}
+                  </p>
                 )}
 
                 {/* Expandable 9-step validation detail */}

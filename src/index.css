@@ -40,10 +40,14 @@
   --nx-glow-strength: 0.28;
   --nx-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --xora-ease: cubic-bezier(0.7, 0, 0.2, 1);
-  --nx-wallpaper-url: url('/src/assets/images/xora_banner.jpg');
+  --nx-wallpaper-url: url('./assets/images/xora_banner.jpg');
   --nx-wallpaper-blur: 22px;
   --nx-ui-scale: 1;
   --nx-anim-mult: 1;
+  --nx-safe-top: env(safe-area-inset-top, 0px);
+  --nx-safe-right: env(safe-area-inset-right, 0px);
+  --nx-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nx-safe-left: env(safe-area-inset-left, 0px);
 }
 
 [data-glow="minimal"] {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-export const DEFAULT_STEVE_SKIN_URL = '/assets/skins/steve.png';
+export const DEFAULT_STEVE_SKIN_URL = './assets/skins/steve.png';
 
 interface SkinViewer3DProps {
   skinSrc: string | null;

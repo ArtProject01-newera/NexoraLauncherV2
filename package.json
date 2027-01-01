@@ -7,6 +7,7 @@
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
     "build": "vite build",
+    "build:android-web": "npm run lint && rm -rf dist nexora-launcher/app/src/main/assets/www && npm run build && mkdir -p nexora-launcher/app/src/main/assets/www && cp -r dist/. nexora-launcher/app/src/main/assets/www/ && rm -rf nexora-launcher/app/src/main/assets/www/assets/aistudio",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

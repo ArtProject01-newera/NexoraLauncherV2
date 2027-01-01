@@ -18,25 +18,25 @@ export const BANNER_OPTIONS: Array<{
     id: 'landscape',
     label: 'Voxel Horizon',
     description: 'Pemandangan lanskap Minecraft senja klasik',
-    url: '/src/assets/images/xora_banner.jpg',
+    url: './src/assets/images/xora_banner.jpg',
   },
   {
     id: 'hero',
     label: 'Obsidian Vista',
     description: 'Suasana gelap dramatis bernuansa amber',
-    url: '/src/assets/images/nexora_hero_backdrop_1798657694305.jpg',
+    url: './src/assets/images/nexora_hero_backdrop_1798657694305.jpg',
   },
   {
     id: 'launch',
     label: 'Ember Surface',
     description: 'Permukaan lanskap hangat untuk sesi fokus',
-    url: '/src/assets/images/nexora_launch_surface_1798657693893.jpg',
+    url: './src/assets/images/nexora_launch_surface_1798657693893.jpg',
   },
   {
     id: 'crest',
     label: 'Nexora Welcome',
     description: 'Banner selamat datang Nexora Launcher',
-    url: '/src/assets/images/nexora_welcome_banner_1798657693489.jpg',
+    url: './src/assets/images/nexora_welcome_banner_1798657693489.jpg',
   },
 ];
 

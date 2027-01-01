@@ -15,12 +15,19 @@ export type SetupAbi = 'arm64-v8a' | 'armeabi-v7a';
 
 export type SetupStatus =
   | 'missing'
+  | 'queued'
   | 'downloading'
+  | 'retrying'
+  | 'download_complete'
   | 'verifying'
   | 'extracting'
+  | 'validating_runtime'
+  | 'testing_jvm'
   | 'installing'
   | 'installed'
   | 'failed'
+  | 'incompatible'
+  | 'paused_offline'
   | 'update_available';
 
 export interface SetupComponentView {
@@ -41,6 +48,11 @@ export interface SetupComponentView {
   etaSeconds: number | null;
   activeConnections?: number;
   retryCount?: number;
+  attempt?: number;
+  maxAttempts?: number;
+  extractionPct?: number;
+  extractedFiles?: number;
+  validationNote?: string | null;
   sourceLabel: string;
   fileCount: number;
   installedPath: string | null;
@@ -119,8 +131,12 @@ function formatEta(sec: number | null): string {
 function isActiveStatus(status: SetupStatus): boolean {
   return (
     status === 'downloading' ||
+    status === 'retrying' ||
+    status === 'download_complete' ||
     status === 'verifying' ||
     status === 'extracting' ||
+    status === 'validating_runtime' ||
+    status === 'testing_jvm' ||
     status === 'installing'
   );
 }
@@ -484,29 +500,46 @@ export function XoraSetupOverlay({
                   </span>
 
                   <span className="text-white/65 truncate text-right">
-                    {active && comp.status === 'downloading'
+                    {active && (comp.status === 'downloading' || comp.status === 'retrying')
                       ? [
                           `${formatBytes(comp.downloadedBytes)} / ${formatBytes(comp.totalBytes)}`,
                           formatSpeed(comp.speedBytesPerSec),
                           formatEta(comp.etaSeconds),
                           comp.activeConnections && comp.activeConnections > 1 ? `${comp.activeConnections}x` : '',
-                          comp.retryCount && comp.retryCount > 0 ? `retry ${comp.retryCount}` : '',
+                          (comp.attempt ?? comp.retryCount ?? 0) > 1
+                            ? `retry ${comp.attempt ?? comp.retryCount}/${comp.maxAttempts ?? 3}`
+                            : comp.retryCount && comp.retryCount > 0
+                              ? `retry ${comp.retryCount}`
+                              : '',
                         ]
                           .filter(Boolean)
                           .join(' · ')
-                      : ok && comp.nativeLibsTotal
-                        ? `${comp.nativeLibsOk ?? 0}/${comp.nativeLibsTotal} lib · ${comp.abi || abi}`
-                        : ok && comp.checksumVerified
-                          ? 'Terverifikasi'
-                          : comp.fileCount > 0
-                            ? `${comp.fileCount} file`
-                            : ''}
+                      : active && comp.status === 'extracting'
+                        ? [
+                            comp.extractionPct ? `${comp.extractionPct}%` : '',
+                            comp.extractedFiles ? `${comp.extractedFiles} file` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : ok && comp.nativeLibsTotal
+                          ? `${comp.nativeLibsOk ?? 0}/${comp.nativeLibsTotal} lib · ${comp.abi || abi}`
+                          : ok && comp.checksumVerified
+                            ? 'Terverifikasi'
+                            : comp.fileCount > 0
+                              ? `${comp.fileCount} file`
+                              : ''}
                   </span>
                 </div>
 
                 {comp.error && (
-                  <p className="text-[10px] text-red-200 leading-snug line-clamp-2" title={comp.error}>
+                  <p className="text-[10px] text-red-200 leading-snug break-words" title={comp.error}>
                     {comp.error}
+                  </p>
+                )}
+
+                {!comp.error && active && comp.validationNote && (
+                  <p className="text-[9.5px] text-white/75 leading-snug truncate" title={comp.validationNote}>
+                    {comp.validationNote}
                   </p>
                 )}
 
@@ -532,7 +565,7 @@ export function XoraSetupOverlay({
       {/* Right: Siapkan Nexora summary & primary controls */}
       <aside className="xora-glass rounded-[24px] p-5 flex flex-col gap-3 text-center overflow-y-auto">
         <img
-          src="/src/assets/images/xora_logo.png"
+          src="./src/assets/images/xora_logo.png"
           alt="Logo Nexora"
           className="w-[64px] h-auto self-center"
         />

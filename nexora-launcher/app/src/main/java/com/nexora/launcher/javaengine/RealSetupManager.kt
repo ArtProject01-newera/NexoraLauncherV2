@@ -345,8 +345,15 @@ class RealSetupManager(
         }
     }
 
-    private fun probeContentLength(url: String): Long {
-        return runCatching {
+    private data class ArchiveProbeResult(val ok: Boolean, val contentLength: Long, val error: String? = null)
+
+    private fun probeContentLength(url: String): Long = probeDownloadableArchive(url).contentLength
+
+    private fun probeDownloadableArchive(url: String): ArchiveProbeResult {
+        if (!isAndroidRuntimeUrlAllowed(url)) {
+            return ArchiveProbeResult(false, 0L, "URL bukan arsip OpenJDK Android yang didukung")
+        }
+        val headRes = runCatching {
             val (conn, _) = openOfficialConnection(
                 url,
                 "HEAD",
@@ -355,14 +362,60 @@ class RealSetupManager(
                 7000
             )
             try {
-                if (conn.responseCode in 200..299) {
-                    val len = conn.getHeaderFieldLong("Content-Length", 0L)
-                    if (len > 0L) len else 0L
-                } else 0L
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val len = conn.getHeaderFieldLong("Content-Length", 0L).coerceAtLeast(0L)
+                    ArchiveProbeResult(true, len, null)
+                } else {
+                    ArchiveProbeResult(false, 0L, "HTTP $code")
+                }
             } finally {
                 conn.disconnect()
             }
-        }.getOrDefault(0L)
+        }
+        if (headRes.isSuccess && headRes.getOrThrow().ok) {
+            return headRes.getOrThrow()
+        }
+        // Fallback: some CDNs disallow HEAD — probe byte 0 with Range GET.
+        val rangeRes = runCatching {
+            val (conn, _) = openOfficialConnection(
+                url,
+                "GET",
+                mapOf("Accept-Encoding" to "identity", "Range" to "bytes=0-0"),
+                8000,
+                8000
+            )
+            try {
+                val code = conn.responseCode
+                when (code) {
+                    206 -> {
+                        val cr = parseContentRange(conn.getHeaderField("Content-Range"))
+                        val total = cr?.total ?: conn.getHeaderFieldLong("Content-Length", 0L).coerceAtLeast(0L)
+                        ArchiveProbeResult(true, total, null)
+                    }
+                    in 200..299 -> {
+                        val len = conn.getHeaderFieldLong("Content-Length", 0L).coerceAtLeast(0L)
+                        ArchiveProbeResult(true, len, null)
+                    }
+                    else -> ArchiveProbeResult(false, 0L, "HTTP $code")
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return rangeRes.getOrElse { err ->
+            ArchiveProbeResult(false, 0L, err.message ?: err.javaClass.simpleName)
+        }
+    }
+
+    private fun isAndroidRuntimeUrlAllowed(url: String): Boolean {
+        if (url.startsWith("asset://")) return true
+        val lower = url.lowercase()
+        val forbiddenDesktop = listOf("linux-x64", "x86_64", "amd64", "windows", "macos", "darwin", "-x86.", "android-x86")
+        if (lower.contains(".tar.xz") && forbiddenDesktop.any { lower.contains(it) }) {
+            return false
+        }
+        return true
     }
 
     private fun resolveCatalog(mcVersion: String, forceRefresh: Boolean): CachedCatalog {
@@ -445,27 +498,50 @@ class RealSetupManager(
             }.onFailure { err ->
                 errors.add("OpenJDK API: ${err.message}")
             }
-            // Fall back to canonical direct GitHub release URLs when API is unavailable or rate-limited
+            // Fall back to canonical direct GitHub release URLs (dedicated tag first, then AngelAuraMC unified `download` tag).
+            // Never fall back to desktop Linux or x86_64 builds.
             for (major in missingJreMajors) {
                 if (!jreMap.containsKey(major)) {
                     val assetName = "jre$major-$targetSuffix"
-                    val tag = "download_jre$major"
-                    val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
-                    val probedSize = probeContentLength(directUrl)
-                    val jre25Unavailable = major == 25 && probedSize <= 0L
-                    jreMap[major] = JreMeta(
-                        version = "OpenJDK $major ($abi)",
-                        tag = tag,
-                        url = directUrl,
-                        size = probedSize,
-                        sha256 = null,
-                        sourceLabel = "AngelAuraMC OpenJDK",
-                        error = if (jre25Unavailable) {
-                            "Runtime Java 25 ($abi) belum tersedia atau belum terverifikasi kompatibilitasnya."
+                    val candidateTags = listOf("download_jre$major", "download")
+                    var resolvedMeta: JreMeta? = null
+                    val tagErrors = mutableListOf<String>()
+                    for (tag in candidateTags) {
+                        val directUrl = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$tag/$assetName"
+                        val probeResult = probeDownloadableArchive(directUrl)
+                        if (probeResult.ok) {
+                            resolvedMeta = JreMeta(
+                                version = "OpenJDK $major ($abi)",
+                                tag = tag,
+                                url = directUrl,
+                                size = probeResult.contentLength,
+                                sha256 = null,
+                                sourceLabel = if (tag == "download") "AngelAuraMC OpenJDK (fallback)" else "AngelAuraMC OpenJDK",
+                                error = null
+                            )
+                            break
                         } else {
-                            null
+                            tagErrors.add("$tag: ${probeResult.error}")
                         }
-                    )
+                    }
+                    if (resolvedMeta != null) {
+                        jreMap[major] = resolvedMeta
+                    } else {
+                        val primaryTag = "download_jre$major"
+                        val reason = when {
+                            major == 25 -> "Runtime Java 25 ($abi) belum tersedia atau belum terverifikasi kompatibilitasnya."
+                            else -> "Sumber runtime Android Java $major ($abi) tidak dapat dijangkau (${tagErrors.joinToString("; ")})."
+                        }
+                        jreMap[major] = JreMeta(
+                            version = "OpenJDK $major ($abi)",
+                            tag = primaryTag,
+                            url = "$OPENJDK_RELEASES_DOWNLOAD_BASE/$primaryTag/$assetName",
+                            size = 0L,
+                            sha256 = null,
+                            sourceLabel = "AngelAuraMC OpenJDK",
+                            error = reason
+                        )
+                    }
                 }
             }
         }
@@ -1069,10 +1145,18 @@ class RealSetupManager(
                                 if (!assetPath.startsWith("offline-pack/")) continue
                                 val relPath = a.optString("relativePath")
                                 if (relPath.isBlank()) continue
+                                val fn = a.optString("fileName", File(relPath).name)
+                                if (javaMajorFromId(id) != null) {
+                                    val expectedSuffix = if (packAbi == "arm64-v8a") "android-arm64.tar.xz" else "android-arm.tar.xz"
+                                    val artAbi = a.optString("abi", packAbi)
+                                    if (artAbi != packAbi || !fn.endsWith(expectedSuffix)) {
+                                        continue
+                                    }
+                                }
                                 arts.add(
                                     SetupArtifact(
                                         id = a.optString("id", id),
-                                        fileName = a.optString("fileName", File(relPath).name),
+                                        fileName = fn,
                                         url = "asset://$assetPath",
                                         relativePath = relPath,
                                         sizeBytes = a.optLong("sizeBytes", 0L),
@@ -1691,6 +1775,13 @@ class RealSetupManager(
                     val javaMajor = javaMajorFromId(componentId)
                         ?: throw IllegalStateException("Runtime Java tidak dikenal: $componentId")
 
+                    if (!isAndroidRuntimeUrlAllowed(artifact.url) ||
+                        !artifact.fileName.contains(if (catalog.abi == "arm64-v8a") "android-arm64" else "android-arm")
+                    ) {
+                        targetFile.delete()
+                        throw IllegalStateException("Sumber arsip ${artifact.fileName} tidak sesuai untuk Android ${catalog.abi}.")
+                    }
+
                     if (!UniversalJavaRuntimeInstaller.isValidXzHeader(targetFile)) {
                         targetFile.delete()
                         File(targetFile.parentFile, "${targetFile.name}.part").delete()
@@ -1715,7 +1806,7 @@ class RealSetupManager(
                         try {
                             UniversalJavaRuntimeInstaller.appendDiagnosticLog(
                                 runtimeDir, javaMajor, catalog.abi, "EXTRACT_START",
-                                "archive=${targetFile.name} size=${targetFile.length()}"
+                                "archive=${targetFile.name} size=${targetFile.length()} sha256=$sha256"
                             )
                             val extractRes = UniversalJavaRuntimeInstaller.extractTarXzWithProgress(
                                 archive = targetFile,
@@ -1753,7 +1844,7 @@ class RealSetupManager(
                                 attempt = attempt,
                                 maxAttempts = maxAttempts,
                                 retryable = false,
-                                phaseNote = "Memvalidasi struktur & library native (${extractRes.filesExtracted} file)",
+                                phaseNote = "Memvalidasi ELF, versi & library native (${extractRes.filesExtracted} file)",
                                 extractionPct = 100,
                                 extractedFiles = extractRes.filesExtracted
                             )
@@ -1773,6 +1864,55 @@ class RealSetupManager(
                                 throw IllegalStateException(struct.error ?: "Struktur runtime Java $javaMajor tidak valid.")
                             }
 
+                            val stagedJvm = struct.libJvm
+                                ?: throw IllegalStateException("libjvm.so tidak ditemukan di direktori staging.")
+                            val stagedHome = struct.javaHome
+                                ?: throw IllegalStateException("JAVA_HOME tidak ditemukan di direktori staging.")
+                            val stagedBin = struct.javaBin
+                                ?: JavaRuntimeManager.findFileRecursive(stagedHome, "java", 4)
+                            val stagedRelHome = runCatching {
+                                "runtime/java$javaMajor/${catalog.abi}/" + stagedHome.canonicalFile.relativeTo(stagingDir.canonicalFile).path
+                            }.getOrDefault("runtime/java$javaMajor/${catalog.abi}").trimEnd('/')
+                            val stagedRelJvm = runCatching {
+                                "runtime/java$javaMajor/${catalog.abi}/" + stagedJvm.canonicalFile.relativeTo(stagingDir.canonicalFile).path
+                            }.getOrElse { relativeToRuntimeParent(stagedJvm) }
+                            val stagedRelBin = stagedBin?.let { b ->
+                                runCatching {
+                                    "runtime/java$javaMajor/${catalog.abi}/" + b.canonicalFile.relativeTo(stagingDir.canonicalFile).path
+                                }.getOrNull()
+                            }
+                            val stagedRelLd = JavaRuntimeManager.buildRelativeLdLibraryPath(stagedHome, stagedJvm, stagingDir)
+                                .split(':')
+                                .filter { it.isNotBlank() }
+                                .joinToString(":") { rel -> "runtime/java$javaMajor/${catalog.abi}/$rel" }
+
+                            // Step 10: Write initial runtime_config.json (NOT READY yet) before running JVM probe.
+                            writeRuntimeConfigWithPaths(
+                                configDir = stagingDir,
+                                componentId = componentId,
+                                major = javaMajor,
+                                abi = catalog.abi,
+                                relHome = stagedRelHome,
+                                relJvm = stagedRelJvm,
+                                relBin = stagedRelBin,
+                                ldPathRelative = stagedRelLd,
+                                libJvmInstalled = true,
+                                elfClass = struct.elfClass,
+                                elfMachine = struct.elfMachine,
+                                releaseVersion = struct.releaseVersion,
+                                releaseOsArch = struct.releaseOsArch,
+                                nativeLibsOk = struct.nativeLibsOk,
+                                missingLibs = emptyList(),
+                                mismatchedLibs = emptyList(),
+                                sha256 = sha256,
+                                sourceUrl = artifact.url,
+                                testPassed = false,
+                                jvmVerified = false,
+                                summary = "Menunggu hasil uji JVM…",
+                                error = null
+                            )
+
+                            // Step 11: Real isolated JVM probe — runtime is NOT marked READY until this passes.
                             liveProgress[componentId] = LiveProgress(
                                 status = RealSetupStatus.TESTING_JVM,
                                 downloadedBytes = baseBytes,
@@ -1783,7 +1923,7 @@ class RealSetupManager(
                                 attempt = attempt,
                                 maxAttempts = maxAttempts,
                                 retryable = false,
-                                phaseNote = "Menguji JVM Java $javaMajor (${catalog.abi})…",
+                                phaseNote = "Menjalankan JVM probe Java $javaMajor (${catalog.abi})…",
                                 extractionPct = 100,
                                 extractedFiles = extractRes.filesExtracted
                             )
@@ -1808,6 +1948,33 @@ class RealSetupManager(
                                 "${probeCheck.summary} (${probeCheck.durationMs}ms)"
                             )
 
+                            // Update runtime_config.json inside staging as verified BEFORE atomic swap.
+                            writeRuntimeConfigWithPaths(
+                                configDir = stagingDir,
+                                componentId = componentId,
+                                major = javaMajor,
+                                abi = catalog.abi,
+                                relHome = stagedRelHome,
+                                relJvm = stagedRelJvm,
+                                relBin = stagedRelBin,
+                                ldPathRelative = stagedRelLd,
+                                libJvmInstalled = true,
+                                elfClass = struct.elfClass,
+                                elfMachine = struct.elfMachine,
+                                releaseVersion = probeCheck.javaVersion,
+                                releaseOsArch = probeCheck.osArch,
+                                nativeLibsOk = struct.nativeLibsOk,
+                                missingLibs = emptyList(),
+                                mismatchedLibs = emptyList(),
+                                sha256 = sha256,
+                                sourceUrl = artifact.url,
+                                testPassed = true,
+                                jvmVerified = true,
+                                summary = probeCheck.summary,
+                                error = null
+                            )
+
+                            // Step 12: Atomically move verified staging directory to files/runtime/java<major>/<abi>/
                             liveProgress[componentId] = LiveProgress(
                                 status = RealSetupStatus.INSTALLING,
                                 downloadedBytes = baseBytes,
@@ -2179,7 +2346,64 @@ class RealSetupManager(
             msg.contains("broken pipe") || msg.contains("offline") ||
             msg.contains("dns") || msg.contains("network") ||
             msg.contains("checksum") || msg.contains("header arsip xz") ||
+            msg.contains("content-range") || msg.contains("offset resume") ||
+            msg.contains("http 206") || msg.contains("tidak lengkap") ||
             Regex("\\bhttp (408|429|500|502|503|504)\\b").containsMatchIn(msg)
+    }
+
+    private data class ContentRangeInfo(val start: Long, val end: Long, val total: Long?)
+
+    private fun parseContentRange(header: String?): ContentRangeInfo? {
+        if (header.isNullOrBlank()) return null
+        val match = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\*|\\d+)$", RegexOption.IGNORE_CASE)
+            .matchEntire(header.trim()) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        if (end < start) return null
+        val total = if (match.groupValues[3] == "*") null else match.groupValues[3].toLongOrNull()
+        if (total != null && (total <= 0L || end >= total)) return null
+        return ContentRangeInfo(start, end, total)
+    }
+
+    private fun verifyCompletedDownloadFile(file: File, artifact: SetupArtifact, serverExpectedTotal: Long): Pair<Boolean, String?> {
+        if (!file.isFile || file.length() <= 0L) {
+            return false to "File unduhan kosong atau tidak ditemukan."
+        }
+        val actualLen = file.length()
+        val expectedLen = when {
+            artifact.sizeBytes > 0L -> artifact.sizeBytes
+            serverExpectedTotal > 0L -> serverExpectedTotal
+            else -> 0L
+        }
+        if (expectedLen > 0L && actualLen != expectedLen) {
+            return false to "Ukuran file tidak cocok ($actualLen / $expectedLen byte)."
+        }
+        if (artifact.extractTarXzTo != null && !UniversalJavaRuntimeInstaller.isValidXzHeader(file)) {
+            return false to "Header arsip XZ tidak valid atau terpotong."
+        }
+        if (!artifact.sha256.isNullOrBlank() || !artifact.sha1.isNullOrBlank()) {
+            val (sha1, sha256) = computeDigests(file)
+            if (!artifact.sha256.isNullOrBlank() && !sha256.equals(artifact.sha256, ignoreCase = true)) {
+                return false to "Checksum SHA-256 tidak cocok (diharapkan ${artifact.sha256.take(12)}…, diterima ${sha256.take(12)}…)."
+            }
+            if (!artifact.sha1.isNullOrBlank() && !sha1.equals(artifact.sha1, ignoreCase = true)) {
+                return false to "Checksum SHA-1 tidak cocok (diharapkan ${artifact.sha1.take(12)}…, diterima ${sha1.take(12)}…)."
+            }
+        }
+        return true to null
+    }
+
+    private fun promotePartToDest(partFile: File, destFile: File) {
+        if (destFile.exists()) destFile.delete()
+        if (!partFile.renameTo(destFile)) {
+            runCatching {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }.onFailure { err ->
+                partFile.delete()
+                throw IllegalStateException("Gagal menyimpan file ${destFile.name}: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
     }
 
     private fun downloadWithResume(
@@ -2189,94 +2413,148 @@ class RealSetupManager(
         allowInnerRetry: Boolean = false,
         onBytes: (Long, Long, Long, Long?) -> Unit
     ): Long {
+        if (!isAndroidRuntimeUrlAllowed(artifact.url)) {
+            throw IllegalStateException("Sumber unduhan tidak diizinkan untuk Android: ${artifact.url}")
+        }
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
 
-        // If the complete archive is already downloaded & passes checksum, skip re-downloading!
-        if (destFile.isFile && destFile.length() > 0L) {
-            val sizeMatches = artifact.sizeBytes <= 0L || destFile.length() == artifact.sizeBytes
-            if (sizeMatches && (artifact.sha256.isNullOrBlank() && artifact.sha1.isNullOrBlank())) {
-                val len = destFile.length()
-                onBytes(len, len, 0L, null)
-                return len
-            }
-            if (sizeMatches) {
-                val (sha1, sha256) = computeDigests(destFile)
-                val sha256Ok = artifact.sha256.isNullOrBlank() || sha256.equals(artifact.sha256, ignoreCase = true)
-                val sha1Ok = artifact.sha1.isNullOrBlank() || sha1.equals(artifact.sha1, ignoreCase = true)
-                if (sha256Ok && sha1Ok) {
+        // Only reuse an already-downloaded file when size + XZ header (if runtime) + checksum genuinely match.
+        // Never accept a file simply because it is non-empty.
+        if (destFile.isFile) {
+            val canReuseWithoutFreshCheck = artifact.sizeBytes > 0L || !artifact.sha256.isNullOrBlank() || !artifact.sha1.isNullOrBlank()
+            if (canReuseWithoutFreshCheck) {
+                val (ok, _) = verifyCompletedDownloadFile(destFile, artifact, 0L)
+                if (ok) {
                     val len = destFile.length()
                     onBytes(len, len, 0L, null)
                     return len
                 }
-                destFile.delete()
             }
+            destFile.delete()
         }
 
-        val maxAttempts = if (allowInnerRetry) 3 else 1
+        val maxAttempts = if (allowInnerRetry) MAX_QUEUE_ATTEMPTS else 1
         var lastErr: Exception? = null
-        var handled416Once = false
-
+        var forceCleanRestart = false
         var attempt = 1
+
         while (attempt <= maxAttempts) {
             if (cancel.get()) throw IllegalStateException("Unduhan dibatalkan.")
             try {
+                if (forceCleanRestart) {
+                    partFile.delete()
+                    forceCleanRestart = false
+                }
+
                 var existingBytes = 0L
                 if (partFile.exists()) {
                     val len = partFile.length()
                     when {
+                        len <= 0L -> partFile.delete()
                         artifact.sizeBytes > 0L && len == artifact.sizeBytes -> {
-                            // Previously completed download interrupted before validation/extraction — promote directly!
-                            if (destFile.exists()) destFile.delete()
-                            if (!partFile.renameTo(destFile)) {
-                                partFile.copyTo(destFile, overwrite = true)
+                            // Verify before promoting — never blindly trust a full-size .part file.
+                            val (partOk, _) = verifyCompletedDownloadFile(partFile, artifact, artifact.sizeBytes)
+                            if (partOk) {
+                                promotePartToDest(partFile, destFile)
+                                onBytes(len, len, 0L, null)
+                                return destFile.length()
+                            } else {
                                 partFile.delete()
                             }
-                            onBytes(len, len, 0L, null)
-                            return destFile.length()
-                        }
-                        len > 0L && (artifact.sizeBytes == 0L || len < artifact.sizeBytes) -> {
-                            existingBytes = len
                         }
                         artifact.sizeBytes > 0L && len > artifact.sizeBytes -> {
                             partFile.delete()
+                        }
+                        else -> {
+                            existingBytes = len
                         }
                     }
                 }
 
                 val headers = mutableMapOf("Accept-Encoding" to "identity")
-                if (existingBytes > 0L) headers["Range"] = "bytes=$existingBytes-"
+                if (existingBytes > 0L) {
+                    headers["Range"] = "bytes=$existingBytes-"
+                }
                 val (conn, _) = openOfficialConnection(artifact.url, "GET", headers, 20000, 45000)
+                var serverExpectedTotal = 0L
                 try {
                     val code = conn.responseCode
-                    if (code == 416 && existingBytes > 0L && !handled416Once) {
-                        handled416Once = true
-                        // Server says range starts at/past EOF; try validating .part if plausible, else wipe and retry fresh.
-                        val contentRange = conn.getHeaderField("Content-Range").orEmpty()
-                        val serverTotal = Regex("/(\\d+)$").find(contentRange)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    val contentRangeHeader = conn.getHeaderField("Content-Range")
+                    val contentLen = conn.getHeaderFieldLong("Content-Length", -1L)
+
+                    if (code == 416 && existingBytes > 0L) {
+                        val cr = Regex("/(\\d+)$").find(contentRangeHeader.orEmpty())
+                        val serverTotal = cr?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                         if (serverTotal > 0L && partFile.length() == serverTotal) {
-                            conn.disconnect()
-                            if (destFile.exists()) destFile.delete()
-                            if (!partFile.renameTo(destFile)) {
-                                partFile.copyTo(destFile, overwrite = true)
-                                partFile.delete()
+                            val (partOk, _) = verifyCompletedDownloadFile(partFile, artifact, serverTotal)
+                            if (partOk) {
+                                promotePartToDest(partFile, destFile)
+                                onBytes(serverTotal, serverTotal, 0L, null)
+                                return destFile.length()
                             }
-                            onBytes(serverTotal, serverTotal, 0L, null)
-                            return destFile.length()
                         }
                         partFile.delete()
-                        conn.disconnect()
-                        continue
+                        throw IllegalStateException("HTTP 416 Range tidak valid untuk ${artifact.fileName}; file sementara dibersihkan untuk unduhan bersih.")
                     }
-                    if (code !in 200..299 && code != 206) {
+
+                    if (code != 200 && code != 206) {
                         throw IllegalStateException("HTTP $code saat mengunduh ${artifact.fileName}")
                     }
-                    val resumed = code == 206 && existingBytes > 0L
-                    val contentLen = conn.getHeaderFieldLong("Content-Length", 0L)
-                    val totalSize = when {
-                        resumed && contentLen > 0L -> existingBytes + contentLen
-                        contentLen > 0L -> contentLen
-                        artifact.sizeBytes > 0L -> artifact.sizeBytes
-                        else -> 0L
+
+                    val resumed: Boolean
+                    val totalSize: Long
+
+                    if (code == 206) {
+                        if (existingBytes <= 0L) {
+                            partFile.delete()
+                            forceCleanRestart = true
+                            throw IllegalStateException("HTTP 206 tidak diharapkan saat memulai unduhan bersih ${artifact.fileName}.")
+                        }
+                        val rangeInfo = parseContentRange(contentRangeHeader)
+                            ?: run {
+                                partFile.delete()
+                                forceCleanRestart = true
+                                throw IllegalStateException("Header Content-Range tidak valid pada HTTP 206 untuk ${artifact.fileName}: '${contentRangeHeader.orEmpty()}'.")
+                            }
+                        if (rangeInfo.start != existingBytes) {
+                            partFile.delete()
+                            forceCleanRestart = true
+                            throw IllegalStateException(
+                                "Offset resume HTTP 206 tidak cocok untuk ${artifact.fileName} (diharapkan byte $existingBytes, server mengirim byte ${rangeInfo.start}). Mengulang unduhan bersih."
+                            )
+                        }
+                        if (rangeInfo.total != null && artifact.sizeBytes > 0L && rangeInfo.total != artifact.sizeBytes) {
+                            partFile.delete()
+                            forceCleanRestart = true
+                            throw IllegalStateException(
+                                "Ukuran total Content-Range HTTP 206 berubah untuk ${artifact.fileName} (${rangeInfo.total} != ${artifact.sizeBytes}). Mengulang unduhan bersih."
+                            )
+                        }
+                        resumed = true
+                        val expectedChunkLen = rangeInfo.end - rangeInfo.start + 1L
+                        if (contentLen > 0L && contentLen != expectedChunkLen) {
+                            partFile.delete()
+                            forceCleanRestart = true
+                            throw IllegalStateException(
+                                "Content-Length HTTP 206 tidak cocok untuk ${artifact.fileName} ($contentLen != $expectedChunkLen)."
+                            )
+                        }
+                        serverExpectedTotal = rangeInfo.total ?: (existingBytes + expectedChunkLen)
+                        totalSize = maxOf(artifact.sizeBytes, serverExpectedTotal)
+                    } else {
+                        // HTTP 200: always write from byte 0 even if we sent a Range header.
+                        if (existingBytes > 0L) {
+                            partFile.delete()
+                        }
+                        resumed = false
+                        if (contentLen > 0L) {
+                            serverExpectedTotal = contentLen
+                        }
+                        totalSize = when {
+                            contentLen > 0L -> contentLen
+                            artifact.sizeBytes > 0L -> artifact.sizeBytes
+                            else -> 0L
+                        }
                     }
 
                     val startMs = System.currentTimeMillis()
@@ -2304,25 +2582,42 @@ class RealSetupManager(
                     conn.disconnect()
                 }
 
-                if (!partFile.exists() || partFile.length() <= 0L) {
-                    partFile.delete()
-                    throw IllegalStateException("Hasil unduhan kosong: ${artifact.fileName}")
-                }
-                if (artifact.sizeBytes > 0L && partFile.length() != artifact.sizeBytes) {
+                // Final strict validation: non-empty + exact expected size + XZ header + SHA256/SHA1
+                val (validOk, validErr) = verifyCompletedDownloadFile(partFile, artifact, serverExpectedTotal)
+                if (!validOk) {
                     val actual = partFile.length()
-                    throw IllegalStateException(
-                        "Ukuran unduhan tidak lengkap untuk ${artifact.fileName} ($actual / ${artifact.sizeBytes} byte). Akan dilanjutkan atau diunduh ulang."
-                    )
+                    val expected = if (artifact.sizeBytes > 0L) artifact.sizeBytes else serverExpectedTotal
+                    val shouldDeletePart = expected > 0L && actual > expected ||
+                        validErr?.contains("Checksum", ignoreCase = true) == true ||
+                        validErr?.contains("XZ", ignoreCase = true) == true ||
+                        actual <= 0L
+                    if (shouldDeletePart) {
+                        partFile.delete()
+                        forceCleanRestart = true
+                    }
+                    throw IllegalStateException("Unduhan ${artifact.fileName} gagal divalidasi: ${validErr ?: "file rusak"}")
                 }
-                if (destFile.exists()) destFile.delete()
-                if (!partFile.renameTo(destFile)) {
-                    partFile.copyTo(destFile, overwrite = true)
-                    partFile.delete()
-                }
+
+                promotePartToDest(partFile, destFile)
                 return destFile.length()
             } catch (e: Exception) {
                 lastErr = e
-                if (cancel.get() || attempt >= maxAttempts) break
+                val msg = e.message.orEmpty()
+                val needsImmediateCleanRestart = msg.contains("Offset resume HTTP 206", ignoreCase = true) ||
+                    msg.contains("Content-Range tidak valid", ignoreCase = true) ||
+                    msg.contains("HTTP 206 tidak diharapkan", ignoreCase = true) ||
+                    msg.contains("HTTP 416", ignoreCase = true) ||
+                    msg.contains("Content-Length HTTP 206", ignoreCase = true)
+                if (needsImmediateCleanRestart) {
+                    partFile.delete()
+                    forceCleanRestart = true
+                }
+                if (cancel.get() || attempt >= maxAttempts) {
+                    if (!isTransientError(e)) {
+                        partFile.delete()
+                    }
+                    break
+                }
                 val backoffMs = when (attempt) {
                     1 -> 600L
                     2 -> 1800L
@@ -2428,6 +2723,56 @@ class RealSetupManager(
         val relHome = runCatching { relativeToRuntimeParent(javaHome) }.getOrDefault("runtime/java$major/$abi")
         val relJvm = relativeToRuntimeParent(libJvm)
         val relBin = javaBin?.let { bin -> runCatching { relativeToRuntimeParent(bin) }.getOrNull() }
+        writeRuntimeConfigWithPaths(
+            configDir = destDir,
+            componentId = componentId,
+            major = major,
+            abi = abi,
+            relHome = relHome,
+            relJvm = relJvm,
+            relBin = relBin,
+            ldPathRelative = ldPathRelative,
+            libJvmInstalled = libJvm.isFile && libJvm.length() > 1024L,
+            elfClass = elfClass,
+            elfMachine = elfMachine,
+            releaseVersion = releaseVersion,
+            releaseOsArch = releaseOsArch,
+            nativeLibsOk = nativeLibsOk,
+            missingLibs = missingLibs,
+            mismatchedLibs = mismatchedLibs,
+            sha256 = sha256,
+            sourceUrl = sourceUrl,
+            testPassed = testPassed,
+            jvmVerified = jvmVerified,
+            summary = summary,
+            error = error
+        )
+    }
+
+    private fun writeRuntimeConfigWithPaths(
+        configDir: File,
+        componentId: String,
+        major: Int,
+        abi: String,
+        relHome: String,
+        relJvm: String,
+        relBin: String?,
+        ldPathRelative: String,
+        libJvmInstalled: Boolean,
+        elfClass: Int?,
+        elfMachine: Int?,
+        releaseVersion: String?,
+        releaseOsArch: String?,
+        nativeLibsOk: Int,
+        missingLibs: List<String>,
+        mismatchedLibs: List<String>,
+        sha256: String,
+        sourceUrl: String,
+        testPassed: Boolean,
+        jvmVerified: Boolean,
+        summary: String,
+        error: String?
+    ) {
         val json = JSONObject()
             .put("schemaVersion", 2)
             .put("runtimeId", "internal-$major")
@@ -2436,7 +2781,7 @@ class RealSetupManager(
             .put("abi", abi)
             .put("storageDir", "runtime/java$major/$abi")
             .put("storageLocation", "internal-filesDir")
-            .put("installed", libJvm.isFile && libJvm.length() > 1024L)
+            .put("installed", libJvmInstalled)
             .put("elfClass", when (elfClass) { 2 -> 64; 1 -> 32; else -> JSONObject.NULL })
             .put("elfMachine", elfMachine ?: JSONObject.NULL)
             .put("bionicValid", testPassed)
@@ -2460,10 +2805,10 @@ class RealSetupManager(
             .put("testSummary", summary)
             .put("testError", error ?: JSONObject.NULL)
             .put("testedAt", System.currentTimeMillis())
-        val cfgFile = File(destDir, "runtime_config.json")
+        val cfgFile = File(configDir, "runtime_config.json")
         JavaCoreEngine.atomicWrite(cfgFile, json.toString(2))
         if (!cfgFile.isFile || cfgFile.length() <= 0L) {
-            throw IllegalStateException("Gagal menulis runtime_config.json di ${destDir.absolutePath}.")
+            throw IllegalStateException("Gagal menulis runtime_config.json di ${configDir.absolutePath}.")
         }
     }
 

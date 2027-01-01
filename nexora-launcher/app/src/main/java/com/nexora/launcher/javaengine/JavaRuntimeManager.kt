@@ -612,13 +612,16 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
         if (!lower.endsWith(".tar.xz") && !lower.endsWith(".txz")) {
             throw IllegalArgumentException("Format arsip tidak didukung: '${archiveFile.name}'. Gunakan arsip OpenJDK Android .tar.xz resmi.")
         }
+        if (lower.contains("x86_64") || lower.contains("amd64") || lower.contains("linux-x64") || lower.contains("windows") || lower.contains("macos")) {
+            throw IllegalArgumentException("Arsip '${archiveFile.name}' bukan build OpenJDK Android ($targetAbi).")
+        }
 
+        if (!UniversalJavaRuntimeInstaller.isValidXzHeader(archiveFile)) {
+            throw IllegalStateException("Header arsip XZ tidak valid atau rusak: ${archiveFile.name}.")
+        }
         val actualSha256 = computeSha256(archiveFile)
         if (expectedSha256.isNotBlank() && !actualSha256.equals(expectedSha256.trim(), ignoreCase = true)) {
             throw IllegalStateException("Checksum SHA-256 tidak cocok untuk ${archiveFile.name}. File mungkin rusak atau tidak asli.")
-        }
-        if (!UniversalJavaRuntimeInstaller.isValidXzHeader(archiveFile)) {
-            throw IllegalStateException("Header arsip XZ tidak valid atau rusak: ${archiveFile.name}.")
         }
 
         val destDir = File(runtimeRootDir, "java$major/$targetAbi")
@@ -652,6 +655,33 @@ class JavaRuntimeManager(private val runtimeRootDir: File) {
                 if (!struct.ok) {
                     throw IllegalStateException(struct.error ?: "Struktur runtime Java $major tidak valid.")
                 }
+
+                // Write initial unverified runtime_config.json BEFORE JVM probe (never mark READY yet)
+                val stagedJvm = struct.libJvm ?: throw IllegalStateException("libjvm.so tidak ditemukan di staging.")
+                val stagedHome = struct.javaHome ?: throw IllegalStateException("JAVA_HOME tidak ditemukan di staging.")
+                val stagedBin = struct.javaBin ?: findFileRecursive(stagedHome, "java", 4)
+                persistRuntimeConfig(
+                    runtimeDir = stagingDir,
+                    major = major,
+                    targetAbi = targetAbi,
+                    javaHome = stagedHome,
+                    libJvm = stagedJvm,
+                    javaBin = stagedBin,
+                    elfClass = struct.elfClass ?: if (targetAbi == "arm64-v8a") ELF_CLASS_64 else ELF_CLASS_32,
+                    elfMachine = struct.elfMachine ?: if (targetAbi == "arm64-v8a") EM_AARCH64 else EM_ARM,
+                    releaseVersion = struct.releaseVersion,
+                    releaseOsArch = struct.releaseOsArch,
+                    nativeLibsOk = struct.nativeLibsOk,
+                    missingLibs = emptyList(),
+                    mismatchedLibs = emptyList(),
+                    sha256 = actualSha256,
+                    sourceUrl = sourceUrl,
+                    testMode = "android-jvm",
+                    testPassed = false,
+                    jvmVerified = false,
+                    summary = "Menunggu hasil uji JVM…",
+                    error = null
+                )
 
                 // Real isolated JVM boot verification before activating
                 val probeCheck = UniversalJavaRuntimeInstaller.runIsolatedJvmTest(context, major, struct, targetAbi)

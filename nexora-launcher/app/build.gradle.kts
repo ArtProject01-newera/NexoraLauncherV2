@@ -255,6 +255,31 @@ val verifyReleaseAbiIsolation by tasks.registering(Exec::class) {
     commandLine(cmd)
 }
 
+val verifyBundledWebUi by tasks.registering {
+    group = "verification"
+    description = "Ensures freshly built React UI assets exist in src/main/assets/www/ before packaging APKs"
+    doLast {
+        val wwwDir = file("src/main/assets/www")
+        val indexFile = file("src/main/assets/www/index.html")
+        if (!indexFile.isFile || indexFile.length() == 0L) {
+            throw GradleException(
+                "Missing bundled React UI at ${indexFile.absolutePath}. " +
+                    "Run 'npm run build' at repo root and copy dist/* to nexora-launcher/app/src/main/assets/www/ first."
+            )
+        }
+        val assetsDir = File(wwwDir, "assets")
+        if (!assetsDir.isDirectory || assetsDir.listFiles().isNullOrEmpty()) {
+            throw GradleException(
+                "Missing compiled Vite JS/CSS bundles in ${assetsDir.absolutePath}. Rebuild React frontend before building APK."
+            )
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(verifyBundledWebUi)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

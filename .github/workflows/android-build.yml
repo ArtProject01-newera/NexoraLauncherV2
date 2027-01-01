@@ -90,6 +90,33 @@ jobs:
       - name: Verify Java 17
         run: java -version
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install npm dependencies, type-check, build React UI, and sync to Android assets
+        working-directory: .
+        run: |
+          npm install --no-audit --no-fund
+          npm run lint
+          rm -rf dist nexora-launcher/app/src/main/assets/www
+          npm run build
+          mkdir -p nexora-launcher/app/src/main/assets/www
+          cp -r dist/. nexora-launcher/app/src/main/assets/www/
+          rm -rf nexora-launcher/app/src/main/assets/www/assets/aistudio
+          test -s nexora-launcher/app/src/main/assets/www/index.html
+          test -d nexora-launcher/app/src/main/assets/www/assets
+          EXPECTED_SHA="$(sha256sum dist/index.html | awk '{print $1}')"
+          COPIED_SHA="$(sha256sum nexora-launcher/app/src/main/assets/www/index.html | awk '{print $1}')"
+          echo "EXPECTED_WEB_UI_SHA256=${EXPECTED_SHA}" >> "$GITHUB_ENV"
+          if [ "$EXPECTED_SHA" != "$COPIED_SHA" ]; then
+            echo "ERROR: Bundled assets/www/index.html SHA-256 mismatch!" >&2
+            exit 1
+          fi
+          echo "Bundled React UI synced to assets/www/ (index.html SHA-256: ${EXPECTED_SHA})"
+          ls -la nexora-launcher/app/src/main/assets/www/
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -221,8 +248,57 @@ jobs:
 
       - name: Bundle offline core pack (Java 8/17/21/25, LWJGL, JNA, authlib, launcher-core) for ${{ matrix.abi }}
         run: |
-          bash scripts/bundle-offline-pack.sh "${{ matrix.abi }}"
-          ls -lh app/src/main/assets/offline-pack/ app/src/main/assets/offline-pack/runtime/ || true
+          mkdir -p release-artifacts/logs
+          LOG_FILE="release-artifacts/logs/offline-pack-${{ matrix.short }}.log"
+          set -o pipefail
+          bash scripts/bundle-offline-pack.sh "${{ matrix.abi }}" 2>&1 | tee "$LOG_FILE"
+          ls -lh app/src/main/assets/offline-pack/ app/src/main/assets/offline-pack/runtime/
+
+      - name: Validate bundled offline-pack manifest & Java 8 ABI before APK build
+        run: |
+          python3 - "${{ matrix.abi }}" <<'PY'
+          import hashlib, json, os, sys
+          target_abi = sys.argv[1]
+          arch_suffix = "arm64" if target_abi == "arm64-v8a" else "arm"
+          forbidden_suffix = "android-arm.tar.xz" if target_abi == "arm64-v8a" else "android-arm64.tar.xz"
+          assets_root = "app/src/main/assets"
+          manifest_path = os.path.join(assets_root, "offline-pack", "offline_manifest.json")
+          if not os.path.isfile(manifest_path):
+              sys.exit(f"ERROR: Missing {manifest_path}")
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          if manifest.get("abi") != target_abi:
+              sys.exit(f"ERROR: Manifest ABI mismatch: got {manifest.get('abi')}, expected {target_abi}")
+          for req in ("java8", "java21"):
+              comp = manifest.get("components", {}).get(req)
+              if not comp or not comp.get("artifacts"):
+                  sys.exit(f"ERROR: Required runtime '{req}' missing in offline_manifest.json for {target_abi}")
+              art = comp["artifacts"][0]
+              expected_name = f"jre{req[4:]}-android-{arch_suffix}.tar.xz"
+              if art.get("fileName") != expected_name or forbidden_suffix in art.get("fileName", ""):
+                  sys.exit(f"ERROR: Cross-ABI runtime {req}: expected {expected_name}, got {art.get('fileName')}")
+              fp = os.path.join(assets_root, art["assetPath"])
+              if not os.path.isfile(fp):
+                  sys.exit(f"ERROR: Missing runtime archive {fp}")
+              with open(fp, "rb") as af:
+                  if af.read(6) != b"\xfd7zXZ\x00":
+                      sys.exit(f"ERROR: Invalid XZ header in {fp}")
+              h = hashlib.sha256()
+              with open(fp, "rb") as af:
+                  for chunk in iter(lambda: af.read(1024 * 1024), b""):
+                      h.update(chunk)
+              if h.hexdigest() != art.get("sha256"):
+                  sys.exit(f"ERROR: SHA-256 mismatch for {fp}")
+              print(f"OK pre-build runtime check: {req} ({target_abi}) -> {art['fileName']} ({art['sizeBytes']} B)")
+          PY
+
+      - name: Upload offline-pack bundling log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-pack-log-${{ matrix.short }}
+          path: nexora-launcher/release-artifacts/logs/
+          if-no-files-found: ignore
 
       - name: Build Debug & Release APKs for ${{ matrix.abi }}
         env:
@@ -270,6 +346,56 @@ jobs:
             echo "ERROR: Missing or empty Release APK: $RELEASE_APK" >&2
             exit 1
           fi
+
+          # Verify BOTH APKs contain the exact latest React Web UI build (never stale dist/)
+          for APK_CHECK in "$DEBUG_APK" "$RELEASE_APK"; do
+            if ! unzip -l "$APK_CHECK" | grep -q "assets/www/index.html"; then
+              echo "ERROR: $APK_CHECK is missing assets/www/index.html!" >&2
+              exit 1
+            fi
+            ACTUAL_SHA="$(unzip -p "$APK_CHECK" assets/www/index.html | sha256sum | awk '{print $1}')"
+            if [ "$ACTUAL_SHA" != "$EXPECTED_WEB_UI_SHA256" ]; then
+              echo "ERROR: $APK_CHECK has stale/mismatched assets/www/index.html (got $ACTUAL_SHA, expected $EXPECTED_WEB_UI_SHA256)!" >&2
+              exit 1
+            fi
+            echo "Verified latest React Web UI inside $APK_CHECK (SHA-256: $ACTUAL_SHA)"
+          done
+
+          # Verify BOTH APKs contain strictly ABI-matched offline-pack manifest and Java 8 runtime
+          python3 - "$TARGET_ABI" "$DEBUG_APK" "$RELEASE_APK" <<'PY'
+          import hashlib, json, sys, zipfile
+          target_abi = sys.argv[1]
+          expected_j8 = "jre8-android-arm64.tar.xz" if target_abi == "arm64-v8a" else "jre8-android-arm.tar.xz"
+          forbidden_rt = "android-arm.tar.xz" if target_abi == "arm64-v8a" else "android-arm64.tar.xz"
+          for apk_path in sys.argv[2:]:
+              with zipfile.ZipFile(apk_path, "r") as zf:
+                  names = zf.namelist()
+                  m_entry = "assets/offline-pack/offline_manifest.json"
+                  if m_entry not in names:
+                      sys.exit(f"ERROR: {apk_path} missing {m_entry}")
+                  manifest = json.loads(zf.read(m_entry).decode("utf-8"))
+                  if manifest.get("abi") != target_abi:
+                      sys.exit(f"ERROR: {apk_path} offline_manifest ABI mismatch: got {manifest.get('abi')}, expected {target_abi}")
+                  j8 = manifest.get("components", {}).get("java8")
+                  if not j8 or not j8.get("artifacts"):
+                      sys.exit(f"ERROR: {apk_path} missing java8 in offline_manifest.json")
+                  j8_art = j8["artifacts"][0]
+                  if j8_art.get("fileName") != expected_j8:
+                      sys.exit(f"ERROR: {apk_path} Java 8 mismatch: got {j8_art.get('fileName')}, expected {expected_j8}")
+                  for n in names:
+                      if n.startswith("assets/offline-pack/runtime/") and forbidden_rt in n:
+                          sys.exit(f"ERROR: {apk_path} contains wrong-ABI runtime archive: {n}")
+                  j8_entry = "assets/" + j8_art["assetPath"]
+                  if j8_entry not in names:
+                      sys.exit(f"ERROR: {apk_path} missing {j8_entry}")
+                  raw = zf.read(j8_entry)
+                  if raw[:6] != b"\xfd7zXZ\x00":
+                      sys.exit(f"ERROR: {apk_path} {j8_entry} has invalid XZ header")
+                  digest = hashlib.sha256(raw).hexdigest()
+                  if digest != j8_art.get("sha256"):
+                      sys.exit(f"ERROR: {apk_path} {j8_entry} SHA-256 mismatch")
+                  print(f"Verified APK offline-pack Java 8 ({target_abi}) inside {apk_path}: {j8_entry} ({len(raw)} B)")
+          PY
 
           mkdir -p release-artifacts
 

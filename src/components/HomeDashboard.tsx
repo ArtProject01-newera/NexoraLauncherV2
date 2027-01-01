@@ -1327,7 +1327,7 @@ export function HomeDashboard({
             className="w-full h-full object-cover"
           />
           <div className="xora-brand-header">
-            <img src="/src/assets/images/xora_logo.png" alt="Logo Nexora" />
+            <img src="./src/assets/images/xora_logo.png" alt="Logo Nexora" />
             <div className="xora-brand-title">NEXORA</div>
             <div className="xora-brand-sub">Launcher</div>
           </div>
@@ -1551,7 +1551,7 @@ export function HomeDashboard({
 
         {/* Bottom Home Tags */}
         <div className="xora-tag xora-tag-left xora-morph">
-          <img src="/src/assets/images/xora_logo.png" alt="" />
+          <img src="./src/assets/images/xora_logo.png" alt="" />
           <span>Nexora V3</span>
         </div>
         <div className="xora-tag xora-tag-right xora-morph tabular-nums">

@@ -7,6 +7,13 @@
     *;
 }
 
+# Keep WebView JavaScript bridge intact for Release APKs
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.nexora.launcher.bridge.NexoraWebBridge { *; }
+
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

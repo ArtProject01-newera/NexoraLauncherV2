@@ -125,7 +125,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
       <div className="relative z-10 flex flex-col items-center text-center max-w-md w-full nx-page-enter">
         <div className="p-4 rounded-3xl xora-glass mb-5">
           <img
-            src="/src/assets/images/xora_logo.png"
+            src="./src/assets/images/xora_logo.png"
             alt="Logo Nexora Launcher"
             className="w-16 h-16 object-contain"
           />

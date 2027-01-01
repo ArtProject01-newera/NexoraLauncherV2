@@ -96,7 +96,22 @@ export interface RuntimeAbiMatrixEntryView {
   majorVersion: number;
   abi: 'arm64-v8a' | 'armeabi-v7a';
   storageDir: string;
-  status: 'missing' | 'downloading' | 'verifying' | 'extracting' | 'installing' | 'installed' | 'failed' | 'update_available';
+  status:
+    | 'missing'
+    | 'queued'
+    | 'downloading'
+    | 'retrying'
+    | 'download_complete'
+    | 'verifying'
+    | 'extracting'
+    | 'validating_runtime'
+    | 'testing_jvm'
+    | 'installing'
+    | 'installed'
+    | 'failed'
+    | 'incompatible'
+    | 'paused_offline'
+    | 'update_available';
   statusLabel: string;
   version: string;
   releaseVersion: string | null;
@@ -105,6 +120,12 @@ export interface RuntimeAbiMatrixEntryView {
   progressPct: number;
   speedBytesPerSec: number;
   etaSeconds: number | null;
+  attempt?: number;
+  maxAttempts?: number;
+  retryCount?: number;
+  extractionPct?: number;
+  extractedFiles?: number;
+  validationNote?: string | null;
   checksumVerified: boolean;
   elfValid: boolean | null;
   bionicValid: boolean | null;

@@ -518,7 +518,18 @@ object UniversalJavaRuntimeInstaller {
             val err = probe.optString("error").ifBlank { "Uji JVM Java $expectedMajor ($targetAbi) gagal." }
             return JvmProbeCheckResult(false, code, err, structure.releaseVersion, structure.releaseOsArch, "", duration)
         }
-        val ver = probe.optString("javaVersion").ifBlank { structure.releaseVersion ?: "$expectedMajor.x" }
+        val ver = probe.optString("javaVersion").ifBlank { structure.releaseVersion ?: "" }
+        if (ver.isBlank() || !JvmProbeService.versionMatchesMajor(ver, expectedMajor)) {
+            return JvmProbeCheckResult(
+                false,
+                "VERSION_MISMATCH",
+                "Versi JVM tidak cocok: diharapkan Java $expectedMajor, terdeteksi '$ver'.",
+                ver.ifBlank { null },
+                probe.optString("osArch").ifBlank { structure.releaseOsArch },
+                "",
+                duration
+            )
+        }
         val arch = probe.optString("osArch").ifBlank { structure.releaseOsArch ?: "" }
         if (arch.isNotBlank() && !JvmProbeService.osArchMatchesAbi(arch, targetAbi)) {
             return JvmProbeCheckResult(
