@@ -111,30 +111,54 @@ jobs:
           path: ~/.android/debug.keystore
           key: nexora-ci-debug-keystore-v1
 
-      - name: Generate standard Android debug keystore only on cache miss
-        if: steps.check-dbg.outputs.has_persistent_secret != 'true' && steps.cache-debug-ks.outputs.cache-hit != 'true'
+      - name: Verify or generate standard Android debug keystore
+        if: steps.check-dbg.outputs.has_persistent_secret != 'true'
         run: |
-          mkdir -p ~/.android
-          if [ -s ~/.android/debug.keystore ]; then
-            echo "Existing ~/.android/debug.keystore found; preserving it."
-            exit 0
+          mkdir -p "$HOME/.android"
+          DBG_DEFAULT="$HOME/.android/debug.keystore"
+          NEED_GEN=false
+
+          if [ -s "$DBG_DEFAULT" ]; then
+            set +e
+            VERIFY_OUT="$(keytool -list -v -keystore "$DBG_DEFAULT" -storepass android -alias androiddebugkey 2>&1)"
+            VERIFY_RC=$?
+            set -e
+            if [ "$VERIFY_RC" -eq 0 ] && printf '%s\n' "$VERIFY_OUT" | grep -q "PrivateKeyEntry"; then
+              echo "OK: Existing/cached standard Android debug keystore verified (~/.android/debug.keystore)."
+            else
+              echo "::warning::Restored ~/.android/debug.keystore is corrupted or invalid (exit=${VERIFY_RC}); regenerating a clean standard Android debug keystore."
+              rm -f "$DBG_DEFAULT"
+              NEED_GEN=true
+            fi
+          else
+            echo "::warning::Debug keystore cache missed and no valid persistent secret is active — generating standard ~/.android/debug.keystore. Future updates over older CI builds may hit INSTALL_FAILED_UPDATE_INCOMPATIBLE until all 4 NEXORA_DEBUG_KEYSTORE_* secrets are configured."
+            NEED_GEN=true
           fi
-          echo "::warning::Debug keystore cache missed and no valid persistent secret is active — generating standard ~/.android/debug.keystore. Future updates over older CI builds may hit INSTALL_FAILED_UPDATE_INCOMPATIBLE until all 4 NEXORA_DEBUG_KEYSTORE_* secrets are configured."
-          keytool -genkeypair -noprompt \
-            -keystore ~/.android/debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+
+          if [ "$NEED_GEN" = "true" ]; then
+            keytool -genkeypair -noprompt \
+              -keystore "$DBG_DEFAULT" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            VERIFY_GEN="$(keytool -list -v -keystore "$DBG_DEFAULT" -storepass android -alias androiddebugkey 2>&1)"
+            if ! printf '%s\n' "$VERIFY_GEN" | grep -q "PrivateKeyEntry"; then
+              echo "::error::Generated standard Android debug keystore failed PrivateKeyEntry verification."
+              exit 1
+            fi
+            echo "OK: Generated and verified standard Android debug keystore (~/.android/debug.keystore)."
+          fi
 
   check-release-signing:
     name: Validate Release Keystore Secrets
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.check-rel.outputs.mode }}
+      release_status: ${{ steps.check-rel.outputs.release_status }}
       has_release_key: ${{ steps.check-rel.outputs.has_release_key }}
     steps:
       - name: Checkout repository
@@ -169,18 +193,28 @@ jobs:
           # Case 1: All 4 secrets configured & cryptographically verified.
           if [ "$VAL_RC" -eq 0 ]; then
             echo "mode=release_signed" >> "$GITHUB_OUTPUT"
+            echo "release_status=RELEASE_SIGNED" >> "$GITHUB_OUTPUT"
             echo "has_release_key=true" >> "$GITHUB_OUTPUT"
             echo "### ✅ Release Signing Ready (GitHub Secrets validated)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
+          REQUIRE_REL=false
+          if [ "$IS_TAG" = "true" ] || [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
+            REQUIRE_REL=true
+          fi
+
           # Case 2: All 4 secrets empty -> SKIPPED (not error) unless tag or require_signed_release=true.
           if [ "$VAL_RC" -eq 10 ]; then
-            if [ "$IS_TAG" = "true" ] || [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
+            if [ "$REQUIRE_REL" = "true" ]; then
+              echo "mode=invalid" >> "$GITHUB_OUTPUT"
+              echo "release_status=ERROR_REQUIRED" >> "$GITHUB_OUTPUT"
+              echo "has_release_key=false" >> "$GITHUB_OUTPUT"
               echo "::error::Release signing is required (tag or require_signed_release=true), but no Release Keystore secrets are configured."
               exit 1
             fi
             echo "mode=skipped" >> "$GITHUB_OUTPUT"
+            echo "release_status=SKIPPED_NOT_CONFIGURED" >> "$GITHUB_OUTPUT"
             echo "has_release_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Release keystore secrets are not configured. Release build status: SKIPPED (Debug builds run independently)."
             {
@@ -197,18 +231,43 @@ jobs:
           fi
 
           # Case 3: Partial (exit 20) or invalid keystore/password/alias/PrivateKeyEntry/key password (exit 30..37).
-          # Fail Release validation with exact secret-safe diagnostic; Debug builds are NOT blocked.
-          echo "mode=invalid" >> "$GITHUB_OUTPUT"
+          if [ "$VAL_RC" -eq 20 ]; then
+            REASON_CODE="SKIPPED_INCOMPLETE"
+            REASON_LABEL="Incomplete Release Keystore Secrets"
+          else
+            REASON_CODE="SKIPPED_INVALID"
+            REASON_LABEL="Invalid Release Keystore Configuration"
+          fi
+
+          if [ "$REQUIRE_REL" = "true" ]; then
+            echo "mode=invalid" >> "$GITHUB_OUTPUT"
+            echo "release_status=ERROR_REQUIRED" >> "$GITHUB_OUTPUT"
+            echo "has_release_key=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Release signing is required (tag or require_signed_release=true), but validation failed (exit=${VAL_RC})."
+            {
+              echo "### ❌ Release Signing Validation Failed — Required (exit \`${VAL_RC}\`)"
+              echo '```'
+              printf '%s\n' "$VAL_OUT"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$VAL_RC"
+          fi
+
+          # Optional Release signing is unavailable/incomplete -> report clearly and mark SKIPPED so Debug workflow passes.
+          echo "mode=skipped" >> "$GITHUB_OUTPUT"
+          echo "release_status=${REASON_CODE}" >> "$GITHUB_OUTPUT"
           echo "has_release_key=false" >> "$GITHUB_OUTPUT"
-          echo "::error::Release keystore validation failed (exit=${VAL_RC}). Debug builds continue independently."
+          echo "::warning::${REASON_LABEL} (exit=${VAL_RC}). Optional Release build marked SKIPPED; Debug builds continue and are NOT blocked."
           {
-            echo "### ❌ Release Signing Validation Failed (exit \`${VAL_RC}\`)"
+            echo "### ⏭️ Release Build SKIPPED (${REASON_LABEL}, exit \`${VAL_RC}\`)"
             echo '```'
             printf '%s\n' "$VAL_OUT"
             echo '```'
-            echo "Debug APK builds (\`arm64-v8a\` & \`armeabi-v7a\`) run independently and are **not** blocked."
+            echo "To enable signed Release APKs, configure all 4 GitHub Secrets: \`NEXORA_KEYSTORE_BASE64\`, \`NEXORA_KEYSTORE_PASSWORD\`, \`NEXORA_KEY_ALIAS\`, \`NEXORA_KEY_PASSWORD\`."
+            echo ""
+            echo "Debug APK builds (\`arm64-v8a\` & \`armeabi-v7a\`) run independently."
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$VAL_RC"
+          exit 0
 
   build-debug:
     name: Build Debug APK (${{ matrix.abi }})
@@ -382,11 +441,30 @@ jobs:
             echo "Using validated persistent debug keystore from GitHub Secrets."
           else
             echo "NEXORA_HAS_PERSISTENT_DEBUG_KEY=false" >> "$GITHUB_ENV"
-            mkdir -p ~/.android
-            if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            DBG_DEFAULT="$HOME/.android/debug.keystore"
+            NEED_GEN=false
+
+            if [ -s "$DBG_DEFAULT" ]; then
+              set +e
+              VERIFY_OUT="$(keytool -list -v -keystore "$DBG_DEFAULT" -storepass android -alias androiddebugkey 2>&1)"
+              VERIFY_RC=$?
+              set -e
+              if [ "$VERIFY_RC" -eq 0 ] && printf '%s\n' "$VERIFY_OUT" | grep -q "PrivateKeyEntry"; then
+                echo "OK: Restored standard Android debug keystore verified (~/.android/debug.keystore)."
+              else
+                echo "::warning::Restored ~/.android/debug.keystore is corrupted or invalid (exit=${VERIFY_RC}); regenerating before Gradle build."
+                rm -f "$DBG_DEFAULT"
+                NEED_GEN=true
+              fi
+            else
+              NEED_GEN=true
+            fi
+
+            if [ "$NEED_GEN" = "true" ]; then
               echo "::warning::Generating standard Android ~/.android/debug.keystore for this Debug build."
               keytool -genkeypair -noprompt \
-                -keystore "$HOME/.android/debug.keystore" \
+                -keystore "$DBG_DEFAULT" \
                 -storepass android \
                 -alias androiddebugkey \
                 -keypass android \
@@ -394,8 +472,13 @@ jobs:
                 -keysize 2048 \
                 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
+              VERIFY_GEN="$(keytool -list -v -keystore "$DBG_DEFAULT" -storepass android -alias androiddebugkey 2>&1)"
+              if ! printf '%s\n' "$VERIFY_GEN" | grep -q "PrivateKeyEntry"; then
+                echo "::error::Generated standard Android debug keystore failed PrivateKeyEntry verification."
+                exit 1
+              fi
             fi
-            echo "Using standard Android debug keystore (~/.android/debug.keystore)."
+            echo "Using verified standard Android debug keystore (~/.android/debug.keystore)."
           fi
 
       - name: Bundle offline core pack for ${{ matrix.abi }} (Debug)
@@ -1051,7 +1134,7 @@ jobs:
             Unduh file `.apk` secara langsung tanpa perlu ekstrak `.zip`.
             Pastikan ukuran & SHA-256 sesuai `SHA256SUMS.txt`.
 
-            **Status Release Signing:** `${{ needs.check-release-signing.outputs.mode }}`
+            **Status Release Signing:** `${{ needs.check-release-signing.outputs.release_status || needs.check-release-signing.outputs.mode }}`
 
             **Panduan Instalasi:**
             - Pilih **`arm64`** (`versionCode 2100+`) untuk HP Android 64-bit / modern (HP 64-bit-only tidak dapat memasang APK `armv7`).
