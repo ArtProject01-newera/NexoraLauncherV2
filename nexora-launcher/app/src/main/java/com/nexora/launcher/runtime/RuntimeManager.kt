@@ -261,13 +261,16 @@ class RuntimeManager {
         val result = if (context != null) {
             engine.runIsolatedJvmVerification(context = context, spec = spec, persistResult = true)
         } else {
-            engine.runLiveJvmVerification(
-                spec = spec,
-                heapMinMb = heapMinMb,
-                heapMaxMb = heapMaxMb,
-                extraJvmArgs = extraJvmArgs,
-                persistResult = true
-            )
+            JSONObject()
+                .put("ok", false)
+                .put("runtimeId", spec.id)
+                .put("abi", targetAbi)
+                .put("errorCode", "ISOLATED_PROBE_REQUIRED")
+                .put(
+                    "error",
+                    "Uji boot JVM harus dijalankan melalui proses terisolasi :jvmprobe (context wajib diberikan) agar tidak mencemari proses launcher utama."
+                )
+                .toString()
         }
         return JSONObject()
             .put("runtimeId", spec.id)

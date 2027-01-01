@@ -286,9 +286,11 @@ object NativeBridge {
         if (!rendererLoaded) {
             return JSONObject()
                 .put("state", "idle")
+                .put("pid", android.os.Process.myPid())
                 .put("exitCode", -1)
                 .put("crashDetected", false)
                 .put("jvmAlive", false)
+                .put("jvmEverCreated", false)
                 .put("lastError", loadError ?: "lib${RENDERER_LIB_NAME}.so belum termuat.")
                 .toString()
         }

@@ -197,6 +197,31 @@ class MainActivity : AppCompatActivity() {
     private var pendingAllFilesPromptAfterRuntimePerms = false
     private var startupPermissionPromptChecked = false
 
+    @Volatile private var isLaunchingGame = false
+
+    private val gameActivityLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == GameActivity.RESULT_RETRY) {
+            val data = result.data ?: return@registerForActivityResult
+            val instanceId = data.getStringExtra(GameActivity.EXTRA_INSTANCE_ID).orEmpty()
+            if (instanceId.isBlank()) return@registerForActivityResult
+            val prevPid = data.getIntExtra(GameActivity.EXTRA_PREVIOUS_PID, -1)
+            val respawnCount = data.getIntExtra(GameActivity.EXTRA_RESPAWN_COUNT, 0)
+            isLaunchingGame = false
+            launchFreshGameProcess(
+                instanceId = instanceId,
+                accountUuid = data.getStringExtra(GameActivity.EXTRA_ACCOUNT_UUID),
+                runtimeId = data.getStringExtra(GameActivity.EXTRA_RUNTIME_ID),
+                rendererId = data.getStringExtra(GameActivity.EXTRA_RENDERER_ID),
+                requiresOfficialEntitlement = data.getBooleanExtra(GameActivity.EXTRA_REQUIRE_OFFICIAL, false),
+                allowExperimentalJava25 = data.getBooleanExtra(GameActivity.EXTRA_ALLOW_JAVA25, false),
+                respawnCount = respawnCount,
+                knownOldPid = prevPid
+            )
+        }
+    }
+
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Optional notification permission; foreground download continues either way */ }
@@ -1869,7 +1894,7 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.btnRamNext.setOnClickListener { stepRamMb(128) }
         binding.dashContent.btnOpenFullSettings.setOnClickListener { openWorkbench("Pengaturan Lengkap & Diagnostics") }
         binding.dashContent.btnOptTestJvm.setOnClickListener {
-            viewModel.testSelectedRuntimeJvm()
+            viewModel.testSelectedRuntimeJvm(this@MainActivity)
             openWorkbench("Live JVM Boot Test")
         }
         binding.dashContent.btnPadModeGame.setOnClickListener {
@@ -2177,7 +2202,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         binding.dashContent.btnTestJvm.setOnClickListener {
-            viewModel.testSelectedRuntimeJvm()
+            viewModel.testSelectedRuntimeJvm(this@MainActivity)
         }
         binding.dashContent.btnWorkbenchStartGame.setOnClickListener {
             launchSelectedInstance()
@@ -4911,6 +4936,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun performLaunchSelectedInstance() {
+        if (isLaunchingGame) {
+            showToast("Minecraft sedang dijalankan…")
+            return
+        }
         if (!NativeBridge.isJavaEngineReady()) {
             openWorkbench("Native Loading Error")
             binding.dashContent.tvStatus.text = "Native Loading Error"
@@ -4919,6 +4948,7 @@ class MainActivity : AppCompatActivity() {
             showToast("Native bridge belum tersedia di build ini")
             return
         }
+        isLaunchingGame = true
         val app = application as NexoraApplication
         val instanceMgr = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances"))
         lifecycleScope.launch {
@@ -4926,19 +4956,97 @@ class MainActivity : AppCompatActivity() {
                 selectedInstance?.id ?: instanceMgr.listInstances().firstOrNull()?.id.orEmpty()
             }
             if (instanceId.isBlank()) {
+                isLaunchingGame = false
                 openWorkbench("Missing Minecraft Instance")
                 binding.dashContent.tvStatus.text = "Missing Minecraft Instance"
                 binding.dashContent.tvOutput.text =
                     "Install an official Minecraft version and create an instance before pressing PLAY."
                 return@launch
             }
-            val intent = GameActivity.createIntent(
-                context = this@MainActivity,
+            isLaunchingGame = false
+            launchFreshGameProcess(
                 instanceId = instanceId,
+                accountUuid = null,
                 runtimeId = viewModel.state.value.selectedRuntimeId,
-                rendererId = prefs.getString(KEY_RENDERER_ID, "gl4es")
+                rendererId = prefs.getString(KEY_RENDERER_ID, "gl4es"),
+                requiresOfficialEntitlement = false,
+                allowExperimentalJava25 = prefs.getBoolean("allow_experimental_java25", false),
+                respawnCount = 0,
+                knownOldPid = -1
             )
-            startActivity(intent)
+        }
+    }
+
+    private fun launchFreshGameProcess(
+        instanceId: String,
+        accountUuid: String?,
+        runtimeId: String?,
+        rendererId: String?,
+        requiresOfficialEntitlement: Boolean,
+        allowExperimentalJava25: Boolean,
+        respawnCount: Int,
+        knownOldPid: Int
+    ) {
+        if (isLaunchingGame) return
+        isLaunchingGame = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    terminateAndWaitForGameProcess(knownOldPid)
+                }
+                val intent = GameActivity.createIntent(
+                    context = this@MainActivity,
+                    instanceId = instanceId,
+                    accountUuid = accountUuid,
+                    runtimeId = runtimeId,
+                    rendererId = rendererId,
+                    requiresOfficialEntitlement = requiresOfficialEntitlement,
+                    allowExperimentalJava25 = allowExperimentalJava25,
+                    respawnCount = respawnCount
+                )
+                gameActivityLauncher.launch(intent)
+            } finally {
+                // Keep a short debounce so rapid double-taps cannot spawn duplicate :game launches.
+                kotlinx.coroutines.delay(600L)
+                isLaunchingGame = false
+            }
+        }
+    }
+
+    private fun terminateAndWaitForGameProcess(knownOldPid: Int) {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+        val gameProcName = "$packageName:game"
+        val myUid = android.os.Process.myUid()
+
+        fun findGamePids(): List<Int> {
+            val procs = runCatching { am.runningAppProcesses }.getOrNull().orEmpty()
+            return procs
+                .filter { it.uid == myUid && it.processName == gameProcName }
+                .map { it.pid }
+        }
+
+        val initialPids = findGamePids().toMutableSet()
+        if (knownOldPid > 0 && knownOldPid != android.os.Process.myPid()) {
+            initialPids.add(knownOldPid)
+        }
+        if (initialPids.isEmpty()) return
+
+        for (pid in initialPids) {
+            if (pid > 0 && pid != android.os.Process.myPid()) {
+                runCatching { android.os.Process.killProcess(pid) }
+            }
+        }
+
+        val deadlineMs = System.currentTimeMillis() + 3000L
+        while (System.currentTimeMillis() < deadlineMs) {
+            val alive = findGamePids()
+            if (alive.isEmpty()) break
+            for (pid in alive) {
+                if (pid > 0 && pid != android.os.Process.myPid()) {
+                    runCatching { android.os.Process.killProcess(pid) }
+                }
+            }
+            runCatching { Thread.sleep(100L) }
         }
     }
 
@@ -6676,7 +6784,7 @@ class MainActivity : AppCompatActivity() {
                     actions.add("Test JVM" to (false to {
                         lifecycleScope.launch {
                             val res = withContext(Dispatchers.IO) {
-                                runCatching { RuntimeManager().runLiveJvmTest(id) }.getOrDefault("Test JVM gagal")
+                                runCatching { RuntimeManager().runLiveJvmTest(id, context = this@MainActivity) }.getOrDefault("Test JVM gagal")
                             }
                             showManagerNotice("Hasil Test JVM ($id): ${res.take(220)}")
                         }

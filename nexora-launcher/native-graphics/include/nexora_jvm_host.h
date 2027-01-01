@@ -58,8 +58,10 @@ typedef struct NexoraLaunchConfig {
 typedef struct NexoraProcessSnapshot {
     NexoraProcessState state;
     int32_t exit_code;
+    int32_t host_pid;
     bool crash_detected;
     bool jvm_alive;
+    bool jvm_ever_created;
     bool main_class_found;
     bool main_invoked;
     bool game_init_detected;

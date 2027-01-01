@@ -388,13 +388,14 @@ class LauncherViewModel : ViewModel() {
         }
     }
 
-    fun testSelectedRuntimeJvm(runtimeId: String = _state.value.selectedRuntimeId) {
-        runEngineTask("Booting real JVM for '$runtimeId' via dlopen(libjvm.so)...") {
+    fun testSelectedRuntimeJvm(context: android.content.Context, runtimeId: String = _state.value.selectedRuntimeId) {
+        runEngineTask("Booting isolated JVM probe (:jvmprobe) for '$runtimeId'...") {
             val maxHeap = if (_state.value.engineAbi == "armeabi-v7a") 512 else 768
             runtimeManager.runLiveJvmTest(
                 runtimeId = runtimeId,
                 heapMinMb = 256,
-                heapMaxMb = maxHeap
+                heapMaxMb = maxHeap,
+                context = context.applicationContext
             )
         }
     }

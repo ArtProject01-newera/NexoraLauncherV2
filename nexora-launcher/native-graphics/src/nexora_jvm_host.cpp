@@ -122,6 +122,10 @@ const char* classify_launch_error(const std::string& message) {
         message.find("classpath") != std::string::npos) {
         return "MISSING_LIBRARIES";
     }
+    if (message.find("JVM_ALREADY_CREATED") != std::string::npos ||
+        message.find("sudah pernah dibuat") != std::string::npos) {
+        return "JVM_ALREADY_CREATED";
+    }
     if (message.find("libjvm") != std::string::npos ||
         message.find("JNI_CreateJavaVM") != std::string::npos) {
         return "JAVA_RUNTIME_ERROR";
@@ -224,6 +228,7 @@ struct HostState {
     std::mutex mu;
     std::mutex launch_mu;
     std::mutex vm_op_mu;
+    std::mutex jvm_create_mu;
     NexoraProcessSnapshot snapshot{};
     std::deque<std::string> log_ring;
     int64_t log_base_index = 0;
@@ -719,6 +724,21 @@ void finish_process(NexoraProcessState final_state, int32_t exit_code, const cha
 
 #ifdef __ANDROID__
 using JniCreateJavaVmFn = jint(JNICALL*)(JavaVM**, void**, void*);
+using JniGetCreatedJavaVmsFn = jint(JNICALL*)(JavaVM**, jsize, jsize*);
+
+bool detect_existing_created_vm(void* handle, JavaVM** out_vm = nullptr) {
+    if (!handle) return false;
+    auto get_vms = reinterpret_cast<JniGetCreatedJavaVmsFn>(dlsym(handle, "JNI_GetCreatedJavaVMs"));
+    if (!get_vms) return false;
+    JavaVM* existing = nullptr;
+    jsize count = 0;
+    jint rc = get_vms(&existing, 1, &count);
+    if (rc == JNI_OK && count > 0) {
+        if (out_vm) *out_vm = existing;
+        return true;
+    }
+    return false;
+}
 
 std::string read_system_property(JNIEnv* env, const char* key) {
     jclass sys_cls = env->FindClass("java/lang/System");
@@ -937,7 +957,9 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     return;
 #else
     if (st.jvm_ever_created.load()) {
-        std::string msg = "JavaVM sudah pernah dibuat di proses ini. HotSpot hanya mengizinkan satu JVM per proses; jalankan di proses :game baru.";
+        std::string msg = "[JVM_ALREADY_CREATED] JavaVM sudah pernah dibuat di proses ini (pid=" +
+            std::to_string(static_cast<long>(getpid())) +
+            "); mulai ulang proses :game.";
         append_log("NEXORA", msg);
         restore_stdio_pipes();
         finish_process(NEXORA_PROC_CRASHED, -14, msg.c_str());
@@ -1073,17 +1095,31 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
 
     JavaVM* vm = nullptr;
     JNIEnv* jvm_env = nullptr;
-    jint rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
-    if (rc != JNI_OK || !vm || !jvm_env) {
-        std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
-        append_log("NEXORA", msg);
-        dlclose(handle);
-        restore_stdio_pipes();
-        finish_process(NEXORA_PROC_CRASHED, static_cast<int32_t>(rc), msg.c_str());
-        return;
+    jint rc = JNI_ERR;
+    {
+        std::lock_guard<std::mutex> create_lock(st.jvm_create_mu);
+        if (st.jvm_ever_created.load() || detect_existing_created_vm(handle, nullptr)) {
+            st.jvm_ever_created.store(true);
+            std::string msg = "[JVM_ALREADY_CREATED] JNI_GetCreatedJavaVMs mendeteksi JavaVM sudah ada di pid=" +
+                std::to_string(static_cast<long>(getpid())) +
+                "; tidak memanggil JNI_CreateJavaVM ulang.";
+            append_log("NEXORA", msg);
+            restore_stdio_pipes();
+            finish_process(NEXORA_PROC_CRASHED, -14, msg.c_str());
+            return;
+        }
+        append_log("NEXORA", "Calling JNI_CreateJavaVM (pid=" + std::to_string(static_cast<long>(getpid())) + ")...");
+        rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
+        if (rc != JNI_OK || !vm || !jvm_env) {
+            std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
+            append_log("NEXORA", msg);
+            dlclose(handle);
+            restore_stdio_pipes();
+            finish_process(NEXORA_PROC_CRASHED, static_cast<int32_t>(rc), msg.c_str());
+            return;
+        }
+        st.jvm_ever_created.store(true);
     }
-
-    st.jvm_ever_created.store(true);
     st.vm_destroying.store(false);
     {
         std::lock_guard<std::mutex> op_lock(st.vm_op_mu);
@@ -1378,16 +1414,27 @@ extern "C" bool nexora_jvm_host_probe(
 
     JavaVM* vm = nullptr;
     JNIEnv* jvm_env = nullptr;
-    jint rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
-    if (rc != JNI_OK || !vm || !jvm_env) {
-        std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
-        copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
-        JVM_LOGE("%s", msg.c_str());
-        dlclose(handle);
-        return false;
+    {
+        std::lock_guard<std::mutex> create_lock(host().jvm_create_mu);
+        if (host().jvm_ever_created.load() || detect_existing_created_vm(handle, nullptr)) {
+            host().jvm_ever_created.store(true);
+            std::string msg = "[JVM_ALREADY_CREATED] JavaVM sudah ada di pid=" +
+                std::to_string(static_cast<long>(getpid())) +
+                ". Gunakan proses :jvmprobe terisolasi.";
+            copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
+            JVM_LOGE("%s", msg.c_str());
+            return false;
+        }
+        jint rc = create_vm(&vm, reinterpret_cast<void**>(&jvm_env), &vm_args);
+        if (rc != JNI_OK || !vm || !jvm_env) {
+            std::string msg = std::string("JNI_CreateJavaVM failed with ") + jni_rc_name(rc) + " (" + std::to_string(rc) + ")";
+            copy_str(out_result->error, sizeof(out_result->error), msg.c_str());
+            JVM_LOGE("%s", msg.c_str());
+            dlclose(handle);
+            return false;
+        }
+        host().jvm_ever_created.store(true);
     }
-
-    host().jvm_ever_created.store(true);
     copy_str(out_result->java_version, sizeof(out_result->java_version),
              read_system_property(jvm_env, "java.version").c_str());
     copy_str(out_result->java_vendor, sizeof(out_result->java_vendor),
@@ -1445,10 +1492,6 @@ extern "C" bool nexora_jvm_launch_minecraft(
         return false;
     }
 #ifdef __ANDROID__
-    if (host().jvm_ever_created.load()) {
-        copy_str(out_error, err_sz, "JavaVM sudah pernah dibuat di proses ini; mulai ulang proses :game.");
-        return false;
-    }
     if (::access(config->libjvm_path, F_OK) != 0) {
         std::string msg = std::string("libjvm.so not found: ") + config->libjvm_path;
         copy_str(out_error, err_sz, msg.c_str());
@@ -1463,6 +1506,13 @@ extern "C" bool nexora_jvm_launch_minecraft(
 
     auto& st = host();
     std::lock_guard<std::mutex> launch_lock(st.launch_mu);
+    if (st.jvm_ever_created.load()) {
+        std::string msg = "[JVM_ALREADY_CREATED] JavaVM sudah pernah dibuat di proses ini (pid=" +
+            std::to_string(static_cast<long>(getpid())) +
+            "); mulai ulang proses :game.";
+        copy_str(out_error, err_sz, msg.c_str());
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(st.mu);
         if (st.snapshot.state == NEXORA_PROC_PREPARING ||
@@ -1474,6 +1524,8 @@ extern "C" bool nexora_jvm_launch_minecraft(
         }
         std::memset(&st.snapshot, 0, sizeof(NexoraProcessSnapshot));
         st.snapshot.state = NEXORA_PROC_PREPARING;
+        st.snapshot.host_pid = static_cast<int32_t>(getpid());
+        st.snapshot.jvm_ever_created = st.jvm_ever_created.load();
         st.snapshot.started_at_ms = now_epoch_ms();
         copy_str(st.snapshot.instance_id, sizeof(st.snapshot.instance_id), config->instance_id);
         copy_str(st.snapshot.version_id, sizeof(st.snapshot.version_id), config->version_id);
@@ -1614,6 +1666,8 @@ extern "C" void nexora_jvm_get_status(NexoraProcessSnapshot* out_snapshot) {
     auto& st = host();
     std::lock_guard<std::mutex> lock(st.mu);
     *out_snapshot = st.snapshot;
+    out_snapshot->host_pid = static_cast<int32_t>(getpid());
+    out_snapshot->jvm_ever_created = st.jvm_ever_created.load();
 }
 
 extern "C" int32_t nexora_jvm_read_logs(
@@ -1891,9 +1945,11 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeGetProcessStatus(JNIEnv* env,
     nexora_jvm_get_status(&snap);
     std::string json = std::string("{")
         + "\"state\":\"" + state_name(snap.state) + "\""
+        + ",\"pid\":" + std::to_string(snap.host_pid)
         + ",\"exitCode\":" + std::to_string(snap.exit_code)
         + ",\"crashDetected\":" + (snap.crash_detected ? "true" : "false")
         + ",\"jvmAlive\":" + (snap.jvm_alive ? "true" : "false")
+        + ",\"jvmEverCreated\":" + (snap.jvm_ever_created ? "true" : "false")
         + ",\"mainClassFound\":" + (snap.main_class_found ? "true" : "false")
         + ",\"mainInvoked\":" + (snap.main_invoked ? "true" : "false")
         + ",\"gameInitDetected\":" + (snap.game_init_detected ? "true" : "false")

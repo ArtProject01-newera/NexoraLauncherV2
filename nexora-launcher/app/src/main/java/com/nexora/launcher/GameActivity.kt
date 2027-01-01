@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -65,6 +68,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         const val EXTRA_RENDERER_ID = "nexora.extra.RENDERER_ID"
         const val EXTRA_REQUIRE_OFFICIAL = "nexora.extra.REQUIRE_OFFICIAL"
         const val EXTRA_ALLOW_JAVA25 = "nexora.extra.ALLOW_JAVA25"
+        const val EXTRA_RESPAWN_COUNT = "nexora.extra.RESPAWN_COUNT"
+        const val EXTRA_PREVIOUS_PID = "nexora.extra.PREVIOUS_PID"
+        const val RESULT_RETRY = RESULT_FIRST_USER + 101
+
+        private const val MAX_AUTO_RESPAWN_ON_STALE_PID = 1
+        private const val PROCESS_KILL_DELAY_MS = 250L
 
         private const val GLFW_KEY_W = 87
         private const val GLFW_KEY_A = 65
@@ -85,7 +94,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             runtimeId: String? = null,
             rendererId: String? = null,
             requiresOfficialEntitlement: Boolean = false,
-            allowExperimentalJava25: Boolean = false
+            allowExperimentalJava25: Boolean = false,
+            respawnCount: Int = 0
         ): Intent = Intent(context, GameActivity::class.java).apply {
             putExtra(EXTRA_INSTANCE_ID, instanceId)
             putExtra(EXTRA_ACCOUNT_UUID, accountUuid)
@@ -93,6 +103,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             putExtra(EXTRA_RENDERER_ID, rendererId)
             putExtra(EXTRA_REQUIRE_OFFICIAL, requiresOfficialEntitlement)
             putExtra(EXTRA_ALLOW_JAVA25, allowExperimentalJava25)
+            putExtra(EXTRA_RESPAWN_COUNT, respawnCount)
         }
     }
 
@@ -106,6 +117,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     @Volatile private var gameRunning = false
     @Volatile private var controlsVisible = true
     @Volatile private var editLayoutMode = false
+    @Volatile private var launchInProgress = false
+    @Volatile private var jvmCreatedInProcess = false
+    @Volatile private var retryRequested = false
+    @Volatile private var terminateProcessOnFinish = false
+    @Volatile private var lastExitCode = 0
+    @Volatile private var lastErrorText = ""
 
     private var launchJob: Job? = null
     private var pollJob: Job? = null
@@ -185,6 +202,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             appendLogLine("[AUDIO] Izin mikrofon aktif (siap jika Anda memasang mod voice chat).")
             startNineStepLaunch()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        appendLogLine("[PROCESS] onNewIntent ignored for JVM creation (pid=${Process.myPid()}, jvmEverCreated=${hasJvmEverBeenCreated()})")
     }
 
     override fun onResume() {
@@ -334,11 +357,23 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             binding.logDrawer.visibility = View.VISIBLE
         }
         binding.btnErrorRetry.setOnClickListener {
-            binding.errorOverlay.visibility = View.GONE
-            binding.logDrawer.visibility = View.GONE
-            logBuffer.clear()
-            binding.tvLiveLogs.text = ""
-            startNineStepLaunch()
+            if (retryRequested || launchInProgress) return@setOnClickListener
+            val errorSnapshot = binding.tvErrorSummary.text?.toString().orEmpty()
+            val needsFreshProcess = hasJvmEverBeenCreated() ||
+                errorSnapshot.contains("JVM_ALREADY_CREATED", ignoreCase = true) ||
+                errorSnapshot.contains("sudah pernah dibuat", ignoreCase = true)
+            if (needsFreshProcess) {
+                requestFreshGameProcessRetry(
+                    reason = "Memulai ulang proses :game baru agar JVM dibuat satu kali secara bersih...",
+                    respawnCount = 0
+                )
+            } else {
+                binding.errorOverlay.visibility = View.GONE
+                binding.logDrawer.visibility = View.GONE
+                logBuffer.clear()
+                binding.tvLiveLogs.text = ""
+                startNineStepLaunch()
+            }
         }
     }
 
@@ -726,9 +761,33 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun startNineStepLaunch() {
+        if (launchInProgress || retryRequested || terminateProcessOnFinish) {
+            appendLogLine("[PROCESS] Ignoring duplicate startNineStepLaunch() call (pid=${Process.myPid()}).")
+            return
+        }
+        if (hasJvmEverBeenCreated()) {
+            val respawnCount = intent.getIntExtra(EXTRA_RESPAWN_COUNT, 0)
+            if (respawnCount < MAX_AUTO_RESPAWN_ON_STALE_PID) {
+                requestFreshGameProcessRetry(
+                    reason = "Stale :game process detected (pid=${Process.myPid()}); respawning clean :game process...",
+                    respawnCount = respawnCount + 1
+                )
+            } else {
+                markStep(5, "FAIL")
+                showError(
+                    "JavaVM Already Created",
+                    "[JVM_ALREADY_CREATED] JavaVM sudah pernah dibuat di proses :game ini (pid=${Process.myPid()}). Ketuk Retry untuk memulai proses :game baru."
+                )
+            }
+            return
+        }
+
+        launchInProgress = true
         launchJob?.cancel()
         pollJob?.cancel()
         gameRunning = false
+        lastExitCode = 0
+        lastErrorText = ""
         binding.loadingOverlay.visibility = View.VISIBLE
         binding.errorOverlay.visibility = View.GONE
         binding.touchControlsOverlay.visibility = View.GONE
@@ -741,9 +800,11 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val rendererId = intent.getStringExtra(EXTRA_RENDERER_ID)
         val requireOfficial = intent.getBooleanExtra(EXTRA_REQUIRE_OFFICIAL, false)
         val allowJava25 = intent.getBooleanExtra(EXTRA_ALLOW_JAVA25, false)
+        appendLogLine("[PROCESS] Starting launch pipeline in :game pid=${Process.myPid()} instance=$instanceId")
 
         launchJob = lifecycleScope.launch {
             if (!NativeBridge.isJavaEngineReady()) {
+                launchInProgress = false
                 markStep(0, "FAIL")
                 showError(
                     "Native Loading Error",
@@ -752,6 +813,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 return@launch
             }
             if (instanceId.isBlank()) {
+                launchInProgress = false
                 markStep(0, "FAIL")
                 showError("Missing Libraries", "No Minecraft instance ID provided to GameActivity.")
                 return@launch
@@ -774,6 +836,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
             val preflightObj = runCatching { JSONObject(preflightRaw) }.getOrNull()
             if (preflightObj == null || !preflightObj.optBoolean("ok", false)) {
+                launchInProgress = false
                 markStep(0, "FAIL")
                 showError("Minecraft Crash", "Preflight JSON failed: $preflightRaw")
                 return@launch
@@ -782,6 +845,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val report = preflightObj.getJSONObject("data")
             val blocking = report.optJSONArray("blocking_reasons") ?: JSONArray()
             if (!report.optBoolean("ready_to_launch", false)) {
+                launchInProgress = false
                 val summary = joinJsonArray(blocking).ifBlank { "Launch prerequisites not satisfied." }
                 val category = classifyError(summary)
                 applyPreflightStepStatuses(report.optJSONArray("checks"))
@@ -805,6 +869,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val nativeSurfaceOk = renStatus?.optBoolean("surfaceAttached", false) ?: false
             val nativeContextOk = renStatus?.optBoolean("contextActive", false) ?: false
             if (!surfaceAttached || !nativeSurfaceOk || !nativeContextOk) {
+                launchInProgress = false
                 markStep(4, "FAIL")
                 val errDetail = renStatus?.optString("lastError", "").orEmpty()
                     .ifBlank { "SurfaceView EGL window or OpenGL ES context was not ready before launching JVM." }
@@ -845,6 +910,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val started = launchObj?.optBoolean("started", false) == true
             val ok = launchObj?.optBoolean("ok", started) == true
             if (launchObj == null || !started || !ok) {
+                launchInProgress = false
                 markStep(5, "FAIL")
                 val errFromField = launchObj?.optString("error", "").orEmpty()
                 val errFromReasons = launchObj?.optJSONArray("blocking_reasons")?.let { joinJsonArray(it) }.orEmpty()
@@ -852,6 +918,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     errFromField.isNotBlank() -> errFromField
                     errFromReasons.isNotBlank() -> errFromReasons
                     else -> launchResult.ifBlank { "Minecraft JVM failed to start (empty launch response)." }
+                }
+                if (errText.contains("JVM_ALREADY_CREATED", ignoreCase = true) ||
+                    errText.contains("sudah pernah dibuat", ignoreCase = true)
+                ) {
+                    jvmCreatedInProcess = true
+                    terminateProcessOnFinish = true
                 }
                 appendLogLine("[STEP_6_FAIL] $errText")
                 showError(classifyError(errText), errText)
@@ -909,6 +981,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
                 val statusObj = runCatching { JSONObject(statusRaw) }.getOrNull()
                 val procState = statusObj?.optString("state", "idle").orEmpty()
+                val jvmAlive = statusObj?.optBoolean("jvmAlive", false) ?: false
+                val jvmEverCreated = statusObj?.optBoolean("jvmEverCreated", false) ?: false
+                if (jvmAlive || jvmEverCreated) {
+                    jvmCreatedInProcess = true
+                    terminateProcessOnFinish = true
+                }
                 val mainInvoked = statusObj?.optBoolean("mainInvoked", false) ?: false
                 val gameInitDetected = statusObj?.optBoolean("gameInitDetected", false) ?: false
                 val mainMenuDetected = statusObj?.optBoolean("mainMenuDetected", false) ?: false
@@ -969,10 +1047,14 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         }
                     }
                     "crashed" -> {
+                        launchInProgress = false
                         gameRunning = false
+                        terminateProcessOnFinish = true
+                        lastExitCode = statusObj?.optInt("exitCode", 1) ?: 1
                         binding.touchControlsOverlay.visibility = View.GONE
                         binding.runningTopBar.visibility = View.GONE
                         val detail = crashReason.ifBlank { lastErr.ifBlank { "Minecraft JVM process crashed." } }
+                        lastErrorText = detail
                         if (!step6MarkedOk) {
                             markStep(5, "FAIL")
                         } else if (!step7MarkedOk) {
@@ -980,15 +1062,18 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         } else if (!step8MarkedOk) {
                             markStep(7, "FAIL")
                         }
-                        appendLogLine("[PROCESS_CRASHED] $detail")
+                        appendLogLine("[PROCESS_CRASHED] exitCode=$lastExitCode pid=${Process.myPid()} $detail")
                         showError(classifyError(detail), detail)
                         break
                     }
                     "exited" -> {
+                        launchInProgress = false
                         gameRunning = false
+                        terminateProcessOnFinish = true
                         binding.touchControlsOverlay.visibility = View.GONE
                         binding.runningTopBar.visibility = View.GONE
                         val exitCode = statusObj?.optInt("exitCode", 0) ?: 0
+                        lastExitCode = exitCode
                         if (exitCode != 0 || lastErr.isNotBlank() || !step7MarkedOk) {
                             if (!step6MarkedOk) {
                                 markStep(5, "FAIL")
@@ -999,10 +1084,13 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                                 if (exitCode != 0) "Process exited with code $exitCode"
                                 else "Minecraft exited before initializing game loading (exitCode=$exitCode). Check logs above."
                             }
-                            appendLogLine("[PROCESS_EXITED] $detail")
+                            lastErrorText = detail
+                            appendLogLine("[PROCESS_EXITED] exitCode=$exitCode pid=${Process.myPid()} $detail")
                             showError(classifyError(detail), detail)
                         } else {
+                            // Normal exit: cleanly finish and kill :game PID so the next Play gets a fresh JVM.
                             finish()
+                            scheduleProcessTermination(PROCESS_KILL_DELAY_MS)
                         }
                         break
                     }
@@ -1059,6 +1147,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun showError(category: String, summary: String) {
+        launchInProgress = false
+        lastErrorText = summary
+        persistCrashReport(category, summary)
         binding.loadingOverlay.visibility = View.GONE
         binding.touchControlsOverlay.visibility = View.GONE
         binding.runningTopBar.visibility = View.GONE
@@ -1084,6 +1175,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun classifyError(raw: String): String {
         val t = raw.lowercase()
         return when {
+            t.contains("jvm_already_created") || t.contains("sudah pernah dibuat") -> "JavaVM Already Created"
             t.contains("outofmemoryerror") || t.contains("out of memory") -> "Out of Memory"
             t.contains("entitlement") || t.contains("auth") || t.contains("account") || t.contains("oauth") -> "Authentication Error"
             t.contains("egl") || t.contains("opengl") || t.contains("renderer") || t.contains("gles") || t.contains("surface") -> "OpenGL Initialization Error"
@@ -1103,23 +1195,95 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         return parts.joinToString("\n")
     }
 
+    private fun hasJvmEverBeenCreated(): Boolean {
+        if (jvmCreatedInProcess) return true
+        if (!NativeBridge.isJavaEngineReady()) return false
+        val statusObj = runCatching { JSONObject(NativeBridge.safeGetProcessStatus()) }.getOrNull() ?: return false
+        val ever = statusObj.optBoolean("jvmEverCreated", false) || statusObj.optBoolean("jvmAlive", false)
+        if (ever) jvmCreatedInProcess = true
+        return ever
+    }
+
+    private fun persistCrashReport(category: String, summary: String) {
+        runCatching {
+            val app = application as NexoraApplication
+            val logsDir = File(app.storageManager.internalDataDir, "logs")
+            if (!logsDir.exists()) logsDir.mkdirs()
+            val payload = JSONObject()
+                .put("timestampMs", System.currentTimeMillis())
+                .put("pid", Process.myPid())
+                .put("exitCode", lastExitCode)
+                .put("category", category)
+                .put("summary", summary)
+                .put("jvmEverCreated", jvmCreatedInProcess)
+                .put("instanceId", intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty())
+                .put("runtimeId", intent.getStringExtra(EXTRA_RUNTIME_ID).orEmpty())
+                .put("rendererId", intent.getStringExtra(EXTRA_RENDERER_ID).orEmpty())
+            File(logsDir, "last_crash.json").writeText(payload.toString(2))
+            File(logsDir, "last_crash.log").writeText(logBuffer.toString().ifBlank { summary })
+        }
+    }
+
+    private fun requestFreshGameProcessRetry(reason: String, respawnCount: Int) {
+        if (retryRequested) return
+        retryRequested = true
+        launchInProgress = false
+        terminateProcessOnFinish = true
+        InputBridge.releaseAll()
+        pollJob?.cancel()
+        launchJob?.cancel()
+        appendLogLine("[RETRY] $reason (oldPid=${Process.myPid()}, respawnCount=$respawnCount)")
+
+        val retryData = Intent().apply {
+            putExtra(EXTRA_INSTANCE_ID, intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty())
+            putExtra(EXTRA_ACCOUNT_UUID, intent.getStringExtra(EXTRA_ACCOUNT_UUID))
+            putExtra(EXTRA_RUNTIME_ID, intent.getStringExtra(EXTRA_RUNTIME_ID))
+            putExtra(EXTRA_RENDERER_ID, intent.getStringExtra(EXTRA_RENDERER_ID))
+            putExtra(EXTRA_REQUIRE_OFFICIAL, intent.getBooleanExtra(EXTRA_REQUIRE_OFFICIAL, false))
+            putExtra(EXTRA_ALLOW_JAVA25, intent.getBooleanExtra(EXTRA_ALLOW_JAVA25, false))
+            putExtra(EXTRA_RESPAWN_COUNT, respawnCount)
+            putExtra(EXTRA_PREVIOUS_PID, Process.myPid())
+        }
+        setResult(RESULT_RETRY, retryData)
+        if (NativeBridge.isJavaEngineReady()) {
+            runCatching { launchManager.stopGracefully() }
+        }
+        finish()
+        scheduleProcessTermination(PROCESS_KILL_DELAY_MS)
+    }
+
+    @Volatile private var killScheduled = false
+
+    private fun scheduleProcessTermination(delayMs: Long) {
+        if (killScheduled) return
+        killScheduled = true
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (NativeBridge.isJavaEngineReady()) {
+                runCatching { launchManager.forceStop() }
+            }
+            Process.killProcess(Process.myPid())
+        }, delayMs)
+    }
+
     private fun stopAndExit() {
         InputBridge.releaseAll()
         pollJob?.cancel()
         launchJob?.cancel()
+        val shouldKillProcess = hasJvmEverBeenCreated() || terminateProcessOnFinish
+        terminateProcessOnFinish = shouldKillProcess
+        var waitedForGraceful = false
         if (NativeBridge.isJavaEngineReady()) {
             val stoppedGracefully = launchManager.stopGracefully()
             if (!stoppedGracefully) {
                 launchManager.forceStop()
             } else {
-                // Allow JVM shutdown hooks / world saves a brief window before force-terminating :game
-                Thread {
-                    runCatching { Thread.sleep(1500L) }
-                    launchManager.forceStop()
-                }.start()
+                waitedForGraceful = true
             }
         }
         finish()
+        if (shouldKillProcess) {
+            scheduleProcessTermination(if (waitedForGraceful) 1500L else PROCESS_KILL_DELAY_MS)
+        }
     }
 
     override fun onDestroy() {
@@ -1130,6 +1294,10 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             surfaceAttached = false
             NativeBridge.safeDetachSurface()
         }
+        val shouldKill = isFinishing && (terminateProcessOnFinish || jvmCreatedInProcess)
         super.onDestroy()
+        if (shouldKill) {
+            scheduleProcessTermination(PROCESS_KILL_DELAY_MS)
+        }
     }
 }

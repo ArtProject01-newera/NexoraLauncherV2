@@ -19,8 +19,13 @@ class NexoraApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         storageManager = StorageManager(this)
-        storageManager.ensureLayout()
-        extractBundledAssets()
+        val procName = currentProcessName().orEmpty()
+        val isMainProcess = procName.isBlank() || procName == packageName
+
+        if (isMainProcess) {
+            storageManager.ensureLayout()
+            extractBundledAssets()
+        }
 
         engineInitResponse = JavaCoreEngine.init(
             base = storageManager.baseDir,
@@ -28,7 +33,21 @@ class NexoraApplication : Application() {
             runtimeRoot = storageManager.runtimeRootDir,
             internalDir = storageManager.internalDataDir
         )
-        queueManager = com.nexora.launcher.javaengine.DownloadFirstQueueManager.getInstance(this)
+        if (isMainProcess) {
+            queueManager = com.nexora.launcher.javaengine.DownloadFirstQueueManager.getInstance(this)
+        }
+    }
+
+    private fun currentProcessName(): String? {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            runCatching {
+                val pid = android.os.Process.myPid()
+                val am = getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager
+                am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
+            }.getOrNull()
+        }
     }
 
     /**
