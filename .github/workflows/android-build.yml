@@ -421,6 +421,11 @@ jobs:
           body: |
             Unduh file `.apk` secara langsung tanpa perlu ekstrak `.zip` (menghindari error CRC ZArchiver di Android).
             Pastikan ukuran & SHA-256 sesuai `SHA256SUMS.txt`.
+
+            **Panduan Instalasi:**
+            - Pilih **`arm64`** (`versionCode 2100`) untuk HP Android 64-bit / modern (Android 14/15 64-bit-only tidak bisa memasang APK `armv7`).
+            - Pilih **`armv7`** (`versionCode 1100`) hanya untuk HP 32-bit atau yang mendukung 32-bit (`armeabi-v7a`).
+            - Jika muncul **"Aplikasi tidak terinstal."**, **hapus dulu Xora Launcher lama** (berbeda ABI menyebabkan downgrade `2100 -> 1100`, atau berbeda signature keystore debug CI).
           files: |
             dist-release/publish/*.apk
             dist-release/publish/SHA256SUMS.txt

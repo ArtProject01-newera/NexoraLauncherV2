@@ -209,7 +209,27 @@ for name in apks:
                             file=sys.stderr,
                         )
                         sys.exit(1)
-                    elf_note = f"ELF{32 if elf_class == 1 else 64} OK (machine={e_machine})"
+                    elf_p_align = "unknown"
+                    e_phoff = struct.unpack_from("<I" if elf_class == 1 else "<Q", data, 28 if elf_class == 1 else 32)[0]
+                    e_phentsize = struct.unpack_from("<H", data, 42 if elf_class == 1 else 54)[0]
+                    e_phnum = struct.unpack_from("<H", data, 44 if elf_class == 1 else 56)[0]
+                    pt_load_aligns: list[int] = []
+                    for idx in range(e_phnum):
+                        ph_off = e_phoff + idx * e_phentsize
+                        if ph_off + e_phentsize > len(data):
+                            break
+                        p_type = struct.unpack_from("<I", data, ph_off)[0]
+                        if p_type == 1:  # PT_LOAD
+                            p_align = struct.unpack_from("<I" if elf_class == 1 else "<Q", data, ph_off + (28 if elf_class == 1 else 48))[0]
+                            pt_load_aligns.append(p_align)
+                    if pt_load_aligns:
+                        min_align = min(pt_load_aligns)
+                        elf_p_align = f"align={min_align}"
+                        if expected_abi == "arm64-v8a" and min_align < 16384:
+                            emit(f"WARNING              : {name}:{fn} PT_LOAD align={min_align} (< 16384)", report_lines)
+                        elif expected_abi == "armeabi-v7a" and min_align > 4096 and min_align % 4096 != 0:
+                            emit(f"WARNING              : {name}:{fn} PT_LOAD align={min_align} (not 4KB multiple)", report_lines)
+                    elf_note = f"ELF{32 if elf_class == 1 else 64} OK (machine={e_machine}, {elf_p_align})"
                     native_entries.append((fn, info.file_size, info.compress_size, elf_note))
 
             has_manifest = "AndroidManifest.xml" in names_list
@@ -279,15 +299,41 @@ for name in apks:
             print(f"ERROR: aapt2 dump badging failed on {name}:\n{res.stderr}", file=sys.stderr)
             sys.exit(1)
         out = res.stdout
+        vc_match = re.search(r"versionCode='(\d+)'", out)
+        expected_offset = 1000 if expected_abi == "armeabi-v7a" else 2000
         for line in out.splitlines():
             if line.startswith(("package:", "sdkVersion:", "targetSdkVersion:", "native-code:", "uses-gl-es:")):
                 emit(f"aapt2                : {line}", report_lines)
+        if vc_match:
+            vc_val = int(vc_match.group(1))
+            if vc_val < expected_offset or vc_val >= expected_offset + 1000:
+                print(
+                    f"ERROR: Unexpected versionCode={vc_val} for {expected_abi} in {name} "
+                    f"(expected {expected_offset}..{expected_offset + 999}).",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
         if "split=" in out:
             print(f"ERROR: {name} unexpectedly declares a split APK dependency.", file=sys.stderr)
             sys.exit(1)
         if f"'{expected_abi}'" not in out:
             print(f"ERROR: aapt2 native-code does not match {expected_abi} in {name}.", file=sys.stderr)
             sys.exit(1)
+        xml_res = subprocess.run(
+            [aapt2_bin, "dump", "xmltree", "--file", "AndroidManifest.xml", path],
+            capture_output=True,
+            text=True,
+        )
+        if xml_res.returncode == 0:
+            enl = re.search(r"extractNativeLibs.*=\([^)]*\)(0x[0-9a-fA-F]+|true|false)", xml_res.stdout)
+            if enl:
+                enl_val = enl.group(1)
+                emit(f"extractNativeLibs    : {enl_val}", report_lines)
+                if enl_val in ("0x0", "false"):
+                    print(f"ERROR: extractNativeLibs is false in {name}; expected true for legacy jniLibs packaging.", file=sys.stderr)
+                    sys.exit(1)
+            else:
+                emit("extractNativeLibs    : NOT EXPLICIT (defaults to AGP packaging)", report_lines)
     else:
         emit("aapt2                : SKIPPED (aapt2 not installed in environment)", report_lines)
 
