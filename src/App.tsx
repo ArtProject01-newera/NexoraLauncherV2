@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AboutView } from './components/AboutView';
 import { AccountsView } from './components/AccountsView';
 import { ArchitectureView } from './components/ArchitectureView';
-import { ControlsView } from './components/ControlsView';
+import { ControlLayoutManagerView } from './ControlEditor';
+import { LayoutRepository } from './ControlStorage';
 import { DownloadsView } from './components/DownloadsView';
 import { FileExplorerView } from './components/FileExplorerView';
 import { GameLaunchScreen, type LaunchScreenStatus } from './components/GameLaunchScreen';
@@ -37,7 +38,7 @@ import { VersionsView } from './components/VersionsView';
 import type {
   AccountsSnapshotResponse,
   AppearancePrefs,
-  ControlPreset,
+  ControlLayout,
   DownloadTaskItem,
   GameInstanceRecord,
   LauncherSettings,
@@ -78,7 +79,10 @@ export default function App() {
   const [instances, setInstances] = useState<GameInstanceRecord[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
   const [renderers, setRenderers] = useState<RenderersSnapshotResponse | null>(null);
-  const [presets, setPresets] = useState<ControlPreset[]>([]);
+  const [controlLayouts, setControlLayouts] = useState<ControlLayout[]>(() => LayoutRepository.getLocal().layouts);
+  const [activeControlLayoutId, setActiveControlLayoutId] = useState<string>(
+    () => LayoutRepository.getLocal().activeLayoutId
+  );
   const [downloads, setDownloads] = useState<DownloadTaskItem[]>([]);
   const [project, setProject] = useState<ProjectFilesResponse | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(
@@ -164,7 +168,10 @@ export default function App() {
     setInstances(data.instances);
     if (data.instances.length > 0) setSelectedInstanceId(data.instances[0].id);
     setRenderers(data.renderers);
-    setPresets(data.presets);
+    if (data.controlLayouts.length > 0) {
+      setControlLayouts(data.controlLayouts);
+      setActiveControlLayoutId(data.activeControlLayoutId || data.controlLayouts[0].id);
+    }
     setDownloads(data.downloads);
     setPage('home');
   }, []);
@@ -194,12 +201,10 @@ export default function App() {
     }
   }, []);
 
-  const refreshPresets = useCallback(async () => {
-    const res = await fetch('/api/controls/presets');
-    if (res.ok) {
-      const data = await res.json();
-      setPresets(Array.isArray(data.presets) ? data.presets : []);
-    }
+  const refreshControlLayouts = useCallback(async () => {
+    const state = await LayoutRepository.loadAll();
+    setControlLayouts(state.layouts);
+    setActiveControlLayoutId(state.activeLayoutId);
   }, []);
 
   // Keep download status synced globally via SSE
@@ -240,9 +245,13 @@ export default function App() {
     () => instances.find((i) => i.id === selectedInstanceId) || instances[0] || null,
     [instances, selectedInstanceId]
   );
-  const activePreset = useMemo(
-    () => presets.find((p) => p.id === 'pojav-java-default') || presets[0] || null,
-    [presets]
+  const activeControlLayout = useMemo(
+    () =>
+      controlLayouts.find((l) => l.id === activeControlLayoutId) ||
+      controlLayouts.find((l) => l.id === 'preset-default') ||
+      controlLayouts[0] ||
+      null,
+    [controlLayouts, activeControlLayoutId]
   );
 
   const handlePlayInstance = useCallback(
@@ -337,7 +346,7 @@ export default function App() {
       }
       if (next === 'login') void refreshAccounts();
       if (next === 'downloads') void refreshDownloads();
-      if (next === 'controls') void refreshPresets();
+      if (next === 'controls') void refreshControlLayouts();
       if (next === 'home' || next === 'java-engine') {
         void refreshAccounts();
         void refreshInstances();
@@ -347,7 +356,7 @@ export default function App() {
         void refreshInstances();
       }
     },
-    [page, refreshAccounts, refreshDownloads, refreshInstances, refreshPresets]
+    [page, refreshAccounts, refreshDownloads, refreshInstances, refreshControlLayouts]
   );
 
   const handleOpenFile = useCallback(
@@ -496,7 +505,16 @@ export default function App() {
             />
           );
         case 'controls':
-          return <ControlsView onOpenFile={handleOpenFile} />;
+          return (
+            <ControlLayoutManagerView
+              onOpenFile={handleOpenFile}
+              onToast={(msg) => pushToast('ok', msg)}
+              onLayoutsChanged={(layouts, activeId) => {
+                setControlLayouts(layouts);
+                setActiveControlLayoutId(activeId);
+              }}
+            />
+          );
         case 'downloads':
           return <DownloadsView downloads={downloads} onRefresh={refreshDownloads} />;
         case 'logs':
@@ -575,10 +593,17 @@ export default function App() {
     return (
       <GameLaunchScreen
         instance={activeInstance}
-        preset={activePreset}
+        layout={activeControlLayout}
         settings={settings}
         launchStatus={launchStatus}
         launching={launching}
+        onLayoutSaved={(saved) => {
+          setControlLayouts((prev) => {
+            const exists = prev.some((l) => l.id === saved.id);
+            return exists ? prev.map((l) => (l.id === saved.id ? saved : l)) : [...prev, saved];
+          });
+          setActiveControlLayoutId(saved.id);
+        }}
         onRetryLaunch={() => {
           if (activeInstance) void handlePlayInstance(activeInstance.id);
         }}

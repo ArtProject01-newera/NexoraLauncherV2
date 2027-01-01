@@ -12,7 +12,18 @@ data class ControlButtonItem(
     val x: Float,
     val y: Float,
     val w: Float,
-    val h: Float
+    val h: Float,
+    val id: String = "",
+    val type: String = "button",
+    val key: String = "",
+    val glfwKeycode: Int = 0,
+    val mouseButton: Int = -1,
+    val scale: Float = 1.0f,
+    val rotation: Float = 0f,
+    val opacity: Float = 0.78f,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
+    val triggerMode: String = "hold"
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("t", t)
@@ -20,12 +31,26 @@ data class ControlButtonItem(
         .put("y", y.toDouble())
         .put("w", w.toDouble())
         .put("h", h.toDouble())
+        .put("id", id)
+        .put("type", type)
+        .put("key", key.ifBlank { t })
+        .put("glfwKeycode", glfwKeycode)
+        .put("mouseButton", if (mouseButton >= 0) mouseButton else JSONObject.NULL)
+        .put("scale", scale.toDouble())
+        .put("rotation", rotation.toDouble())
+        .put("opacity", opacity.toDouble())
+        .put("visible", visible)
+        .put("locked", locked)
+        .put("triggerMode", triggerMode)
 }
 
 data class ControlLayer(
     val n: String,
     val v: Int,
-    val i: MutableList<ControlButtonItem>
+    val i: MutableList<ControlButtonItem>,
+    val id: String = "",
+    val locked: Boolean = false,
+    val opacity: Float = 1.0f
 ) {
     fun toJson(): JSONObject {
         val items = JSONArray()
@@ -33,15 +58,23 @@ data class ControlLayer(
             items.put(btn.toJson())
         }
         return JSONObject()
+            .put("id", id.ifBlank { n.lowercase(Locale.US).replace(Regex("[^a-z0-9_-]+"), "-") })
             .put("n", n)
+            .put("name", n)
             .put("v", v)
+            .put("visible", v != 0)
+            .put("locked", locked)
+            .put("opacity", opacity.toDouble())
             .put("i", items)
     }
 
     fun deepCopy(): ControlLayer = ControlLayer(
         n = n,
         v = v,
-        i = i.map { it.copy() }.toMutableList()
+        i = i.map { it.copy() }.toMutableList(),
+        id = id,
+        locked = locked,
+        opacity = opacity
     )
 }
 
@@ -50,19 +83,52 @@ data class ControlLayout(
     val by: String,
     val v: String,
     val d: String,
-    val layers: MutableList<ControlLayer>
+    val layers: MutableList<ControlLayer>,
+    val id: String = ""
 ) {
     fun toJson(): JSONObject {
         val layerArr = JSONArray()
-        for (layer in layers) {
-            layerArr.put(layer.toJson())
+        val controlsArr = JSONArray()
+        layers.forEachIndexed { idx, layer ->
+            val layerId = layer.id.ifBlank { layer.n.lowercase(Locale.US).replace(Regex("[^a-z0-9_-]+"), "-") }
+            layerArr.put(layer.toJson().put("order", idx))
+            for ((bIdx, btn) in layer.i.withIndex()) {
+                val safeW = (btn.w / 100f).coerceIn(0.03f, 0.6f)
+                val safeH = (btn.h / 100f).coerceIn(0.05f, 0.5f)
+                controlsArr.put(
+                    JSONObject()
+                        .put("id", btn.id.ifBlank { "ctrl_${layerId}_$bIdx" })
+                        .put("name", btn.t)
+                        .put("label", btn.t)
+                        .put("key", btn.key.ifBlank { btn.t })
+                        .put("type", btn.type)
+                        .put("layerId", layerId)
+                        .put("glfwKeycode", btn.glfwKeycode)
+                        .put("mouseButton", if (btn.mouseButton >= 0) btn.mouseButton else JSONObject.NULL)
+                        .put("x", ((btn.x + btn.w / 2f) / 100f).coerceIn(0f, 1f).toDouble())
+                        .put("y", ((btn.y + btn.h / 2f) / 100f).coerceIn(0f, 1f).toDouble())
+                        .put("width", safeW.toDouble())
+                        .put("height", safeH.toDouble())
+                        .put("scale", btn.scale.toDouble())
+                        .put("rotation", btn.rotation.toDouble())
+                        .put("opacity", btn.opacity.toDouble())
+                        .put("visible", btn.visible)
+                        .put("locked", btn.locked)
+                        .put("triggerMode", btn.triggerMode)
+                )
+            }
         }
+        val safeId = id.ifBlank { n.lowercase(Locale.US).replace(Regex("[^a-z0-9_-]+"), "-").ifBlank { "default" } }
         return JSONObject()
+            .put("id", safeId)
+            .put("layoutName", n)
+            .put("version", 1)
             .put("n", n)
             .put("by", by)
             .put("v", v)
             .put("d", d)
             .put("layers", layerArr)
+            .put("controls", controlsArr)
     }
 
     fun deepCopy(newName: String = n): ControlLayout = ControlLayout(
@@ -70,7 +136,8 @@ data class ControlLayout(
         by = by,
         v = v,
         d = d,
-        layers = layers.map { it.deepCopy() }.toMutableList()
+        layers = layers.map { it.deepCopy() }.toMutableList(),
+        id = if (newName == n) id else ""
     )
 
     fun totalButtons(): Int = layers.sumOf { it.i.size }
@@ -203,7 +270,7 @@ object ControlLayoutManager {
 
     private fun parseButton(obj: JSONObject?): ControlButtonItem? {
         if (obj == null) return null
-        val t = obj.optString("t", "").trim()
+        val t = obj.optString("t", obj.optString("label", "")).trim()
         if (t.isEmpty()) return null
         val x = obj.optDouble("x", Double.NaN).toFloat()
         val y = obj.optDouble("y", Double.NaN).toFloat()
@@ -217,25 +284,120 @@ object ControlLayoutManager {
             x = x.coerceIn(0f, 100f - safeW),
             y = y.coerceIn(0f, 100f - safeH),
             w = safeW,
-            h = safeH
+            h = safeH,
+            id = obj.optString("id", ""),
+            type = obj.optString("type", "button"),
+            key = obj.optString("key", t),
+            glfwKeycode = obj.optInt("glfwKeycode", 0),
+            mouseButton = if (obj.isNull("mouseButton")) -1 else obj.optInt("mouseButton", -1),
+            scale = obj.optDouble("scale", 1.0).toFloat().coerceIn(0.4f, 2.5f),
+            rotation = obj.optDouble("rotation", 0.0).toFloat().coerceIn(-180f, 180f),
+            opacity = obj.optDouble("opacity", 0.78).toFloat().coerceIn(0.1f, 1.0f),
+            visible = obj.optBoolean("visible", true),
+            locked = obj.optBoolean("locked", false),
+            triggerMode = obj.optString("triggerMode", "hold")
         )
     }
 
     private fun parseLayer(obj: JSONObject?): ControlLayer? {
         if (obj == null) return null
-        val name = obj.optString("n", "").trim()
+        val name = obj.optString("n", obj.optString("name", "")).trim()
         if (name.isEmpty()) return null
-        val vis = if (obj.optInt("v", 1) == 0) 0 else 1
+        val vis = if (obj.has("visible")) {
+            if (obj.optBoolean("visible", true)) 1 else 0
+        } else {
+            if (obj.optInt("v", 1) == 0) 0 else 1
+        }
         val rawItems = obj.optJSONArray("i") ?: JSONArray()
         val items = mutableListOf<ControlButtonItem>()
         for (idx in 0 until rawItems.length()) {
             parseButton(rawItems.optJSONObject(idx))?.let { items.add(it) }
         }
-        return ControlLayer(n = name, v = vis, i = items)
+        return ControlLayer(
+            n = name,
+            v = vis,
+            i = items,
+            id = obj.optString("id", ""),
+            locked = obj.optBoolean("locked", false),
+            opacity = obj.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1.0f)
+        )
     }
 
     fun parseLayoutObject(obj: JSONObject?): ControlLayout? {
         if (obj == null) return null
+
+        // Support unified v2 schema: { layoutName, version: 1, controls: [...], layers?: [...] }
+        val v2Controls = obj.optJSONArray("controls")
+        val v2Name = obj.optString("layoutName", "").trim()
+        if (v2Controls != null && v2Name.isNotEmpty()) {
+            val layerMap = linkedMapOf<String, ControlLayer>()
+            val rawLayers = obj.optJSONArray("layers")
+            if (rawLayers != null) {
+                for (idx in 0 until rawLayers.length()) {
+                    val lObj = rawLayers.optJSONObject(idx) ?: continue
+                    val lId = lObj.optString("id", "layer_$idx")
+                    val lName = lObj.optString("name", lObj.optString("n", lId)).trim().ifBlank { lId }
+                    val vis = if (lObj.optBoolean("visible", true)) 1 else 0
+                    layerMap[lId] = ControlLayer(
+                        n = lName,
+                        v = vis,
+                        i = mutableListOf(),
+                        id = lId,
+                        locked = lObj.optBoolean("locked", false),
+                        opacity = lObj.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1.0f)
+                    )
+                }
+            }
+            if (layerMap.isEmpty()) {
+                layerMap["control"] = ControlLayer(n = "CONTROL", v = 1, i = mutableListOf(), id = "control")
+            }
+            val defaultLayerId = layerMap.keys.first()
+            for (idx in 0 until v2Controls.length()) {
+                val c = v2Controls.optJSONObject(idx) ?: continue
+                val label = c.optString("label", c.optString("key", "")).trim()
+                if (label.isEmpty()) continue
+                val cx = c.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
+                val cy = c.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
+                val cw = c.optDouble("width", 0.08).toFloat().coerceIn(0.03f, 0.6f)
+                val ch = c.optDouble("height", 0.11).toFloat().coerceIn(0.05f, 0.5f)
+                val pctW = (cw * 100f).coerceIn(3f, 60f)
+                val pctH = (ch * 100f).coerceIn(5f, 50f)
+                val pctX = (cx * 100f - pctW / 2f).coerceIn(0f, 100f - pctW)
+                val pctY = (cy * 100f - pctH / 2f).coerceIn(0f, 100f - pctH)
+                val lId = c.optString("layerId", defaultLayerId)
+                val targetLayer = layerMap[lId] ?: layerMap[defaultLayerId]!!
+                targetLayer.i.add(
+                    ControlButtonItem(
+                        t = label,
+                        x = pctX,
+                        y = pctY,
+                        w = pctW,
+                        h = pctH,
+                        id = c.optString("id", "ctrl_$idx"),
+                        type = c.optString("type", "button"),
+                        key = c.optString("key", label),
+                        glfwKeycode = c.optInt("glfwKeycode", 0),
+                        mouseButton = if (c.isNull("mouseButton")) -1 else c.optInt("mouseButton", -1),
+                        scale = c.optDouble("scale", 1.0).toFloat().coerceIn(0.4f, 2.5f),
+                        rotation = c.optDouble("rotation", 0.0).toFloat().coerceIn(-180f, 180f),
+                        opacity = c.optDouble("opacity", 0.78).toFloat().coerceIn(0.1f, 1.0f),
+                        visible = c.optBoolean("visible", true),
+                        locked = c.optBoolean("locked", false),
+                        triggerMode = c.optString("triggerMode", "hold")
+                    )
+                )
+            }
+            return ControlLayout(
+                n = v2Name,
+                by = obj.optString("author", obj.optString("by", "Nexora Launcher")).ifBlank { "Nexora Launcher" },
+                v = "2.0",
+                d = obj.optString("description", obj.optString("d", "Unified v2 Control Layout")).ifBlank { "Unified v2 Control Layout" },
+                layers = layerMap.values.toMutableList(),
+                id = obj.optString("id", "")
+            )
+        }
+
+        // Legacy v1 schema fallback: { n, layers: [{ n, v, i: [{ t, x, y, w, h }] }] }
         val name = obj.optString("n", "").trim()
         if (name.isEmpty()) return null
         val rawLayers = obj.optJSONArray("layers") ?: return null
@@ -249,7 +411,8 @@ object ControlLayoutManager {
             by = obj.optString("by", "Saya").ifBlank { "Saya" },
             v = obj.optString("v", "1.0").ifBlank { "1.0" },
             d = obj.optString("d", "Tidak ada deskripsi").ifBlank { "Tidak ada deskripsi" },
-            layers = layers
+            layers = layers,
+            id = obj.optString("id", "")
         )
     }
 

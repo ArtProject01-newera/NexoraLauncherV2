@@ -1976,17 +1976,118 @@ async function startServer() {
   });
 
   // =========================================================================
-  // Game Controls & Preset Manager Endpoints (PojavLauncher Java Landscape)
+  // Unified Control Layouts v2 Endpoints (single source of truth)
   // =========================================================================
 
+  app.get('/api/controls/layouts', (_req: Request, res: Response) => {
+    const state = controlsStore.getState();
+    res.json({
+      layouts: state.layouts,
+      presets: state.layouts,
+      activeLayoutId: state.activeLayoutId,
+      updatedAt: state.updatedAt,
+    });
+  });
+
+  app.post('/api/controls/layouts', (req: Request, res: Response) => {
+    try {
+      const body = req.body as { layout?: unknown; setActive?: boolean } | unknown;
+      const isWrapped =
+        body && typeof body === 'object' && 'layout' in (body as Record<string, unknown>);
+      const rawLayout = isWrapped ? (body as { layout: unknown }).layout : body;
+      const setActive = isWrapped ? Boolean((body as { setActive?: boolean }).setActive) : false;
+      const { layout, state } = controlsStore.save(rawLayout, setActive);
+      res.status(201).json({
+        layout,
+        preset: layout,
+        layouts: state.layouts,
+        presets: state.layouts,
+        activeLayoutId: state.activeLayoutId,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan layout kontrol.' });
+    }
+  });
+
+  app.put('/api/controls/layouts/active', (req: Request, res: Response) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const result = controlsStore.setActive(id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      activeLayoutId: result.state.activeLayoutId,
+      layouts: result.state.layouts,
+      presets: result.state.layouts,
+    });
+  });
+
+  app.post('/api/controls/layouts/import', (req: Request, res: Response) => {
+    try {
+      const { layout, state } = controlsStore.save(req.body, true);
+      res.status(201).json({
+        layout,
+        preset: layout,
+        layouts: state.layouts,
+        presets: state.layouts,
+        activeLayoutId: state.activeLayoutId,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Layout JSON tidak valid.' });
+    }
+  });
+
+  app.get('/api/controls/layouts/:id/export', (req: Request, res: Response) => {
+    const layout = controlsStore.get(req.params.id);
+    if (!layout) {
+      res.status(404).json({ error: 'Layout tidak ditemukan.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="nexora-controls-${layout.id}.json"`);
+    res.send(JSON.stringify(layout, null, 2));
+  });
+
+  app.post('/api/controls/layouts/:id/reset', (req: Request, res: Response) => {
+    const result = controlsStore.reset(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      layout: result.layout,
+      preset: result.layout,
+      layouts: result.state.layouts,
+      presets: result.state.layouts,
+      activeLayoutId: result.state.activeLayoutId,
+    });
+  });
+
+  app.delete('/api/controls/layouts/:id', (req: Request, res: Response) => {
+    const result = controlsStore.remove(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      removed: true,
+      layouts: result.state.layouts,
+      presets: result.state.layouts,
+      activeLayoutId: result.state.activeLayoutId,
+    });
+  });
+
+  // Compatibility aliases sharing the exact same v2 store (zero dual storage)
   app.get('/api/controls/presets', (_req: Request, res: Response) => {
-    res.json({ presets: controlsStore.list() });
+    const state = controlsStore.getState();
+    res.json({ presets: state.layouts, layouts: state.layouts, activeLayoutId: state.activeLayoutId });
   });
 
   app.post('/api/controls/presets', (req: Request, res: Response) => {
     try {
-      const saved = controlsStore.save(req.body);
-      res.status(201).json({ preset: saved, presets: controlsStore.list() });
+      const { layout, state } = controlsStore.save(req.body, false);
+      res.status(201).json({ preset: layout, layout, presets: state.layouts, layouts: state.layouts });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan preset kontrol.' });
     }
@@ -1994,22 +2095,22 @@ async function startServer() {
 
   app.post('/api/controls/presets/import', (req: Request, res: Response) => {
     try {
-      const saved = controlsStore.save(req.body);
-      res.status(201).json({ preset: saved, presets: controlsStore.list() });
+      const { layout, state } = controlsStore.save(req.body, true);
+      res.status(201).json({ preset: layout, layout, presets: state.layouts, layouts: state.layouts });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Preset JSON tidak valid.' });
     }
   });
 
   app.get('/api/controls/presets/:id/export', (req: Request, res: Response) => {
-    const preset = controlsStore.get(req.params.id);
-    if (!preset) {
+    const layout = controlsStore.get(req.params.id);
+    if (!layout) {
       res.status(404).json({ error: 'Preset tidak ditemukan.' });
       return;
     }
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="nexora-controls-${preset.id}.json"`);
-    res.send(JSON.stringify(preset, null, 2));
+    res.setHeader('Content-Disposition', `attachment; filename="nexora-controls-${layout.id}.json"`);
+    res.send(JSON.stringify(layout, null, 2));
   });
 
   app.delete('/api/controls/presets/:id', (req: Request, res: Response) => {
@@ -2018,7 +2119,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ removed: true, presets: controlsStore.list() });
+    res.json({ removed: true, presets: result.state.layouts, layouts: result.state.layouts });
   });
 
   // =========================================================================

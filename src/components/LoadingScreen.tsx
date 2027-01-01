@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type {
   AccountsSnapshotResponse,
-  ControlPreset,
+  ControlLayout,
   DownloadTaskItem,
   GameInstanceRecord,
   LauncherSettings,
@@ -13,7 +13,8 @@ export interface BootstrapPayload {
   accounts: AccountsSnapshotResponse | null;
   instances: GameInstanceRecord[];
   renderers: RenderersSnapshotResponse | null;
-  presets: ControlPreset[];
+  controlLayouts: ControlLayout[];
+  activeControlLayoutId: string;
   downloads: DownloadTaskItem[];
 }
 
@@ -35,7 +36,8 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         accounts: null,
         instances: [],
         renderers: null,
-        presets: [],
+        controlLayouts: [],
+        activeControlLayoutId: 'preset-default',
         downloads: [],
       };
 
@@ -75,14 +77,22 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         if (cancelled) return;
         setProgress(76);
 
-        setStatusText('Memuat preset kontrol & antrean unduhan...');
+        setStatusText('Memuat layout kontrol & antrean unduhan...');
         const [ctrlRes, dlRes] = await Promise.all([
-          fetch('/api/controls/presets'),
+          fetch('/api/controls/layouts'),
           fetch('/api/downloads'),
         ]);
         if (ctrlRes.ok) {
           const data = await ctrlRes.json();
-          payload.presets = Array.isArray(data.presets) ? data.presets : [];
+          const list = Array.isArray(data.layouts)
+            ? data.layouts
+            : Array.isArray(data.presets)
+            ? data.presets
+            : [];
+          payload.controlLayouts = list;
+          if (typeof data.activeLayoutId === 'string') {
+            payload.activeControlLayoutId = data.activeLayoutId;
+          }
         }
         if (dlRes.ok) {
           const data = await dlRes.json();

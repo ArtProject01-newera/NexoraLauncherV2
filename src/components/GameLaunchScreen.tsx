@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,18 +8,20 @@ import {
   FileText,
   Gamepad2,
   Loader2,
-  Move,
-  MousePointer2,
   OctagonX,
   PackageOpen,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
   Square,
   Terminal,
   XCircle,
 } from 'lucide-react';
+import { ControlEditorScreen, InGameControlOverlay, buildDefaultPojavLayout } from '../ControlEditor';
+import { LayoutRepository } from '../ControlStorage';
+import { InputEventBridge } from '../InputEngine';
 import type {
-  ControlPreset,
+  ControlLayout,
   GameInstanceRecord,
   LaunchErrorCategory,
   LauncherSettings,
@@ -41,10 +43,11 @@ export interface LaunchScreenStatus {
 
 interface GameLaunchScreenProps {
   instance: GameInstanceRecord | null;
-  preset: ControlPreset | null;
+  layout: ControlLayout | null;
   settings: LauncherSettings;
   launchStatus: LaunchScreenStatus | null;
   launching: boolean;
+  onLayoutSaved?: (layout: ControlLayout) => void;
   onRetryLaunch: () => void;
   onStop: (force: boolean) => void;
   onReturnToLauncher: () => void;
@@ -67,10 +70,11 @@ const DEFAULT_STEPS: LaunchStepItem[] = [
 
 export function GameLaunchScreen({
   instance,
-  preset,
+  layout,
   settings,
   launchStatus,
   launching,
+  onLayoutSaved,
   onRetryLaunch,
   onStop,
   onReturnToLauncher,
@@ -80,14 +84,12 @@ export function GameLaunchScreen({
 }: GameLaunchScreenProps) {
   const [showOverlay, setShowOverlay] = useState(settings.showTouchOverlayDefault);
   const [overlayOpacity, setOverlayOpacity] = useState(settings.overlayOpacityDefault);
-  const [editLayout, setEditLayout] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [activeLayout, setActiveLayout] = useState<ControlLayout>(
+    () => layout || LayoutRepository.getLocal().layouts[0] || buildDefaultPojavLayout()
+  );
   const [showLogPanel, setShowLogPanel] = useState(false);
-  const [virtualMouseOn, setVirtualMouseOn] = useState(false);
-  const [pressedIds, setPressedIds] = useState<Record<string, boolean>>({});
-  const [buttonPositions, setButtonPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [lastInput, setLastInput] = useState<string>('Menunggu game aktif');
-  const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const [lastInput, setLastInput] = useState<string>('Siap menerima input');
 
   // Strict gate: touch controls ONLY render when a real JVM game process is active.
   const isGameRunning = !launching && launchStatus?.state === 'running';
@@ -99,57 +101,19 @@ export function GameLaunchScreen({
     setOverlayOpacity(settings.overlayOpacityDefault);
   }, [settings.showTouchOverlayDefault, settings.overlayOpacityDefault]);
 
-  // Forward external keyboard events only while game is genuinely running.
   useEffect(() => {
-    if (!isGameRunning) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      setLastInput(`Keyboard: ${e.key.toUpperCase()} DOWN`);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      setLastInput(`Keyboard: ${e.key.toUpperCase()} UP`);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [isGameRunning]);
+    if (layout) setActiveLayout(layout);
+  }, [layout]);
 
-  const buttons = preset?.buttons || [];
-
-  const handlePress = (id: string, label: string, down: boolean, kind?: string) => {
-    if (editLayout) return;
-    setPressedIds((prev) => ({ ...prev, [id]: down }));
-    if (down) {
-      if (kind === 'virtual_mouse_toggle') {
-        setVirtualMouseOn((v) => !v);
-      }
-      setLastInput(`Touch: ${label}`);
+  // Safety guarantee: release all held inputs when opening the editor, leaving the screen, or stopping the game
+  useEffect(() => {
+    if (!isGameRunning || editorOpen) {
+      InputEventBridge.releaseAll();
     }
-  };
-
-  const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, id: string, xNorm: number, yNorm: number) => {
-    if (!editLayout) return;
-    e.stopPropagation();
-    const pos = buttonPositions[id] || { x: xNorm, y: yNorm };
-    dragRef.current = { id, startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = dragRef.current;
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    if (!drag || !rect) return;
-    const nx = Math.max(0.04, Math.min(0.96, drag.origX + (e.clientX - drag.startX) / rect.width));
-    const ny = Math.max(0.08, Math.min(0.94, drag.origY + (e.clientY - drag.startY) / rect.height));
-    setButtonPositions((prev) => ({ ...prev, [drag.id]: { x: nx, y: ny } }));
-  };
-
-  const handleDragEnd = () => {
-    dragRef.current = null;
-  };
+    return () => {
+      InputEventBridge.releaseAll();
+    };
+  }, [isGameRunning, editorOpen]);
 
   const errorTitle =
     launchStatus?.errorTitle ||
@@ -168,7 +132,7 @@ export function GameLaunchScreen({
       : 'Java Runtime Error');
 
   return (
-    <div ref={surfaceRef} className="fixed inset-0 z-50 bg-[#050507] overflow-hidden select-none text-white">
+    <div className="fixed inset-0 z-50 bg-[#050507] overflow-hidden select-none text-white">
       {/* Real native framebuffer surface area — NO static Minecraft background screenshot */}
       <div
         className="absolute inset-0 bg-[#050507]"
@@ -180,7 +144,10 @@ export function GameLaunchScreen({
         <div className="pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/70 backdrop-blur-xl border border-white/10 min-w-0 max-w-full">
           <button
             type="button"
-            onClick={onReturnToLauncher}
+            onClick={() => {
+              InputEventBridge.releaseAll();
+              onReturnToLauncher();
+            }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-1 py-0.5 shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -197,17 +164,21 @@ export function GameLaunchScreen({
             <>
               <button
                 type="button"
-                onClick={() => setEditLayout((v) => !v)}
-                className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap px-2 py-1 rounded-lg ${
-                  editLayout ? 'bg-[var(--nx-accent)]/25 text-[#FFD27A] border border-[var(--nx-accent)]/40' : 'text-white hover:text-[#FFB000]'
-                }`}
+                onClick={() => {
+                  InputEventBridge.releaseAll();
+                  setEditorOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-2 py-1 rounded-lg bg-[#e85d00]/20 border border-[#e85d00]/35"
               >
-                <Move className="w-3.5 h-3.5" aria-hidden="true" />
-                {editLayout ? 'Kunci Layout' : 'Atur Kontrol'}
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#FFB000]" aria-hidden="true" />
+                Atur Kontrol
               </button>
               <button
                 type="button"
-                onClick={() => setShowOverlay((v) => !v)}
+                onClick={() => {
+                  if (showOverlay) InputEventBridge.releaseAll();
+                  setShowOverlay((v) => !v);
+                }}
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#FFB000] cursor-pointer whitespace-nowrap px-2 py-1"
               >
                 {showOverlay ? <Eye className="w-3.5 h-3.5 text-[#FFB000]" /> : <EyeOff className="w-3.5 h-3.5 text-[#A5A5AE]" />}
@@ -240,7 +211,10 @@ export function GameLaunchScreen({
           {isGameRunning && (
             <button
               type="button"
-              onClick={() => onStop(false)}
+              onClick={() => {
+                InputEventBridge.releaseAll();
+                onStop(false);
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white cursor-pointer whitespace-nowrap"
             >
               <Square className="w-3 h-3" aria-hidden="true" />
@@ -250,72 +224,46 @@ export function GameLaunchScreen({
         </div>
       </div>
 
-      {/* Touch Controls Overlay — STRICTLY rendered ONLY when a real JVM game is running */}
-      {isGameRunning && showOverlay && (
-        <div
-          className="absolute inset-0 z-20"
-          style={{ opacity: overlayOpacity }}
-          aria-label="Overlay kontrol sentuh game"
-        >
-          {buttons.map((btn) => {
-            const isPressed = Boolean(pressedIds[btn.id]);
-            const pos = buttonPositions[btn.id] || { x: btn.xNorm, y: btn.yNorm };
-            const w = Math.max(28, btn.widthDp * btn.scale);
-            const h = Math.max(28, btn.heightDp * btn.scale);
-            const isCircle = btn.kind === 'joystick';
-            return (
-              <button
-                key={btn.id}
-                type="button"
-                onPointerDown={(e) =>
-                  editLayout
-                    ? handleDragStart(e, btn.id, btn.xNorm, btn.yNorm)
-                    : handlePress(btn.id, btn.label, true, btn.kind)
-                }
-                onPointerMove={handleDragMove}
-                onPointerUp={() => (editLayout ? handleDragEnd() : handlePress(btn.id, btn.label, false, btn.kind))}
-                onPointerLeave={() => !editLayout && handlePress(btn.id, btn.label, false, btn.kind)}
-                onPointerCancel={() => (editLayout ? handleDragEnd() : handlePress(btn.id, btn.label, false, btn.kind))}
-                style={{
-                  position: 'absolute',
-                  left: `${pos.x * 100}%`,
-                  top: `${pos.y * 100}%`,
-                  width: `${w}px`,
-                  height: `${h}px`,
-                  transform: 'translate(-50%, -50%)',
-                }}
-                className={`flex items-center justify-center text-[11px] font-mono font-semibold border transition-transform cursor-pointer backdrop-blur-md ${
-                  isCircle ? 'rounded-full' : 'rounded-xl'
-                } ${
-                  editLayout
-                    ? 'bg-[var(--nx-accent)]/22 border-dashed border-[var(--nx-accent)] text-[#FFD27A] cursor-move'
-                    : isPressed
-                    ? 'bg-[var(--nx-accent)]/65 border-[#FFB000] text-white scale-95'
-                    : btn.kind === 'touchpad'
-                    ? 'bg-white/[0.04] border-dashed border-white/25 text-white/85/70'
-                    : 'bg-black/45 border-white/20 text-white hover:border-[var(--nx-accent)]/60'
-                }`}
-              >
-                {btn.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Unified In-Game Control Overlay — STRICTLY rendered ONLY when a real JVM game is running */}
+      {isGameRunning && !editorOpen && (
+        <InGameControlOverlay
+          layout={activeLayout}
+          visible={showOverlay}
+          opacityOverride={overlayOpacity}
+          onOpenEditor={() => {
+            InputEventBridge.releaseAll();
+            setEditorOpen(true);
+          }}
+          onToggleOverlay={() => {
+            if (showOverlay) InputEventBridge.releaseAll();
+            setShowOverlay((v) => !v);
+          }}
+          onInputFeedback={setLastInput}
+        />
       )}
 
-      {isGameRunning && virtualMouseOn && (
-        <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none text-[#FFB000]"
-          aria-hidden="true"
-        >
-          <MousePointer2 className="w-5 h-5 drop-shadow-[0_0_8px_rgba(225,29,72,0.85)]" />
-        </div>
+      {/* Fullscreen Pojav-style Custom Control Editor (can open mid-game without stopping JVM) */}
+      {editorOpen && (
+        <ControlEditorScreen
+          layout={activeLayout}
+          onSave={async (saved) => {
+            setActiveLayout(saved);
+            await LayoutRepository.saveLayout(saved, true);
+            onLayoutSaved?.(saved);
+          }}
+          onClose={() => {
+            InputEventBridge.releaseAll();
+            setEditorOpen(false);
+          }}
+        />
       )}
 
-      {isGameRunning && (
+      {isGameRunning && !editorOpen && (
         <div className="absolute bottom-3 left-3 z-40 pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-xl border border-white/10 text-[11px] text-white/85">
           <Gamepad2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
           <span>JVM Aktif</span>
+          <span className="text-white/40">·</span>
+          <span className="font-mono text-[#A5A5AE]">{activeLayout.layoutName}</span>
           <span className="text-white/40">·</span>
           <span className="font-mono text-[#A5A5AE]">{lastInput}</span>
         </div>
@@ -512,7 +460,10 @@ export function GameLaunchScreen({
               {isGameRunning && (
                 <button
                   type="button"
-                  onClick={() => onStop(true)}
+                  onClick={() => {
+                    InputEventBridge.releaseAll();
+                    onStop(true);
+                  }}
                   className="px-2.5 py-1 rounded-lg bg-[var(--nx-accent)]/25 border border-[var(--nx-accent)]/40 text-[11px] text-[#FFD27A] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <OctagonX className="w-3 h-3" aria-hidden="true" />

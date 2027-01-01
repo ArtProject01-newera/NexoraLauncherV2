@@ -515,15 +515,27 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         customNonGuiViews.clear()
         customAllViews.clear()
 
+        val toggleStates = HashMap<String, Boolean>()
+
         layout.layers.forEachIndexed { layerIdx: Int, layer: ControlLayer ->
             if (layer.v == 0) return@forEachIndexed
             layer.i.forEachIndexed { btnIdx: Int, item: ControlButtonItem ->
-                val actions = ControlLayoutManager.resolveActionsForLabel(item.t)
-                val isGuiToggle = actions.any { it is ControlAction.ToggleGui }
+                if (!item.visible) return@forEachIndexed
+                val explicitActions: List<ControlAction> = when {
+                    item.mouseButton >= 0 -> listOf(ControlAction.Mouse(item.mouseButton))
+                    item.glfwKeycode > 0 -> listOf(ControlAction.Key(item.glfwKeycode))
+                    else -> ControlLayoutManager.resolveActionsForLabel(item.key.ifBlank { item.t })
+                        .ifEmpty { ControlLayoutManager.resolveActionsForLabel(item.t) }
+                }
+                val isGuiToggle = explicitActions.any { it is ControlAction.ToggleGui }
                 val isAccent = item.t.equals("PRI", ignoreCase = true) ||
+                    item.t.equals("ATK", ignoreCase = true) ||
                     item.t.equals("■", ignoreCase = true) ||
                     item.t.equals("Space", ignoreCase = true) ||
                     item.t.equals("JUMP", ignoreCase = true)
+                val baseAlpha = (item.opacity * layer.opacity).coerceIn(0.15f, 1.0f)
+                val controlKey = item.id.ifBlank { "btn_${layerIdx}_$btnIdx" }
+                val pointerSource = "touch_btn_$controlKey"
 
                 val btnView = TextView(this).apply {
                     text = item.t
@@ -531,10 +543,13 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     setTextColor(Color.WHITE)
                     textSize = 11f
                     typeface = Typeface.DEFAULT_BOLD
-                    alpha = if (editLayoutMode) 0.96f else 0.86f
+                    alpha = if (editLayoutMode) 0.96f else baseAlpha
+                    rotation = item.rotation
+                    scaleX = item.scale
+                    scaleY = item.scale
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor(if (isAccent) "#B3E85D00" else "#99111117"))
-                        cornerRadius = 8f * dp
+                        cornerRadius = if (item.type == "joystick") 999f * dp else 8f * dp
                         setStroke(
                             (1f * dp).toInt(),
                             Color.parseColor(if (isAccent) "#CCFFB000" else "#66FFFFFF")
@@ -558,6 +573,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
                 btnView.setOnTouchListener { view, event ->
                     if (editLayoutMode) {
+                        if (layer.locked || item.locked) return@setOnTouchListener false
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 startRawX = event.rawX
@@ -589,22 +605,38 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         }
                     } else {
                         if (!gameRunning) return@setOnTouchListener false
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                view.alpha = 1f
-                                view.scaleX = 0.96f
-                                view.scaleY = 0.96f
-                                dispatchCustomActions(actions, true)
-                                true
+                        val pointerId = event.getPointerId(event.actionIndex)
+                        val src = "${pointerSource}_p$pointerId"
+                        if (item.triggerMode == "toggle") {
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                                    val nextOn = !(toggleStates[controlKey] ?: false)
+                                    toggleStates[controlKey] = nextOn
+                                    view.alpha = if (nextOn) 1f else baseAlpha
+                                    dispatchCustomActions(explicitActions, nextOn, "toggle_$controlKey")
+                                    true
+                                }
+                                else -> false
                             }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                view.alpha = 0.86f
-                                view.scaleX = 1f
-                                view.scaleY = 1f
-                                dispatchCustomActions(actions, false)
-                                true
+                        } else {
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                                    view.alpha = 1f
+                                    view.scaleX = item.scale * 0.94f
+                                    view.scaleY = item.scale * 0.94f
+                                    dispatchCustomActions(explicitActions, true, src)
+                                    true
+                                }
+                                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                                    view.alpha = baseAlpha
+                                    view.scaleX = item.scale
+                                    view.scaleY = item.scale
+                                    dispatchCustomActions(explicitActions, false, src)
+                                    InputBridge.releaseBySource(src)
+                                    true
+                                }
+                                else -> false
                             }
-                            else -> false
                         }
                     }
                 }
@@ -618,11 +650,15 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun dispatchCustomActions(actions: List<ControlAction>, pressed: Boolean) {
+    private fun dispatchCustomActions(
+        actions: List<ControlAction>,
+        pressed: Boolean,
+        source: String = "touch_overlay"
+    ) {
         for (action in actions) {
             when (action) {
-                is ControlAction.Key -> InputBridge.dispatchTouchOverlayButton(action.glfwKeyCode, pressed)
-                is ControlAction.Mouse -> InputBridge.dispatchMouseButtonWithSource(action.glfwButton, pressed, 0.0, 0.0, "touch_overlay")
+                is ControlAction.Key -> InputBridge.dispatchKeyWithSource(action.glfwKeyCode, pressed, 0, source)
+                is ControlAction.Mouse -> InputBridge.dispatchMouseButtonWithSource(action.glfwButton, pressed, 0.0, 0.0, source)
                 is ControlAction.ToggleGui -> {
                     if (!pressed) {
                         guiSubControlsHidden = !guiSubControlsHidden

@@ -30,6 +30,7 @@ export interface NexoraAndroidBridge {
   getDeviceInfo(): string;
   requestPermissions(): void;
   notifyUiReady(): void;
+  sendInputEvent?: (payloadJson: string) => void;
 }
 
 export interface AndroidApiResponsePayload {

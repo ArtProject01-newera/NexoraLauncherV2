@@ -52,7 +52,7 @@ import { XoraBrowsePane } from './XoraBrowsePane';
 import { XoraSetupOverlay } from './XoraSetupOverlay';
 import { VersionLoaderSelectorModal } from './VersionLoaderSelectorModal';
 import { KontrolSettingsPane } from './KontrolSettingsPane';
-import { KontrolLayoutManager } from './KontrolLayoutEditor';
+import { ControlLayoutManagerView } from '../ControlEditor';
 import type { ToastMessage } from './ui/NexoraDesignSystem';
 
 export interface PlaySessionRecord {
@@ -2083,7 +2083,7 @@ export function HomeDashboard({
                     </div>
                     <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 xora-scroll nx-module-scope flex flex-col min-h-0">
                       {goptExpandedPage === 'controls' ? (
-                        <KontrolLayoutManager showToast={showToast} />
+                        <ControlLayoutManagerView onToast={showToast} />
                       ) : (
                         renderModule(goptExpandedPage)
                       )}

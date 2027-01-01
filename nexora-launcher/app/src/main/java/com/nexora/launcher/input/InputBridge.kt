@@ -4,6 +4,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.nexora.launcher.bridge.NativeBridge
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -169,6 +170,65 @@ object InputBridge {
                 dispatchScroll(hScroll, vScroll)
             }
             else -> false
+        }
+    }
+
+    /** Releases every key/mouse button held by a specific source ID (e.g. pointer ID or joystick). */
+    fun releaseBySource(source: String) {
+        val heldKeys = keySources.keys.toList()
+        for (glfwKey in heldKeys) {
+            val holders = keySources[glfwKey] ?: continue
+            if (holders.remove(source) && holders.isEmpty()) {
+                keySources.remove(glfwKey)
+                NativeBridge.safeSendInputKey(glfwKey, ACTION_RELEASE, 0)
+            }
+        }
+        val heldButtons = mouseSources.keys.toList()
+        for (glfwBtn in heldButtons) {
+            val holders = mouseSources[glfwBtn] ?: continue
+            if (holders.remove(source) && holders.isEmpty()) {
+                mouseSources.remove(glfwBtn)
+                NativeBridge.safeSendInputPointer(EVENT_MOUSE_BUTTON, glfwBtn, ACTION_RELEASE, 0.0, 0.0)
+            }
+        }
+    }
+
+    /**
+     * Handles unified JSON input events forwarded from web InputEventBridge via
+     * NexoraWebBridge.sendInputEvent(). Preserves source deduplication so WebView
+     * touch controls, joystick, virtual keyboard/mouse, and native inputs never conflict.
+     */
+    fun handleWebInputEvent(payloadJson: String): Boolean {
+        return try {
+            val obj = JSONObject(payloadJson)
+            val kind = obj.optString("kind", "")
+            val action = obj.optString("action", "")
+            val code = obj.optInt("code", 0)
+            val source = obj.optString("source", "web_bridge").ifBlank { "web_bridge" }
+            val dx = obj.optDouble("dx", 0.0)
+            val dy = obj.optDouble("dy", 0.0)
+            when (kind) {
+                "key" -> {
+                    when (action) {
+                        "press", "down" -> dispatchKeyWithSource(code, true, 0, source, false)
+                        "repeat" -> dispatchKeyWithSource(code, true, 0, source, true)
+                        "release", "up" -> dispatchKeyWithSource(code, false, 0, source, false)
+                        else -> false
+                    }
+                }
+                "mouse_button" -> {
+                    when (action) {
+                        "press", "down" -> dispatchMouseButtonWithSource(code, true, 0.0, 0.0, source)
+                        "release", "up" -> dispatchMouseButtonWithSource(code, false, 0.0, 0.0, source)
+                        else -> false
+                    }
+                }
+                "scroll" -> dispatchScroll(dx, dy)
+                "mouse_move" -> dispatchRelativeLook(dx, dy)
+                else -> false
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 

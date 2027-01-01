@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.nexora.launcher.BuildConfig
 import com.nexora.launcher.NexoraApplication
 import com.nexora.launcher.input.ControlLayoutManager
+import com.nexora.launcher.input.InputBridge
 import com.nexora.launcher.javaengine.JavaContentManager
 import com.nexora.launcher.javaengine.JavaCoreEngine
 import com.nexora.launcher.javaengine.JavaGameLaunchManager
@@ -116,6 +117,12 @@ class NexoraWebBridge(
     @JavascriptInterface
     fun notifyUiReady() {
         onUiReady()
+    }
+
+    @JavascriptInterface
+    fun sendInputEvent(payloadJson: String) {
+        if (payloadJson.length > 4096) return
+        InputBridge.handleWebInputEvent(payloadJson)
     }
 
     @JavascriptInterface
@@ -1325,27 +1332,97 @@ class NexoraWebBridge(
             return okJson(JSONObject().put("instances", listInstancesJson()))
         }
 
-        // ---- Controls ----
-        if (rawPath == "/api/controls/presets" && method == "GET") {
+        // ---- Unified Controls v2 (single store via ControlLayoutManager) ----
+        if ((rawPath == "/api/controls/layouts" || rawPath == "/api/controls/presets") && method == "GET") {
             val store = ControlLayoutManager.loadAll(app.storageManager.controlLayoutsDir)
             val arr = JSONArray()
+            var activeId = "layout_0"
             store.layouts.forEachIndexed { idx, layout ->
+                val lid = layout.id.ifBlank { "layout_$idx" }
+                if (idx == store.safeActiveIndex) activeId = lid
                 arr.put(
                     layout.toJson()
-                        .put("id", "layout_$idx")
+                        .put("id", lid)
                         .put("name", layout.n)
                         .put("active", idx == store.safeActiveIndex)
                 )
             }
-            return okJson(JSONObject().put("presets", arr))
+            return okJson(
+                JSONObject()
+                    .put("layouts", arr)
+                    .put("presets", arr)
+                    .put("activeLayoutId", activeId)
+            )
         }
-        if ((rawPath == "/api/controls/presets" || rawPath == "/api/controls/presets/import") && method == "POST") {
-            val imported = ControlLayoutManager.importLayoutJson(app.storageManager.controlLayoutsDir, bodyText)
-            if (imported.isFailure) return errJson(400, imported.exceptionOrNull()?.message ?: "Preset tidak valid.")
+        if ((rawPath == "/api/controls/layouts" ||
+                rawPath == "/api/controls/layouts/import" ||
+                rawPath == "/api/controls/presets" ||
+                rawPath == "/api/controls/presets/import") && method == "POST"
+        ) {
+            val payload = runCatching {
+                val parsed = JSONObject(bodyText)
+                if (parsed.has("layout") && parsed.optJSONObject("layout") != null) {
+                    parsed.getJSONObject("layout").toString()
+                } else {
+                    bodyText
+                }
+            }.getOrDefault(bodyText)
+            val imported = ControlLayoutManager.importLayoutJson(app.storageManager.controlLayoutsDir, payload)
+            if (imported.isFailure) return errJson(400, imported.exceptionOrNull()?.message ?: "Layout kontrol tidak valid.")
             val store = imported.getOrThrow()
             val arr = JSONArray()
-            store.layouts.forEachIndexed { idx, layout -> arr.put(layout.toJson().put("id", "layout_$idx").put("name", layout.n)) }
-            return okJson(JSONObject().put("presets", arr), status = 201)
+            var activeId = "layout_0"
+            store.layouts.forEachIndexed { idx, layout ->
+                val lid = layout.id.ifBlank { "layout_$idx" }
+                if (idx == store.safeActiveIndex) activeId = lid
+                arr.put(layout.toJson().put("id", lid).put("name", layout.n))
+            }
+            return okJson(
+                JSONObject()
+                    .put("layouts", arr)
+                    .put("presets", arr)
+                    .put("activeLayoutId", activeId),
+                status = 201
+            )
+        }
+        if (rawPath == "/api/controls/layouts/active" && method == "PUT") {
+            val requestedId = runCatching { JSONObject(bodyText).optString("id", "") }.getOrDefault("")
+            val store = ControlLayoutManager.loadAll(app.storageManager.controlLayoutsDir)
+            val foundIdx = store.layouts.indexOfFirst { (it.id.ifBlank { "" }) == requestedId }
+                .takeIf { it >= 0 }
+                ?: requestedId.removePrefix("layout_").toIntOrNull()?.takeIf { it in store.layouts.indices }
+            if (foundIdx == null) return errJson(404, "Layout tidak ditemukan.")
+            val next = ControlLayoutManager.setActiveIndex(app.storageManager.controlLayoutsDir, foundIdx)
+            val arr = JSONArray()
+            next.layouts.forEachIndexed { idx, layout ->
+                arr.put(layout.toJson().put("id", layout.id.ifBlank { "layout_$idx" }).put("name", layout.n))
+            }
+            return okJson(
+                JSONObject()
+                    .put("activeLayoutId", next.activeLayout.id.ifBlank { "layout_${next.safeActiveIndex}" })
+                    .put("layouts", arr)
+                    .put("presets", arr)
+            )
+        }
+        if (rawPath.startsWith("/api/controls/layouts/") && method == "DELETE") {
+            val targetId = decodeSeg(rawPath.removePrefix("/api/controls/layouts/"))
+            val store = ControlLayoutManager.loadAll(app.storageManager.controlLayoutsDir)
+            val foundIdx = store.layouts.indexOfFirst { (it.id.ifBlank { "" }) == targetId }
+                .takeIf { it >= 0 }
+                ?: targetId.removePrefix("layout_").toIntOrNull()?.takeIf { it in store.layouts.indices }
+                ?: return errJson(404, "Layout tidak ditemukan.")
+            val next = ControlLayoutManager.deleteLayout(app.storageManager.controlLayoutsDir, foundIdx)
+            val arr = JSONArray()
+            next.layouts.forEachIndexed { idx, layout ->
+                arr.put(layout.toJson().put("id", layout.id.ifBlank { "layout_$idx" }).put("name", layout.n))
+            }
+            return okJson(
+                JSONObject()
+                    .put("removed", true)
+                    .put("layouts", arr)
+                    .put("presets", arr)
+                    .put("activeLayoutId", next.activeLayout.id.ifBlank { "layout_${next.safeActiveIndex}" })
+            )
         }
 
         // ---- Downloads Queue ----

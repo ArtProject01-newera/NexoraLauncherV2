@@ -1123,59 +1123,7 @@ export interface ModpackInstallSummary {
   warnings: string[];
 }
 
-export type ControlButtonKind =
-  | 'key'
-  | 'mouse_left'
-  | 'mouse_right'
-  | 'mouse_middle'
-  | 'scroll_up'
-  | 'scroll_down'
-  | 'joystick'
-  | 'touchpad'
-  | 'virtual_keyboard_toggle'
-  | 'virtual_mouse_toggle';
-
-export interface TouchControlButton {
-  id: string;
-  label: string;
-  kind: ControlButtonKind;
-  glfwKeycode: number;
-  mouseButton: number | null;
-  xNorm: number;
-  yNorm: number;
-  widthDp: number;
-  heightDp: number;
-  scale: number;
-  opacity: number;
-  toggleMode: boolean;
-  passThrough: boolean;
-}
-
-export interface GamepadMapping {
-  controllerType: 'auto' | 'xbox' | 'playstation' | 'generic_hid';
-  deadzone: number;
-  lookSensitivity: number;
-  invertY: boolean;
-  triggerThreshold: number;
-  bindings: Record<string, number>;
-}
-
-export interface ControlPreset {
-  id: string;
-  profileName: string;
-  builtIn?: boolean;
-  mouseSensitivity: number;
-  virtualMouseEnabled: boolean;
-  virtualKeyboardEnabled: boolean;
-  touchpadEnabled: boolean;
-  joystickEnabled: boolean;
-  invertY: boolean;
-  globalOpacity: number;
-  globalScale: number;
-  buttons: TouchControlButton[];
-  gamepad: GamepadMapping;
-  updatedAt: string;
-}
+export * from './types/controls';
 
 export interface LauncherSettings {
   defaultRamMb: number;
