@@ -436,6 +436,50 @@ jobs:
             echo "WARNING: ~/.android/debug.keystore not found at default path after build"
           fi
 
+      - name: Audit merged AndroidManifest.xml (debug & release, including third-party deps)
+        run: |
+          python3 - "${{ matrix.abi }}" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          abi = sys.argv[1]
+          NS = "{http://schemas.android.com/apk/res/android}"
+          manifests = {
+              "debug": "app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml",
+              "release": "app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml",
+          }
+          missing_total = []
+          for variant, path in manifests.items():
+              if not os.path.isfile(path):
+                  # Fallback search in case AGP changed intermediate subdirectory layout
+                  alt = None
+                  base = f"app/build/intermediates/merged_manifest/{variant}"
+                  if os.path.isdir(base):
+                      for root, _, files in os.walk(base):
+                          if "AndroidManifest.xml" in files:
+                              alt = os.path.join(root, "AndroidManifest.xml")
+                              break
+                  if not alt:
+                      sys.exit(f"ERROR: Merged manifest not found for {abi} {variant} at {path}")
+                  path = alt
+              tree = ET.parse(path)
+              root = tree.getroot()
+              pkg = root.attrib.get("package", "?")
+              app = root.find("application")
+              if app is None:
+                  sys.exit(f"ERROR: Missing <application> in merged manifest {path}")
+              print(f"=== Merged Manifest ({abi} / {variant}): package={pkg} ({path}) ===")
+              for tag in ("activity", "activity-alias", "service", "receiver"):
+                  for el in app.findall(tag):
+                      cname = el.attrib.get(f"{NS}name", "<unnamed>")
+                      exp = el.attrib.get(f"{NS}exported")
+                      has_if = el.find("intent-filter") is not None
+                      print(f"  - <{tag}> {cname} | exported={exp if exp is not None else 'MISSING'} | intent-filter={has_if}")
+                      if has_if and exp is None:
+                          missing_total.append(f"{abi}/{variant}: <{tag}> {cname}")
+          if missing_total:
+              sys.exit("ERROR: Merged manifest components with <intent-filter> missing android:exported:\n  " + "\n  ".join(missing_total))
+          print(f"OK merged manifest audit ({abi}): all intent-filter components declare explicit android:exported.")
+          PY
+
       - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2)
         env:
           NEXORA_EXPECTED_DEBUG_CERT_SHA256: ${{ secrets.NEXORA_EXPECTED_DEBUG_CERT_SHA256 }}

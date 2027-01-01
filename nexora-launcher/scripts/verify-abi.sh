@@ -434,60 +434,110 @@ for name in apks:
             capture_output=True,
             text=True,
         )
-        if xml_res.returncode == 0:
-            enl = re.search(r"extractNativeLibs.*=\([^)]*\)(0x[0-9a-fA-F]+|true|false)", xml_res.stdout)
-            if enl:
-                enl_val = enl.group(1)
-                emit(f"extractNativeLibs    : {enl_val}", report_lines)
-                if enl_val in ("0x0", "false"):
-                    print(f"ERROR: extractNativeLibs is false in {name}; expected true for legacy jniLibs packaging.", file=sys.stderr)
-                    sys.exit(1)
-            else:
-                emit("extractNativeLibs    : NOT EXPLICIT (defaults to AGP packaging)", report_lines)
-            if re.search(r"android:testOnly\([^)]*\)=\([^)]*\)(0xffffffff|true|0x1)", xml_res.stdout):
-                print(f"ERROR: {name} has android:testOnly=true; PackageInstaller rejects sideloading.", file=sys.stderr)
+        if xml_res.returncode != 0:
+            print(f"ERROR: aapt2 dump xmltree failed on {name}:\n{xml_res.stderr}", file=sys.stderr)
+            sys.exit(1)
+        NS_PREFIX = r"(?:http://schemas\.android\.com/apk/res/android:|android:)"
+        enl = re.search(
+            rf"A:\s+{NS_PREFIX}extractNativeLibs(?:\([^)]*\))?=(?:\([^)]*\))?(0x[0-9a-fA-F]+|true|false)",
+            xml_res.stdout,
+        )
+        if enl:
+            enl_val = enl.group(1)
+            emit(f"extractNativeLibs    : {enl_val}", report_lines)
+            if enl_val in ("0x0", "false"):
+                print(f"ERROR: extractNativeLibs is false in {name}; expected true for legacy jniLibs packaging.", file=sys.stderr)
                 sys.exit(1)
-            # Android 12+ requires android:exported on every activity/service/receiver with <intent-filter>
-            cur_tag = None
+        else:
+            emit("extractNativeLibs    : NOT EXPLICIT (defaults to AGP packaging)", report_lines)
+        if re.search(
+            rf"A:\s+{NS_PREFIX}testOnly(?:\([^)]*\))?=(?:\([^)]*\))?(0xffffffff|true|0x1)\b",
+            xml_res.stdout,
+        ):
+            print(f"ERROR: {name} has android:testOnly=true; PackageInstaller rejects sideloading.", file=sys.stderr)
+            sys.exit(1)
+        # Android 12+ requires explicit android:exported on every activity/activity-alias/service/receiver with <intent-filter>.
+        # NOTE: aapt2 (build-tools 35+) prints full namespace URI "http://schemas.android.com/apk/res/android:<attr>",
+        # while legacy aapt prints "android:<attr>". Match both forms accurately.
+        def parse_xmltree_components(xml_text: str) -> list[tuple[str, str, str | None, bool]]:
+            attr_name_re = re.compile(rf"^A:\s+{NS_PREFIX}name(?:\([^)]*\))?=\"([^\"]+)\"")
+            attr_exported_re = re.compile(
+                rf"^A:\s+{NS_PREFIX}exported(?:\([^)]*\))?=(?:\([^)]*\))?(0xffffffff|0x0|0x1|true|false)\b"
+            )
+            found: list[tuple[str, str, str | None, bool]] = []
+            cur_tag: str | None = None
             cur_indent = -1
             cur_name = ""
-            cur_exported = False
+            cur_exported: str | None = None
             cur_has_filter = False
-            missing_exported: list[str] = []
-            for raw_line in xml_res.stdout.splitlines():
+            child_elem_indent: int | None = None
+
+            def flush() -> None:
+                nonlocal cur_tag, cur_indent, cur_name, cur_exported, cur_has_filter, child_elem_indent
+                if cur_tag is not None:
+                    found.append((cur_tag, cur_name or "<unnamed>", cur_exported, cur_has_filter))
+                cur_tag = None
+                cur_indent = -1
+                cur_name = ""
+                cur_exported = None
+                cur_has_filter = False
+                child_elem_indent = None
+
+            for raw_line in xml_text.splitlines():
                 stripped = raw_line.lstrip(" ")
+                if not stripped:
+                    continue
                 indent = len(raw_line) - len(stripped)
-                if cur_tag is not None and stripped.startswith(("E: ", "A: ")) and indent <= cur_indent:
-                    if cur_has_filter and not cur_exported:
-                        missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
-                    cur_tag = None
-                m_el = re.match(r"E: (activity|activity-alias|service|receiver)\b", stripped)
+                if cur_tag is not None:
+                    if indent <= cur_indent and (stripped.startswith("E: ") or stripped.startswith("A: ")):
+                        flush()
+                    elif child_elem_indent is not None and indent <= child_elem_indent and stripped.startswith("E: "):
+                        child_elem_indent = None
+                m_el = re.match(r"E:\s+(activity-alias|activity|service|receiver)\b", stripped)
                 if m_el:
-                    if cur_tag is not None and cur_has_filter and not cur_exported:
-                        missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
+                    if cur_tag is not None:
+                        flush()
                     cur_tag = m_el.group(1)
                     cur_indent = indent
                     cur_name = ""
-                    cur_exported = False
+                    cur_exported = None
                     cur_has_filter = False
-                elif cur_tag is not None:
-                    if indent == cur_indent + 2 and stripped.startswith("A: android:name"):
-                        m_nm = re.search(r'="([^"]+)"', stripped)
+                    child_elem_indent = None
+                    continue
+                if cur_tag is not None:
+                    if stripped.startswith("E: "):
+                        if child_elem_indent is None:
+                            child_elem_indent = indent
+                        if re.match(r"E:\s+intent-filter\b", stripped):
+                            cur_has_filter = True
+                    elif child_elem_indent is None and stripped.startswith("A: "):
+                        m_nm = attr_name_re.match(stripped)
                         if m_nm:
                             cur_name = m_nm.group(1)
-                    elif indent == cur_indent + 2 and stripped.startswith("A: android:exported"):
-                        cur_exported = True
-                    elif stripped.startswith("E: intent-filter"):
-                        cur_has_filter = True
-            if cur_tag is not None and cur_has_filter and not cur_exported:
-                missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
-            if missing_exported:
-                print(
-                    f"ERROR: Components with <intent-filter> missing android:exported in {name}: {missing_exported}",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-            emit("exported check       : PASS (all intent-filter components explicit)", report_lines)
+                        else:
+                            m_ex = attr_exported_re.match(stripped)
+                            if m_ex:
+                                raw_v = m_ex.group(1)
+                                cur_exported = "true" if raw_v in ("true", "0xffffffff", "0x1") else "false"
+            flush()
+            return found
+
+        components = parse_xmltree_components(xml_res.stdout)
+
+        missing_exported: list[str] = []
+        emit(f"Manifest Components  : {len(components)} found in extracted AndroidManifest.xml", report_lines)
+        for tag, comp_name, exp_val, has_if in components:
+            exp_label = exp_val if exp_val is not None else "MISSING"
+            emit(f"  - <{tag}> {comp_name} | exported={exp_label} | intent-filter={has_if}", report_lines)
+            if has_if and exp_val is None:
+                missing_exported.append(f"<{tag}> {comp_name}")
+        if missing_exported:
+            print(
+                f"ERROR: Components with <intent-filter> missing android:exported in {name}: {', '.join(missing_exported)}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        emit("exported check       : PASS (all intent-filter components have explicit android:exported)", report_lines)
     elif aapt_bin:
         res = subprocess.run([aapt_bin, "dump", "badging", path], capture_output=True, text=True)
         if res.returncode == 0:
