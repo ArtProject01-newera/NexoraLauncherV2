@@ -331,8 +331,51 @@ object MinecraftArgumentBuilder {
             "ALSOFT_LOGLEVEL" to "2",
             "LC_ALL" to "C.UTF-8"
         )
-        if (input.rendererId.equals("gl4es", ignoreCase = true)) {
-            envVars["LIBGL_ES"] = "2"
+        when (input.rendererId.lowercase()) {
+            "krypton" -> {
+                envVars["NEXORA_RENDERER"] = "krypton"
+                envVars["LIBGL_ES"] = "3"
+                envVars["KRYPTON_CORE_PROFILE"] = "1"
+            }
+            "gl4es" -> {
+                envVars["NEXORA_RENDERER"] = "gl4es"
+                envVars["LIBGL_ES"] = "2"
+                envVars["LIBGL_GL"] = "21"
+                envVars["LIBGL_MIPMAP"] = "3"
+                envVars["LIBGL_NOERROR"] = "1"
+            }
+            "kopper_zink" -> {
+                envVars["NEXORA_RENDERER"] = "kopper_zink"
+                envVars["GALLIUM_DRIVER"] = "zink"
+                envVars["MESA_LOADER_DRIVER_OVERRIDE"] = "zink"
+                envVars["MESA_GL_VERSION_OVERRIDE"] = "4.6"
+                envVars["MESA_GLSL_VERSION_OVERRIDE"] = "460"
+            }
+            "mobileglues" -> {
+                envVars["NEXORA_RENDERER"] = "mobileglues"
+                envVars["MG_DIR_PATH"] = "renderers/mobileglues"
+                envVars["MG_ENABLE_MULTIDRAW"] = "1"
+            }
+            "virglrenderer" -> {
+                envVars["NEXORA_RENDERER"] = "virglrenderer"
+                envVars["GALLIUM_DRIVER"] = "virpipe"
+                envVars["VTEST_USE_EGL_SURFACELESS"] = "1"
+            }
+            "freedreno" -> {
+                envVars["NEXORA_RENDERER"] = "freedreno"
+                envVars["GALLIUM_DRIVER"] = "freedreno"
+                envVars["FD_MESA_DEBUG"] = "noconform"
+            }
+            "panfrost" -> {
+                envVars["NEXORA_RENDERER"] = "panfrost"
+                envVars["GALLIUM_DRIVER"] = "panfrost"
+                envVars["PAN_MESA_DEBUG"] = "gl3"
+            }
+            else -> {
+                if (input.rendererId.isNotBlank()) {
+                    envVars["NEXORA_RENDERER"] = input.rendererId
+                }
+            }
         }
 
         // 9. Produce redacted command line & arg arrays for safe logging/UI preview

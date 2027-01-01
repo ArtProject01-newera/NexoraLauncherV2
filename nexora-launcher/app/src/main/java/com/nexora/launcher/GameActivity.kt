@@ -18,13 +18,26 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.TextView
 import com.nexora.launcher.bridge.NativeBridge
 import com.nexora.launcher.databinding.ActivityGameBinding
+import com.nexora.launcher.input.ControlAction
+import com.nexora.launcher.input.ControlButtonItem
+import com.nexora.launcher.input.ControlLayer
+import com.nexora.launcher.input.ControlLayout
+import com.nexora.launcher.input.ControlLayoutManager
 import com.nexora.launcher.input.InputBridge
 import com.nexora.launcher.javaengine.JavaGameLaunchManager
 import com.nexora.launcher.javaengine.JavaInstanceManager
 import com.nexora.launcher.javaengine.JavaRuntimeManager
 import com.nexora.launcher.permissions.LauncherPermissions
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -98,6 +111,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var pollJob: Job? = null
     private var lastLookX = Float.NaN
     private var lastLookY = Float.NaN
+    private var activeControlLayout: ControlLayout? = null
+    private var activeControlLayoutIndex: Int = 0
+    private var customLayoutLayer: FrameLayout? = null
+    private var guiSubControlsHidden = false
+    private val customNonGuiViews = mutableListOf<View>()
+    private val customAllViews = mutableListOf<View>()
 
     private val stepLabels = mutableListOf(
         "[ ] 1. Check Minecraft installation",
@@ -145,12 +164,17 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         binding = ActivityGameBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // Respect user's launcher "Overlay Kontrol Sentuh" preference.
+        controlsVisible = getSharedPreferences("xora_launcher_ui_prefs", MODE_PRIVATE)
+            .getBoolean("touch_overlay_default", true)
+
         // Ensure virtual touch controls are hidden until the JVM is actually running.
         binding.touchControlsOverlay.visibility = View.GONE
         binding.runningTopBar.visibility = View.GONE
 
         restoreControlPositions()
         setupSurfaceAndControls()
+        loadAndRenderActiveControlLayout()
 
         val missingAudioPerms = LauncherPermissions.gameAudioPermissionsToRequest(this)
         if (missingAudioPerms.isNotEmpty()) {
@@ -284,6 +308,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             binding.wasdCluster.alpha = alpha
             binding.actionCluster.alpha = alpha
             binding.utilityCluster.alpha = alpha
+            for (v in customAllViews) {
+                v.alpha = if (editLayoutMode) 0.96f else 0.86f
+            }
+            if (!editLayoutMode) {
+                persistActiveCustomLayout()
+            }
         }
 
         binding.btnRunningViewLog.setOnClickListener {
@@ -395,6 +425,194 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 }
             }
         }
+    }
+
+    private fun loadAndRenderActiveControlLayout() {
+        val app = application as NexoraApplication
+        val store = ControlLayoutManager.loadAll(app.storageManager.controlLayoutsDir)
+        activeControlLayoutIndex = store.safeActiveIndex
+        val layout = store.activeLayout.deepCopy()
+        activeControlLayout = layout
+
+        val hasVisibleButtons = layout.layers.any { it.v != 0 && it.i.isNotEmpty() }
+        if (!hasVisibleButtons) {
+            binding.wasdCluster.visibility = View.VISIBLE
+            binding.actionCluster.visibility = View.VISIBLE
+            binding.utilityCluster.visibility = View.VISIBLE
+            return
+        }
+
+        // Hide the legacy fixed clusters so they never overlap the active control layout.
+        binding.wasdCluster.visibility = View.GONE
+        binding.actionCluster.visibility = View.GONE
+        binding.utilityCluster.visibility = View.GONE
+
+        val layerHost = customLayoutLayer ?: FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }.also {
+            customLayoutLayer = it
+            binding.touchControlsOverlay.addView(it)
+            it.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val newW = right - left
+                val newH = bottom - top
+                val oldW = oldRight - oldLeft
+                val oldH = oldBottom - oldTop
+                if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
+                    activeControlLayout?.let { current -> renderCustomLayoutButtons(current) }
+                }
+            }
+        }
+        layerHost.post { renderCustomLayoutButtons(layout) }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun renderCustomLayoutButtons(layout: ControlLayout) {
+        val host = customLayoutLayer ?: return
+        val wPx = host.width.toFloat()
+        val hPx = host.height.toFloat()
+        if (wPx <= 0f || hPx <= 0f) return
+        val dp = resources.displayMetrics.density
+
+        host.removeAllViews()
+        customNonGuiViews.clear()
+        customAllViews.clear()
+
+        layout.layers.forEachIndexed { layerIdx: Int, layer: ControlLayer ->
+            if (layer.v == 0) return@forEachIndexed
+            layer.i.forEachIndexed { btnIdx: Int, item: ControlButtonItem ->
+                val actions = ControlLayoutManager.resolveActionsForLabel(item.t)
+                val isGuiToggle = actions.any { it is ControlAction.ToggleGui }
+                val isAccent = item.t.equals("PRI", ignoreCase = true) ||
+                    item.t.equals("■", ignoreCase = true) ||
+                    item.t.equals("Space", ignoreCase = true) ||
+                    item.t.equals("JUMP", ignoreCase = true)
+
+                val btnView = TextView(this).apply {
+                    text = item.t
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    alpha = if (editLayoutMode) 0.96f else 0.86f
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor(if (isAccent) "#B3E85D00" else "#99111117"))
+                        cornerRadius = 8f * dp
+                        setStroke(
+                            (1f * dp).toInt(),
+                            Color.parseColor(if (isAccent) "#CCFFB000" else "#66FFFFFF")
+                        )
+                    }
+                    visibility = if (!isGuiToggle && guiSubControlsHidden) View.GONE else View.VISIBLE
+                }
+                val lp = FrameLayout.LayoutParams(
+                    ((item.w / 100f) * wPx).roundToInt().coerceAtLeast((28f * dp).toInt()),
+                    ((item.h / 100f) * hPx).roundToInt().coerceAtLeast((28f * dp).toInt())
+                ).apply {
+                    leftMargin = ((item.x / 100f) * wPx).roundToInt()
+                    topMargin = ((item.y / 100f) * hPx).roundToInt()
+                }
+                btnView.layoutParams = lp
+
+                var startRawX = 0f
+                var startRawY = 0f
+                var startX = item.x
+                var startY = item.y
+
+                btnView.setOnTouchListener { view, event ->
+                    if (editLayoutMode) {
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                startRawX = event.rawX
+                                startRawY = event.rawY
+                                val latest = layer.i.getOrNull(btnIdx) ?: item
+                                startX = latest.x
+                                startY = latest.y
+                                view.bringToFront()
+                                true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dxPct = ((event.rawX - startRawX) / wPx) * 100f
+                                val dyPct = ((event.rawY - startRawY) / hPx) * 100f
+                                val latest = layer.i.getOrNull(btnIdx) ?: return@setOnTouchListener true
+                                val nx = (startX + dxPct).coerceIn(0f, 100f - latest.w)
+                                val ny = (startY + dyPct).coerceIn(0f, 100f - latest.h)
+                                layer.i[btnIdx] = latest.copy(x = nx, y = ny)
+                                val params = view.layoutParams as FrameLayout.LayoutParams
+                                params.leftMargin = ((nx / 100f) * wPx).roundToInt()
+                                params.topMargin = ((ny / 100f) * hPx).roundToInt()
+                                view.layoutParams = params
+                                true
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                persistActiveCustomLayout()
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        if (!gameRunning) return@setOnTouchListener false
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                view.alpha = 1f
+                                view.scaleX = 0.96f
+                                view.scaleY = 0.96f
+                                dispatchCustomActions(actions, true)
+                                true
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                view.alpha = 0.86f
+                                view.scaleX = 1f
+                                view.scaleY = 1f
+                                dispatchCustomActions(actions, false)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                }
+
+                host.addView(btnView)
+                customAllViews.add(btnView)
+                if (!isGuiToggle) {
+                    customNonGuiViews.add(btnView)
+                }
+            }
+        }
+    }
+
+    private fun dispatchCustomActions(actions: List<ControlAction>, pressed: Boolean) {
+        for (action in actions) {
+            when (action) {
+                is ControlAction.Key -> InputBridge.dispatchTouchOverlayButton(action.glfwKeyCode, pressed)
+                is ControlAction.Mouse -> InputBridge.dispatchMouseButtonWithSource(action.glfwButton, pressed, 0.0, 0.0, "touch_overlay")
+                is ControlAction.ToggleGui -> {
+                    if (!pressed) {
+                        guiSubControlsHidden = !guiSubControlsHidden
+                        val vis = if (guiSubControlsHidden) View.GONE else View.VISIBLE
+                        for (v in customNonGuiViews) {
+                            v.visibility = vis
+                        }
+                    }
+                }
+                is ControlAction.ToggleIme -> {
+                    if (!pressed) {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        binding.gameSurfaceView.requestFocus()
+                        imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistActiveCustomLayout() {
+        val layout = activeControlLayout ?: return
+        val app = application as NexoraApplication
+        val dir = app.storageManager.controlLayoutsDir
+        ControlLayoutManager.updateLayers(dir, activeControlLayoutIndex, layout.layers)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -596,9 +814,14 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             surfaceWidth = renStatus?.optInt("surfaceWidth", surfaceWidth)?.takeIf { it > 0 } ?: surfaceWidth
             surfaceHeight = renStatus?.optInt("surfaceHeight", surfaceHeight)?.takeIf { it > 0 } ?: surfaceHeight
+            val renBackend = renStatus?.optString("loadedBackendId", "").orEmpty().ifBlank { "system-egl" }
+            val renGl = renStatus?.optString("glVersion", "").orEmpty().ifBlank { "unknown" }
+            val renGpu = renStatus?.optString("glRenderer", "").orEmpty().ifBlank { "unknown" }
+            appendLogLine("[EGL] Ready: ${surfaceWidth}x${surfaceHeight} backend=$renBackend GL=$renGl renderer=$renGpu")
             markStep(4, "OK")
 
             // Step 6: Launch real Minecraft Java Main Class via libjvm.so
+            markStep(5, "RUN")
             updateLoadingStatus("Booting Java Runtime and Minecraft Main Class...")
             val launchResult = withContext(Dispatchers.IO) {
                 launchManager.launchInstance(
@@ -612,24 +835,39 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     allowExperimentalJava25 = allowJava25
                 )
             }
+            val launchObj = runCatching { JSONObject(launchResult) }.getOrNull()
+            val diagText = launchObj?.optString("launch_diagnostics", "").orEmpty()
+            if (diagText.isNotBlank()) {
+                appendLogLine("[DIAG]\n$diagText")
+            }
             appendLogLine("[LAUNCH] $launchResult")
 
-            val launchObj = runCatching { JSONObject(launchResult) }.getOrNull()
-            if (launchObj == null || !launchObj.optBoolean("ok", false)) {
+            val started = launchObj?.optBoolean("started", false) == true
+            val ok = launchObj?.optBoolean("ok", started) == true
+            if (launchObj == null || !started || !ok) {
                 markStep(5, "FAIL")
-                val errText = launchObj?.optString("error", launchResult) ?: launchResult
+                val errFromField = launchObj?.optString("error", "").orEmpty()
+                val errFromReasons = launchObj?.optJSONArray("blocking_reasons")?.let { joinJsonArray(it) }.orEmpty()
+                val errText = when {
+                    errFromField.isNotBlank() -> errFromField
+                    errFromReasons.isNotBlank() -> errFromReasons
+                    else -> launchResult.ifBlank { "Minecraft JVM failed to start (empty launch response)." }
+                }
+                appendLogLine("[STEP_6_FAIL] $errText")
                 showError(classifyError(errText), errText)
                 return@launch
             }
-            markStep(5, "OK")
-            markStep(6, "RUN")
-            updateLoadingStatus("Minecraft JVM started — waiting for real window & logs...")
+            updateLoadingStatus("Launch worker started — creating JVM & resolving mainClass...")
             startProcessPolling()
         }
     }
 
     private fun startProcessPolling() {
         pollJob?.cancel()
+        var step6MarkedOk = false
+        var step7MarkedOk = false
+        var step8MarkedOk = false
+        var step9MarkedOk = false
         pollJob = lifecycleScope.launch {
             while (isActive) {
                 val (statusRaw, logsRaw) = withContext(Dispatchers.IO) {
@@ -639,28 +877,95 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 val chunk = logObj?.optString("logs", "").orEmpty()
                 if (chunk.isNotBlank()) {
                     appendLogLine(chunk.trimEnd())
-                    if (chunk.contains("Setting user:") || chunk.contains("OpenAL initialized") || chunk.contains("Created:") || chunk.contains("Sound engine started")) {
+                    if (!step7MarkedOk && (
+                            chunk.contains("Setting user:") ||
+                            chunk.contains("LWJGL Version:") ||
+                            chunk.contains("Backend library:") ||
+                            chunk.contains("Reloading ResourceManager") ||
+                            chunk.contains("Environment: authHost=")
+                        )
+                    ) {
+                        step7MarkedOk = true
                         markStep(6, "OK")
+                        updateLoadingStatus("Minecraft game loading initialized...")
+                    }
+                    if (!step8MarkedOk && (
+                            chunk.contains("OpenAL initialized") ||
+                            chunk.contains("Sound engine started") ||
+                            (chunk.contains("Created:") && chunk.contains("textures-atlas")) ||
+                            chunk.contains("Narrator library for") ||
+                            chunk.contains("Minecraft main menu detected")
+                        )
+                    ) {
+                        if (!step7MarkedOk) {
+                            step7MarkedOk = true
+                            markStep(6, "OK")
+                        }
+                        step8MarkedOk = true
                         markStep(7, "OK")
+                        updateLoadingStatus("Minecraft Main Menu detected.")
                     }
                 }
 
                 val statusObj = runCatching { JSONObject(statusRaw) }.getOrNull()
                 val procState = statusObj?.optString("state", "idle").orEmpty()
+                val mainInvoked = statusObj?.optBoolean("mainInvoked", false) ?: false
+                val gameInitDetected = statusObj?.optBoolean("gameInitDetected", false) ?: false
+                val mainMenuDetected = statusObj?.optBoolean("mainMenuDetected", false) ?: false
                 val lastErr = statusObj?.optString("lastError", "").orEmpty()
                 val crashReason = statusObj?.optString("crashReason", "").orEmpty()
 
+                if (mainInvoked && !step6MarkedOk) {
+                    step6MarkedOk = true
+                    markStep(5, "OK")
+                    if (!step7MarkedOk) {
+                        markStep(6, "RUN")
+                    }
+                    updateLoadingStatus("Minecraft mainClass.main() invoked — waiting for game init...")
+                }
+                if (gameInitDetected && !step7MarkedOk) {
+                    step7MarkedOk = true
+                    if (!step6MarkedOk) {
+                        step6MarkedOk = true
+                        markStep(5, "OK")
+                    }
+                    markStep(6, "OK")
+                    if (!step8MarkedOk) {
+                        markStep(7, "RUN")
+                    }
+                }
+                if (mainMenuDetected && !step8MarkedOk) {
+                    step8MarkedOk = true
+                    if (!step6MarkedOk) {
+                        step6MarkedOk = true
+                        markStep(5, "OK")
+                    }
+                    if (!step7MarkedOk) {
+                        step7MarkedOk = true
+                        markStep(6, "OK")
+                    }
+                    markStep(7, "OK")
+                }
+
                 when (procState) {
                     "running" -> {
-                        if (!gameRunning) {
+                        if (!gameRunning && mainInvoked) {
                             gameRunning = true
-                            markStep(6, "OK")
-                            markStep(8, "OK")
-                            binding.loadingOverlay.visibility = View.GONE
                             binding.errorOverlay.visibility = View.GONE
                             binding.runningTopBar.visibility = View.VISIBLE
-                            binding.touchControlsOverlay.visibility =
-                                if (controlsVisible) View.VISIBLE else View.GONE
+                            if (controlsVisible) {
+                                binding.touchControlsOverlay.visibility = View.VISIBLE
+                                if (!step9MarkedOk) {
+                                    step9MarkedOk = true
+                                    markStep(8, "OK")
+                                }
+                            } else {
+                                binding.touchControlsOverlay.visibility = View.GONE
+                            }
+                        }
+                        // Hide loading overlay only once game initialization or Main Menu is genuinely reached
+                        if ((step7MarkedOk || step8MarkedOk) && binding.loadingOverlay.visibility == View.VISIBLE) {
+                            binding.loadingOverlay.visibility = View.GONE
                         }
                     }
                     "crashed" -> {
@@ -668,6 +973,14 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         binding.touchControlsOverlay.visibility = View.GONE
                         binding.runningTopBar.visibility = View.GONE
                         val detail = crashReason.ifBlank { lastErr.ifBlank { "Minecraft JVM process crashed." } }
+                        if (!step6MarkedOk) {
+                            markStep(5, "FAIL")
+                        } else if (!step7MarkedOk) {
+                            markStep(6, "FAIL")
+                        } else if (!step8MarkedOk) {
+                            markStep(7, "FAIL")
+                        }
+                        appendLogLine("[PROCESS_CRASHED] $detail")
                         showError(classifyError(detail), detail)
                         break
                     }
@@ -676,8 +989,17 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         binding.touchControlsOverlay.visibility = View.GONE
                         binding.runningTopBar.visibility = View.GONE
                         val exitCode = statusObj?.optInt("exitCode", 0) ?: 0
-                        if (exitCode != 0) {
-                            val detail = lastErr.ifBlank { "Process exited with code $exitCode" }
+                        if (exitCode != 0 || lastErr.isNotBlank() || !step7MarkedOk) {
+                            if (!step6MarkedOk) {
+                                markStep(5, "FAIL")
+                            } else if (!step7MarkedOk) {
+                                markStep(6, "FAIL")
+                            }
+                            val detail = lastErr.ifBlank {
+                                if (exitCode != 0) "Process exited with code $exitCode"
+                                else "Minecraft exited before initializing game loading (exitCode=$exitCode). Check logs above."
+                            }
+                            appendLogLine("[PROCESS_EXITED] $detail")
                             showError(classifyError(detail), detail)
                         } else {
                             finish()

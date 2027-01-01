@@ -728,14 +728,14 @@ extern "C" bool nexora_renderer_attach_window(void* native_window, int32_t width
         return false;
     }
 
-    const EGLint cfg_candidates[4][13] = {
-        // Preferred: RGBA8 + D24 + S8
-        {
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-            EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE
-        },
+    const EGLint cfg_preferred_full[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+        EGL_NONE
+    };
+    const EGLint cfg_fallbacks[3][13] = {
         // Fallback 1: RGBA8 + D24 (no stencil requirement)
         {
             EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
@@ -758,22 +758,15 @@ extern "C" bool nexora_renderer_attach_window(void* native_window, int32_t width
             EGL_DEPTH_SIZE, 16, EGL_NONE
         }
     };
-    const EGLint cfg_preferred_full[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
-        EGL_NONE
-    };
 
     EGLConfig config = nullptr;
     EGLint num_configs = 0;
     bool got_cfg = eglChooseConfig(display, cfg_preferred_full, &config, 1, &num_configs) && num_configs >= 1;
     if (!got_cfg) {
-        for (int i = 1; i < 4; ++i) {
-            if (eglChooseConfig(display, cfg_candidates[i], &config, 1, &num_configs) && num_configs >= 1) {
+        for (int i = 0; i < 3; ++i) {
+            if (eglChooseConfig(display, cfg_fallbacks[i], &config, 1, &num_configs) && num_configs >= 1) {
                 got_cfg = true;
-                LOGW("Using fallback EGL config candidate #%d", i);
+                LOGW("Using fallback EGL config candidate #%d", i + 1);
                 break;
             }
         }
@@ -838,8 +831,12 @@ extern "C" bool nexora_renderer_attach_window(void* native_window, int32_t width
     copy_cstr(g_state.gl_renderer, sizeof(g_state.gl_renderer), reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     copy_cstr(g_state.gl_version, sizeof(g_state.gl_version), reinterpret_cast<const char*>(glGetString(GL_VERSION)));
 
-    LOGI("Attached native window %dx%d (EGL %d.%d, GL=%s, abi=%s)",
-         actual_w, actual_h, egl_maj, egl_min, g_state.gl_version, NEXORA_ABI_NAME);
+    // Release binding from the Android UI thread so the JVM/LWJGL render thread can claim the
+    // EGLSurface/EGLContext cleanly without hitting EGL_BAD_ACCESS.
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+
+    LOGI("Attached native window %dx%d (EGL %d.%d, vendor=%s, renderer=%s, GL=%s, abi=%s) and released UI-thread binding",
+         actual_w, actual_h, egl_maj, egl_min, g_state.gl_vendor, g_state.gl_renderer, g_state.gl_version, NEXORA_ABI_NAME);
     return true;
 #endif
 }
@@ -1138,8 +1135,8 @@ extern "C" bool nexora_renderer_render_test_frame(NexoraRenderTestResult* out_re
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &tex);
 
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (created_temp) {
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglDestroyContext(display, context);
         eglDestroySurface(display, surface);
         eglTerminate(display);

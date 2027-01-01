@@ -45,12 +45,18 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.CompoundButtonCompat
 import androidx.lifecycle.lifecycleScope
 import com.nexora.launcher.bridge.NativeBridge
 import com.nexora.launcher.databinding.ActivityMainBinding
+import com.nexora.launcher.input.ControlLayout
+import com.nexora.launcher.input.ControlLayoutEditorDialog
+import com.nexora.launcher.input.ControlLayoutManager
+import com.nexora.launcher.input.ControlLayoutStore
 import com.nexora.launcher.javaengine.DownloadFirstQueueManager
 import com.nexora.launcher.javaengine.JavaContentManager
 import com.nexora.launcher.javaengine.JavaCoreEngine
@@ -225,6 +231,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val importControlLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val app: NexoraApplication = application as NexoraApplication
+        lifecycleScope.launch {
+            val result: Result<ControlLayoutStore> = withContext<Result<ControlLayoutStore>>(Dispatchers.IO) {
+                runCatching {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("Tidak dapat membaca file layout.")
+                    ControlLayoutManager.importLayoutJson(app.storageManager.controlLayoutsDir, raw).getOrThrow()
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            result.onSuccess { store ->
+                showToast("Layout '${store.activeLayout.n}' berhasil diimpor")
+                populateKontrolSettings()
+            }.onFailure { err ->
+                showToast("Gagal impor layout: ${err.message ?: "File tidak valid"}")
+            }
+        }
+    }
+
     private val openDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -315,6 +344,7 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyDisplayCutoutSafeArea()
 
         val app = application as NexoraApplication
         viewModel.bootstrap(app.engineInitResponse)
@@ -325,6 +355,7 @@ class MainActivity : AppCompatActivity() {
         loadLocalPreferences()
         setupSpinners()
         bindControls(app)
+        clearSwitchTints()
         loadSavedCustomSkin(app)
         observeState()
         observeDownloadFirstQueue()
@@ -342,6 +373,32 @@ class MainActivity : AppCompatActivity() {
             updateMenuTabStyles()
             updateDashboardMetrics()
             runLoadingSequence(app)
+        }
+    }
+
+    private fun applyDisplayCutoutSafeArea() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(cutout.left, cutout.top, cutout.right, cutout.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.rootContainer)
+    }
+
+    private fun clearSwitchTints() {
+        val switches = listOf(
+            binding.dashContent.cbFullscreenLaunch,
+            binding.dashContent.cbHideLauncherOnPlay,
+            binding.dashContent.cbKeepJvmAlive,
+            binding.dashContent.cbAllowJava25,
+            binding.dashContent.cbLauncherTouchOverlay,
+            binding.dashContent.cbLauncherWelcome,
+            binding.dashContent.cbTouchOverlay,
+            binding.dashContent.cbShowWelcome
+        )
+        switches.forEach { cb ->
+            CompoundButtonCompat.setButtonTintList(cb, null)
+            cb.setPadding(0, 0, 0, 0)
         }
     }
 
@@ -2932,6 +2989,8 @@ class MainActivity : AppCompatActivity() {
             val cb = CheckBox(this).apply {
                 background = null
                 setButtonDrawable(R.drawable.bg_xora_switch_selector)
+                CompoundButtonCompat.setButtonTintList(this, null)
+                setPadding(0, 0, 0, 0)
                 isChecked = prefs.getBoolean("kontrol_$key", defaultVal)
                 minimumWidth = 0; minimumHeight = 0; minWidth = 0; minHeight = 0
                 setOnCheckedChangeListener { _, checked ->
@@ -3032,23 +3091,259 @@ class MainActivity : AppCompatActivity() {
         addSwitchRow("invert_x", "Balikkan sumbu X", "Arah kiri dan kanan dibalik", false)
         addSwitchRow("invert_y", "Balikkan sumbu Y", "Arah atas dan bawah dibalik", false)
 
-        // Bottom Layout Kontrol button
-        val editRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        // Control Layout Manager section (persisted to control_layouts/layouts_index.json & used live in GameActivity)
+        val app: NexoraApplication = application as NexoraApplication
+        val layoutsDir: File = app.storageManager.controlLayoutsDir
+        val store: ControlLayoutStore = ControlLayoutManager.loadAll(layoutsDir)
+        val activeIdx: Int = store.safeActiveIndex
+        val activeLayout: ControlLayout = store.activeLayout
+
+        val headerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_mc_inner_card)
             setPadding((14f * dp).toInt(), (12f * dp).toInt(), (14f * dp).toInt(), (12f * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (6f * dp).toInt()
+                bottomMargin = (8f * dp).toInt()
+            }
         }
-        val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (10f * dp).toInt() } }
-        infoCol.addView(TextView(this).apply { text = "Layout kontrol"; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD })
-        infoCol.addView(TextView(this).apply { text = "Atur tata letak dan lapisan tombol kontrol di layar"; setTextColor(Color.parseColor("#B8FFFFFF")); textSize = 10.5f })
+        headerCard.addView(TextView(this).apply {
+            text = "Layout kontrol"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        headerCard.addView(TextView(this).apply {
+            text = "Atur, impor, duplikat, dan edit tata letak tombol sentuh yang dipakai saat bermain."
+            setTextColor(Color.parseColor("#B8FFFFFF"))
+            textSize = 10.5f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (2f * dp).toInt()
+                bottomMargin = (10f * dp).toInt()
+            }
+        })
+
+        // Toolbar row: Segarkan / Impor JSON / Buat baru
+        val toolbarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10f * dp).toInt() }
+        }
+        fun addToolBtn(label: String, accent: Boolean = false, marginStart: Boolean = false, onClick: () -> Unit) {
+            toolbarRow.addView(androidx.appcompat.widget.AppCompatButton(this).apply {
+                text = label
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                backgroundTintList = null
+                stateListAnimator = null
+                setBackgroundResource(if (accent) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding((10f * dp).toInt(), (6f * dp).toInt(), (10f * dp).toInt(), (6f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (32f * dp).toInt()
+                ).apply {
+                    if (marginStart) leftMargin = (6f * dp).toInt()
+                }
+                setOnClickListener { onClick() }
+            })
+        }
+        addToolBtn("⟳ Segarkan") {
+            populateKontrolSettings()
+            showToast("Daftar layout disegarkan")
+        }
+        addToolBtn("+ Impor JSON", marginStart = true) {
+            importControlLayoutLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+        addToolBtn("+ Buat baru", accent = true, marginStart = true) {
+            val input = EditText(this).apply { hint = "Nama layout baru" }
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Buat layout kontrol baru")
+                .setView(input)
+                .setPositiveButton("Buat") { _, _ ->
+                    val name = input.text?.toString()?.trim().orEmpty().ifBlank { "layout baru" }
+                    ControlLayoutManager.createLayout(layoutsDir, name = name)
+                    populateKontrolSettings()
+                    showToast("Layout '$name' dibuat")
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+        headerCard.addView(toolbarRow)
+
+        // Saved layout rows
+        store.layouts.forEachIndexed { idx: Int, item: ControlLayout ->
+            val isSelected = idx == activeIdx
+            val itemRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(if (isSelected) R.drawable.bg_xora_part_ok else R.drawable.bg_xora_part)
+                setPadding((10f * dp).toInt(), (8f * dp).toInt(), (10f * dp).toInt(), (8f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6f * dp).toInt() }
+                setOnClickListener {
+                    ControlLayoutManager.setActiveIndex(layoutsDir, idx)
+                    populateKontrolSettings()
+                }
+            }
+            val metaCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (8f * dp).toInt()
+                }
+            }
+            metaCol.addView(TextView(this).apply {
+                text = (if (isSelected) "◉ " else "○ ") + item.n
+                setTextColor(Color.WHITE)
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            metaCol.addView(TextView(this).apply {
+                text = "v${item.v} · ${item.layers.size} lapisan · ${item.totalButtons()} tombol · oleh ${item.by}"
+                setTextColor(Color.parseColor("#D4D4DC"))
+                textSize = 10f
+            })
+            itemRow.addView(metaCol)
+
+            fun addRowIconBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+                itemRow.addView(androidx.appcompat.widget.AppCompatButton(this).apply {
+                    text = label
+                    isAllCaps = false
+                    isEnabled = enabled
+                    alpha = if (enabled) 1f else 0.4f
+                    setTextColor(Color.WHITE)
+                    textSize = 10.5f
+                    backgroundTintList = null
+                    stateListAnimator = null
+                    setBackgroundResource(R.drawable.bg_xora_btn_glass)
+                    minHeight = 0
+                    minimumHeight = 0
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding((8f * dp).toInt(), (4f * dp).toInt(), (8f * dp).toInt(), (4f * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        (28f * dp).toInt()
+                    ).apply { leftMargin = (4f * dp).toInt() }
+                    setOnClickListener { onClick() }
+                })
+            }
+
+            addRowIconBtn("Salin") {
+                ControlLayoutManager.createLayout(layoutsDir, name = "${item.n} salinan", template = item)
+                populateKontrolSettings()
+                showToast("Layout disalin")
+            }
+            addRowIconBtn("Hapus", enabled = store.layouts.size > 1) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Hapus layout ini?")
+                    .setMessage("Layout '${item.n}' akan dihapus dari daftar.")
+                    .setPositiveButton("Hapus") { _, _ ->
+                        ControlLayoutManager.deleteLayout(layoutsDir, idx)
+                        populateKontrolSettings()
+                        showToast("Layout '${item.n}' dihapus")
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+            headerCard.addView(itemRow)
+        }
+
+        // Selected layout detail & primary actions
+        val infoBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_xora_part)
+            setPadding((10f * dp).toInt(), (8f * dp).toInt(), (10f * dp).toInt(), (8f * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (4f * dp).toInt()
+                bottomMargin = (8f * dp).toInt()
+            }
+        }
+        infoBox.addView(TextView(this).apply {
+            text = "Aktif: ${activeLayout.n} (v${activeLayout.v}) · ${activeLayout.totalButtons()} tombol"
+            setTextColor(Color.parseColor("#FFD27A"))
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        infoBox.addView(TextView(this).apply {
+            text = activeLayout.d
+            setTextColor(Color.parseColor("#D4D4DC"))
+            textSize = 10.5f
+        })
+        headerCard.addView(infoBox)
+
+        val primaryActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val shareBtn = androidx.appcompat.widget.AppCompatButton(this).apply {
+            text = "Bagikan JSON"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            backgroundTintList = null
+            stateListAnimator = null
+            setBackgroundResource(R.drawable.bg_xora_btn_glass)
+            setPadding((12f * dp).toInt(), 0, (12f * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (36f * dp).toInt())
+            setOnClickListener {
+                val jsonText = ControlLayoutManager.exportLayoutJson(activeLayout)
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Xora Control Layout: ${activeLayout.n}")
+                    putExtra(Intent.EXTRA_TEXT, jsonText)
+                }
+                startActivity(Intent.createChooser(sendIntent, "Bagikan layout kontrol"))
+            }
+        }
         val editBtn = androidx.appcompat.widget.AppCompatButton(this).apply {
-            text = "Edit layout kontrol"; isAllCaps = false; setTextColor(Color.WHITE); textSize = 11.5f; typeface = Typeface.DEFAULT_BOLD
+            text = "Edit layout kontrol"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            backgroundTintList = null
+            stateListAnimator = null
             setBackgroundResource(R.drawable.bg_xora_btn_active)
             setPadding((14f * dp).toInt(), 0, (14f * dp).toInt(), 0)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (34f * dp).toInt())
-            setOnClickListener { selectDashTab(DashTab.DISPLAY) }
+            layoutParams = LinearLayout.LayoutParams(0, (36f * dp).toInt(), 1f).apply {
+                leftMargin = (8f * dp).toInt()
+            }
+            setOnClickListener {
+                ControlLayoutEditorDialog(
+                    activity = this@MainActivity,
+                    layout = activeLayout,
+                    onSave = { updatedLayers ->
+                        ControlLayoutManager.updateLayers(layoutsDir, activeIdx, updatedLayers)
+                        populateKontrolSettings()
+                    }
+                ).show()
+            }
         }
-        editRow.addView(infoCol); editRow.addView(editBtn); container.addView(editRow)
+        primaryActionsRow.addView(shareBtn)
+        primaryActionsRow.addView(editBtn)
+        headerCard.addView(primaryActionsRow)
+        container.addView(headerCard)
     }
 
     private fun openExportSettingsDialog() {
@@ -3196,6 +3491,7 @@ class MainActivity : AppCompatActivity() {
         stageState = next
 
         binding.panelMenuScroll.visibility = if (next == StageState.VER) View.GONE else View.VISIBLE
+        binding.panelMenuFooter.visibility = if (next == StageState.SET) View.VISIBLE else View.GONE
         binding.panelVersionsScroll.visibility = if (next == StageState.VER) View.VISIBLE else View.GONE
         updateMenuTabStyles()
         updateCapsuleTexts()
@@ -3218,6 +3514,7 @@ class MainActivity : AppCompatActivity() {
         val isSetOrVer = state == StageState.SET || state == StageState.VER
         val isHome = state == StageState.HOME
         val isAcc = state == StageState.ACC
+        binding.panelMenuFooter.visibility = if (state == StageState.SET) View.VISIBLE else View.GONE
 
         val heroW = (stageW * heroRatio - pad * 1.5f).coerceAtLeast(180f * dp)
         val panelSetW = (stageW - (stageW * heroRatio + pad * 0.5f) - pad).coerceAtLeast(180f * dp)

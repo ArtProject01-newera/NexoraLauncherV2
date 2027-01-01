@@ -341,7 +341,7 @@
 
         <!-- Left Icon Rail (.gr.glass) -->
         <ScrollView
-            android:layout_width="76dp"
+            android:layout_width="82dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="10dp"
             android:background="@drawable/bg_mc_glass_panel"
@@ -382,6 +382,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Perender"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -413,6 +416,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Game"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -444,6 +450,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Kontrol"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -475,6 +484,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Gamepad"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -506,6 +518,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Launcher"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -537,6 +552,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Java"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -567,6 +585,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text="Tentang"
                         android:textColor="@color/nexora_white"
                         android:textSize="9.5sp"
@@ -608,7 +629,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Perubahan langsung tersimpan ke konfigurasi Xora Core dan berlaku saat game dijalankan."
+                        android:text="Pengaturan bisa diekspor atau diimpor di tab Launcher."
                         android:textColor="#FFE9B3"
                         android:textSize="11sp" />
 
@@ -727,148 +748,153 @@
 
                         <Spinner
                             android:id="@+id/spinnerRenderer"
-                            android:layout_width="160dp"
+                            android:layout_width="148dp"
                             android:layout_height="36dp"
                             android:background="@drawable/bg_xora_spinner"
                             android:paddingStart="10dp"
-                            android:paddingEnd="28dp"
+                            android:paddingEnd="26dp"
                             android:popupBackground="#EB1A1720" />
                     </LinearLayout>
 
-                    <!-- Card 2: Resolusi landscape -->
+                    <!-- Card 2: Resolusi landscape (left chips + right centered stepper matching Preview) -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:background="@drawable/bg_mc_inner_card"
-                        android:orientation="vertical"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
                         android:paddingStart="14dp"
                         android:paddingTop="12dp"
                         android:paddingEnd="14dp"
                         android:paddingBottom="12dp">
 
                         <LinearLayout
-                            android:layout_width="match_parent"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="10dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:layout_marginEnd="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Resolusi landscape"
-                                    android:textColor="@color/nexora_white"
-                                    android:textSize="13sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="Rendah lebih lancar, tinggi lebih tajam"
-                                    android:textColor="#B8FFFFFF"
-                                    android:textSize="10.5sp" />
-                            </LinearLayout>
-
-                            <LinearLayout
+                            <TextView
                                 android:layout_width="wrap_content"
-                                android:layout_height="30dp"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
+                                android:layout_height="wrap_content"
+                                android:text="Resolusi landscape"
+                                android:textColor="@color/nexora_white"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
 
-                                <TextView
-                                    android:id="@+id/btnResPrev"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:background="@drawable/bg_xora_row_card"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="‹"
-                                    android:textColor="@color/nexora_white"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:layout_marginBottom="8dp"
+                                android:text="Rendah lebih lancar, tinggi lebih tajam"
+                                android:textColor="#B8FFFFFF"
+                                android:textSize="10.5sp" />
 
-                                <TextView
-                                    android:id="@+id/tvResolutionLabel"
+                            <HorizontalScrollView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:scrollbars="none">
+
+                                <LinearLayout
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:fontFamily="monospace"
-                                    android:paddingStart="10dp"
-                                    android:paddingEnd="10dp"
-                                    android:text="1280×720"
-                                    android:textColor="@color/nexora_white"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
+                                    android:orientation="horizontal">
 
-                                <TextView
-                                    android:id="@+id/btnResNext"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:background="@drawable/bg_xora_row_card"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="›"
-                                    android:textColor="@color/nexora_white"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
+                                    <androidx.appcompat.widget.AppCompatButton
+                                        android:id="@+id/btnRes720"
+                                        style="@style/Widget.Nexora.GlassAction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="30dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingEnd="10dp"
+                                        android:text="1280×720"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+
+                                    <androidx.appcompat.widget.AppCompatButton
+                                        android:id="@+id/btnRes900"
+                                        style="@style/Widget.Nexora.GlassAction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="30dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingEnd="10dp"
+                                        android:text="1600×900"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+
+                                    <androidx.appcompat.widget.AppCompatButton
+                                        android:id="@+id/btnRes1080"
+                                        style="@style/Widget.Nexora.GlassAction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="30dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingEnd="10dp"
+                                        android:text="1920×1080"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+
+                                    <androidx.appcompat.widget.AppCompatButton
+                                        android:id="@+id/btnRes2400"
+                                        style="@style/Widget.Nexora.GlassAction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="30dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingEnd="10dp"
+                                        android:text="2400×1080"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </HorizontalScrollView>
                         </LinearLayout>
 
                         <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:gravity="center_vertical"
                             android:orientation="horizontal">
 
-                            <androidx.appcompat.widget.AppCompatButton
-                                android:id="@+id/btnRes720"
-                                style="@style/Widget.Nexora.GlassAction"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
+                            <TextView
+                                android:id="@+id/btnResPrev"
+                                android:layout_width="24dp"
+                                android:layout_height="24dp"
+                                android:background="@drawable/bg_xora_row_card"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="‹"
+                                android:textColor="@color/nexora_white"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvResolutionLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:paddingStart="8dp"
+                                android:paddingEnd="8dp"
                                 android:text="1280×720"
-                                android:textSize="11sp"
+                                android:textColor="@color/nexora_white"
+                                android:textSize="10.5sp"
                                 android:textStyle="bold" />
 
-                            <androidx.appcompat.widget.AppCompatButton
-                                android:id="@+id/btnRes900"
-                                style="@style/Widget.Nexora.GlassAction"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:text="1600×900"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <androidx.appcompat.widget.AppCompatButton
-                                android:id="@+id/btnRes1080"
-                                style="@style/Widget.Nexora.GlassAction"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:text="1920×1080"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <androidx.appcompat.widget.AppCompatButton
-                                android:id="@+id/btnRes2400"
-                                style="@style/Widget.Nexora.GlassAction"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:text="2400×1080"
-                                android:textSize="11sp"
+                            <TextView
+                                android:id="@+id/btnResNext"
+                                android:layout_width="24dp"
+                                android:layout_height="24dp"
+                                android:background="@drawable/bg_xora_row_card"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="›"
+                                android:textColor="@color/nexora_white"
+                                android:textSize="14sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
@@ -915,9 +941,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="true"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Card 4: Sembunyikan launcher saat main -->
@@ -962,9 +991,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="true"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Card 5: Pertahankan proses JVM -->
@@ -1009,9 +1041,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="true"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Card 6: Kelola renderer lengkap -->
@@ -1122,11 +1157,11 @@
 
                         <Spinner
                             android:id="@+id/spinnerRuntime"
-                            android:layout_width="176dp"
+                            android:layout_width="156dp"
                             android:layout_height="36dp"
                             android:background="@drawable/bg_xora_spinner"
                             android:paddingStart="10dp"
-                            android:paddingEnd="28dp"
+                            android:paddingEnd="26dp"
                             android:popupBackground="#EB1A1720" />
                     </LinearLayout>
 
@@ -1172,9 +1207,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="false"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Card 3: Alokasi RAM -->
@@ -1730,9 +1768,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="true"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Tampilkan layar pembuka -->
@@ -1777,9 +1818,12 @@
                             android:layout_height="wrap_content"
                             android:background="@null"
                             android:button="@drawable/bg_xora_switch_selector"
+                            android:buttonTint="@null"
                             android:checked="true"
                             android:minWidth="0dp"
-                            android:minHeight="0dp" />
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="@null" />
                     </LinearLayout>
 
                     <!-- Efek blur -->
@@ -3439,9 +3483,12 @@
                     android:layout_height="wrap_content"
                     android:background="@null"
                     android:button="@drawable/bg_xora_switch_selector"
+                    android:buttonTint="@null"
                     android:checked="true"
                     android:minWidth="0dp"
-                    android:minHeight="0dp" />
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@null" />
             </LinearLayout>
 
             <!-- Tampilkan Layar Pembuka -->
@@ -3485,9 +3532,12 @@
                     android:layout_height="wrap_content"
                     android:background="@null"
                     android:button="@drawable/bg_xora_switch_selector"
+                    android:buttonTint="@null"
                     android:checked="true"
                     android:minWidth="0dp"
-                    android:minHeight="0dp" />
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="@null" />
             </LinearLayout>
 
             <!-- Kecepatan Animasi -->

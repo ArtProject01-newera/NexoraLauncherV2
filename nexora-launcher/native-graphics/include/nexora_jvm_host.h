@@ -60,6 +60,10 @@ typedef struct NexoraProcessSnapshot {
     int32_t exit_code;
     bool crash_detected;
     bool jvm_alive;
+    bool main_class_found;
+    bool main_invoked;
+    bool game_init_detected;
+    bool main_menu_detected;
     bool stdout_pipe_active;
     bool stderr_pipe_active;
     int64_t started_at_ms;

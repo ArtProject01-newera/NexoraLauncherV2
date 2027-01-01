@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -60,6 +62,43 @@ bool contains_crash_marker(const std::string& line) {
            line.find("eglMakeCurrent failed") != std::string::npos ||
            line.find("GLFW error") != std::string::npos ||
            line.find("Crash report saved to") != std::string::npos;
+}
+
+bool contains_game_init_marker(const std::string& line) {
+    return line.find("Setting user:") != std::string::npos ||
+           line.find("LWJGL Version:") != std::string::npos ||
+           line.find("Backend library:") != std::string::npos ||
+           line.find("Reloading ResourceManager") != std::string::npos ||
+           line.find("Environment: authHost=") != std::string::npos;
+}
+
+bool contains_main_menu_marker(const std::string& line) {
+    return line.find("OpenAL initialized") != std::string::npos ||
+           line.find("Sound engine started") != std::string::npos ||
+           (line.find("Created:") != std::string::npos && line.find("textures-atlas") != std::string::npos) ||
+           line.find("Narrator library for") != std::string::npos ||
+           line.find("Minecraft main menu detected") != std::string::npos;
+}
+
+size_t count_classpath_entries(const std::string& cp) {
+    if (cp.empty()) return 0;
+    size_t count = 1;
+    for (char c : cp) {
+        if (c == ':') count += 1;
+    }
+    return count;
+}
+
+bool is_sensitive_env_key(const std::string& key) {
+    std::string lower = key;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.find("token") != std::string::npos ||
+           lower.find("secret") != std::string::npos ||
+           lower.find("password") != std::string::npos ||
+           lower.find("session") != std::string::npos ||
+           lower.find("auth") != std::string::npos ||
+           lower.find("key") != std::string::npos;
 }
 
 const char* classify_launch_error(const std::string& message) {
@@ -231,6 +270,13 @@ void append_log(const char* stream_tag, const std::string& message) {
     st.log_ring.push_back(entry);
     st.snapshot.log_lines_total = st.log_base_index + static_cast<int64_t>(st.log_ring.size());
 
+    if (contains_game_init_marker(message)) {
+        st.snapshot.game_init_detected = true;
+    }
+    if (contains_main_menu_marker(message)) {
+        st.snapshot.game_init_detected = true;
+        st.snapshot.main_menu_detected = true;
+    }
     if (contains_crash_marker(message) && st.snapshot.crash_reason[0] == '\0') {
         st.snapshot.crash_detected = true;
         copy_str(st.snapshot.crash_reason, sizeof(st.snapshot.crash_reason), message.c_str());
@@ -307,8 +353,19 @@ void apply_launch_env(const OwnedLaunchSpec& spec) {
         setenv("HOME", spec.game_dir.c_str(), 0);
         setenv("NEXORA_GAME_DIR", spec.game_dir.c_str(), 1);
         std::string tmp_dir = spec.game_dir + "/tmp";
+        if (::mkdir(tmp_dir.c_str(), 0700) != 0 && errno != EEXIST) {
+            std::string warn = "Failed to create TMPDIR '" + tmp_dir + "': " + std::strerror(errno);
+            JVM_LOGE("%s", warn.c_str());
+            append_log("NEXORA", warn);
+        }
         setenv("TMPDIR", tmp_dir.c_str(), 0);
-        (void)::chdir(spec.game_dir.c_str());
+        if (::chdir(spec.game_dir.c_str()) != 0) {
+            std::string err = "chdir(game_dir='" + spec.game_dir + "') failed: " + std::strerror(errno);
+            JVM_LOGE("%s", err.c_str());
+            append_log("NEXORA", err);
+        } else {
+            append_log("NEXORA", "Working directory set to: " + spec.game_dir);
+        }
     }
     if (!spec.lwjgl_libname.empty()) {
         setenv("NEXORA_LWJGL_LIB", spec.lwjgl_libname.c_str(), 1);
@@ -335,13 +392,22 @@ void apply_launch_env(const OwnedLaunchSpec& spec) {
         if (ren.backend_loaded && ren.loaded_backend_lib[0] != '\0') {
             setenv("NEXORA_RENDERER_LIB", ren.loaded_backend_lib, 1);
         }
+        std::string backend_name = ren.loaded_backend_id[0] ? ren.loaded_backend_id : "system-egl";
         if (!ren.surface_attached || !ren.context_active) {
-            JVM_LOGE("Launching JVM without active EGL window surface (attached=%d, context=%d, lastErr=%s)",
-                     ren.surface_attached ? 1 : 0, ren.context_active ? 1 : 0, ren.last_error);
+            std::string ren_err = "Renderer NOT ready for JVM (attached=" +
+                std::string(ren.surface_attached ? "1" : "0") +
+                ", context=" + std::string(ren.context_active ? "1" : "0") +
+                ", lastErr=" + std::string(ren.last_error) + ")";
+            JVM_LOGE("%s", ren_err.c_str());
+            append_log("NEXORA", ren_err);
         } else {
-            JVM_LOGI("Renderer bridge ready for JVM/LWJGL (%dx%d, backend=%s)",
-                     ren.surface_width, ren.surface_height,
-                     ren.loaded_backend_id[0] ? ren.loaded_backend_id : "system-egl");
+            std::string ren_ok = "Renderer bridge ready for JVM/LWJGL (" +
+                std::to_string(ren.surface_width) + "x" + std::to_string(ren.surface_height) +
+                ", backend=" + backend_name +
+                ", gl=" + std::string(ren.gl_version[0] ? ren.gl_version : "unknown") +
+                ", renderer=" + std::string(ren.gl_renderer[0] ? ren.gl_renderer : "unknown") + ")";
+            JVM_LOGI("%s", ren_ok.c_str());
+            append_log("NEXORA", ren_ok);
         }
     }
     for (const auto& kv : spec.env_vars) {
@@ -733,30 +799,73 @@ std::string extract_pending_exception(JNIEnv* env) {
     jthrowable ex = env->ExceptionOccurred();
     if (!ex) return "";
     env->ExceptionClear();
-    jclass cls = env->GetObjectClass(ex);
-    jmethodID to_str = env->GetMethodID(cls, "toString", "()Ljava/lang/String;");
     std::string msg = "Uncaught Java exception";
-    if (to_str) {
-        auto jmsg = static_cast<jstring>(env->CallObjectMethod(ex, to_str));
-        if (jmsg) {
-            const char* chars = env->GetStringUTFChars(jmsg, nullptr);
-            if (chars) {
-                msg = chars;
-                env->ReleaseStringUTFChars(jmsg, chars);
+
+    // First try full stack trace via StringWriter + PrintWriter
+    jclass sw_cls = env->FindClass("java/io/StringWriter");
+    jclass pw_cls = env->FindClass("java/io/PrintWriter");
+    if (sw_cls && pw_cls && !env->ExceptionCheck()) {
+        jmethodID sw_init = env->GetMethodID(sw_cls, "<init>", "()V");
+        jmethodID pw_init = env->GetMethodID(pw_cls, "<init>", "(Ljava/io/Writer;)V");
+        jmethodID sw_to_str = env->GetMethodID(sw_cls, "toString", "()Ljava/lang/String;");
+        jmethodID pw_flush = env->GetMethodID(pw_cls, "flush", "()V");
+        jclass ex_cls = env->GetObjectClass(ex);
+        jmethodID print_st = ex_cls ? env->GetMethodID(ex_cls, "printStackTrace", "(Ljava/io/PrintWriter;)V") : nullptr;
+        if (sw_init && pw_init && sw_to_str && print_st) {
+            jobject sw = env->NewObject(sw_cls, sw_init);
+            jobject pw = sw ? env->NewObject(pw_cls, pw_init, sw) : nullptr;
+            if (sw && pw && !env->ExceptionCheck()) {
+                env->CallVoidMethod(ex, print_st, pw);
+                if (pw_flush && !env->ExceptionCheck()) {
+                    env->CallVoidMethod(pw, pw_flush);
+                }
+                if (!env->ExceptionCheck()) {
+                    auto jtrace = static_cast<jstring>(env->CallObjectMethod(sw, sw_to_str));
+                    if (jtrace && !env->ExceptionCheck()) {
+                        const char* chars = env->GetStringUTFChars(jtrace, nullptr);
+                        if (chars && chars[0] != '\0') {
+                            msg = chars;
+                        }
+                        if (chars) env->ReleaseStringUTFChars(jtrace, chars);
+                        env->DeleteLocalRef(jtrace);
+                    }
+                }
             }
-            env->DeleteLocalRef(jmsg);
+            if (pw) env->DeleteLocalRef(pw);
+            if (sw) env->DeleteLocalRef(sw);
         }
+        if (ex_cls) env->DeleteLocalRef(ex_cls);
     }
-    env->DeleteLocalRef(cls);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (sw_cls) env->DeleteLocalRef(sw_cls);
+    if (pw_cls) env->DeleteLocalRef(pw_cls);
+
+    // Fallback to ex.toString() if stack trace capture yielded nothing
+    if (msg == "Uncaught Java exception") {
+        jclass cls = env->GetObjectClass(ex);
+        jmethodID to_str = cls ? env->GetMethodID(cls, "toString", "()Ljava/lang/String;") : nullptr;
+        if (to_str) {
+            auto jmsg = static_cast<jstring>(env->CallObjectMethod(ex, to_str));
+            if (jmsg && !env->ExceptionCheck()) {
+                const char* chars = env->GetStringUTFChars(jmsg, nullptr);
+                if (chars && chars[0] != '\0') {
+                    msg = chars;
+                }
+                if (chars) env->ReleaseStringUTFChars(jmsg, chars);
+                env->DeleteLocalRef(jmsg);
+            }
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (cls) env->DeleteLocalRef(cls);
+    }
+
     env->DeleteLocalRef(ex);
     return msg;
 }
 #endif
 
 void launch_worker_fn(OwnedLaunchSpec spec) {
-    apply_launch_env(spec);
-
-    // Attach POSIX pipes for stdout/stderr collection when created cleanly
+    // Attach POSIX pipes FIRST so env/chdir/renderer diagnostics go to both live log ring and logcat
     auto& st = host();
     bool out_ok = false;
     bool err_ok = false;
@@ -790,7 +899,30 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         st.snapshot.stderr_pipe_active = err_ok;
     }
 
-    append_log("NEXORA", "Preparing JVM for Minecraft " + spec.version_id + " (mainClass=" + spec.main_class + ")");
+    append_log("NEXORA", "=== Launch Pipeline Step 6 Diagnostics ===");
+    append_log("NEXORA", "Minecraft version=" + spec.version_id + " instance=" + spec.instance_id + " mainClass=" + spec.main_class);
+    append_log("NEXORA", "JAVA_HOME=" + spec.java_home);
+    append_log("NEXORA", "libjvm.so=" + spec.libjvm_path);
+    append_log("NEXORA", "LD_LIBRARY_PATH=" + spec.ld_library_path);
+    append_log("NEXORA", "gameDir=" + spec.game_dir + " nativesDir=" + spec.natives_dir);
+    append_log("NEXORA", "classpathEntries=" + std::to_string(count_classpath_entries(spec.classpath)) +
+                         " classpathBytes=" + std::to_string(spec.classpath.size()));
+    append_log("NEXORA", "lwjglLib=" + spec.lwjgl_libname + " openalLib=" + spec.openal_libname +
+                         " resolution=" + std::to_string(spec.width) + "x" + std::to_string(spec.height));
+    {
+        std::string env_summary;
+        for (size_t i = 0; i < spec.env_vars.size(); ++i) {
+            if (i > 0) env_summary += ", ";
+            const auto& kv = spec.env_vars[i];
+            env_summary += kv.first + "=" + (is_sensitive_env_key(kv.first) ? "<REDACTED>" : kv.second);
+        }
+        append_log("NEXORA", "envVars={" + env_summary + "}");
+    }
+    if (!spec.natives_dir.empty() && ::access(spec.natives_dir.c_str(), R_OK) != 0) {
+        append_log("NEXORA", "WARNING: nativesDir is not readable: " + spec.natives_dir + " (" + std::strerror(errno) + ")");
+    }
+
+    apply_launch_env(spec);
 
 #ifndef __ANDROID__
     std::string host_msg = std::string("[") + classify_launch_error("libjvm.so missing") +
@@ -842,7 +974,11 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
     }
 
     std::string pre_errors = preload_pre_jvm_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
+    if (!pre_errors.empty()) {
+        append_log("NEXORA", "Pre-JVM companion preload warnings: " + pre_errors);
+    }
 
+    append_log("NEXORA", "dlopen(" + spec.libjvm_path + ")...");
     dlerror();
     void* handle = dlopen(spec.libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
@@ -856,6 +992,7 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
         return;
     }
+    append_log("NEXORA", "dlopen(libjvm.so) OK");
 
     std::string post_errors = preload_post_jvm_libs(spec.ld_library_path.c_str(), spec.libjvm_path.c_str());
     if (!post_errors.empty()) {
@@ -866,6 +1003,7 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, -10, msg.c_str());
         return;
     }
+    append_log("NEXORA", "OpenJDK companion libraries preloaded OK");
 
     dlerror();
     auto create_vm = reinterpret_cast<JniCreateJavaVmFn>(dlsym(handle, "JNI_CreateJavaVM"));
@@ -878,6 +1016,7 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, -11, msg.c_str());
         return;
     }
+    append_log("NEXORA", "dlsym(JNI_CreateJavaVM) OK");
 
     std::vector<std::string> owned_opts;
     owned_opts.reserve(spec.jvm_args.size() + 4);
@@ -912,8 +1051,19 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         options.push_back(opt);
     }
 
-    append_log("NEXORA", "Calling JNI_CreateJavaVM with " + std::to_string(options.size()) +
-               " options (classpathBytes=" + std::to_string(spec.classpath.size()) + ")");
+    {
+        std::string jvm_log;
+        for (size_t i = 0; i < owned_opts.size(); ++i) {
+            if (i > 0) jvm_log += " | ";
+            if (owned_opts[i].rfind("-Djava.class.path=", 0) == 0) {
+                jvm_log += "-Djava.class.path=<" + std::to_string(count_classpath_entries(spec.classpath)) +
+                           " entries, " + std::to_string(spec.classpath.size()) + " bytes>";
+            } else {
+                jvm_log += owned_opts[i];
+            }
+        }
+        append_log("NEXORA", "JVM options (" + std::to_string(options.size()) + "): " + jvm_log);
+    }
 
     JavaVMInitArgs vm_args{};
     vm_args.version = JNI_VERSION_1_6;
@@ -941,8 +1091,12 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         st.active_vm = vm;
         st.active_libjvm_handle = handle;
         st.snapshot.jvm_alive = true;
-        st.snapshot.state = NEXORA_PROC_RUNNING;
+        // Keep NEXORA_PROC_STARTING_JVM until mainClass is resolved AND main() is actually invoked!
+        st.snapshot.state = NEXORA_PROC_STARTING_JVM;
     }
+    append_log("NEXORA", "JNI_CreateJavaVM OK (java.version=" + read_system_property(jvm_env, "java.version") +
+                         ", vm=" + read_system_property(jvm_env, "java.vm.name") +
+                         ", arch=" + read_system_property(jvm_env, "os.arch") + ")");
 
     auto destroy_vm_safely = [&]() {
         st.vm_destroying.store(true);
@@ -958,12 +1112,16 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
             jint d_rc = to_destroy->DestroyJavaVM();
             if (d_rc != JNI_OK) {
                 JVM_LOGE("DestroyJavaVM returned %s (%d)", jni_rc_name(d_rc), static_cast<int>(d_rc));
+                append_log("NEXORA", std::string("DestroyJavaVM returned ") + jni_rc_name(d_rc) + " (" + std::to_string(d_rc) + ")");
+            } else {
+                append_log("NEXORA", "DestroyJavaVM OK");
             }
         }
         // Keep libjvm.so mapped for process lifetime — HotSpot cannot be safely unloaded/reloaded in-process.
     };
 
     std::string jni_main_name = to_jni_class_name(spec.main_class);
+    append_log("NEXORA", "FindClass(" + jni_main_name + ")...");
     jclass main_cls = jvm_env->FindClass(jni_main_name.c_str());
     if (!main_cls || jvm_env->ExceptionCheck()) {
         std::string ex = extract_pending_exception(jvm_env);
@@ -987,6 +1145,11 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, -13, msg.c_str());
         return;
     }
+    {
+        std::lock_guard<std::mutex> lock(st.mu);
+        st.snapshot.main_class_found = true;
+    }
+    append_log("NEXORA", "Resolved " + spec.main_class + ".main(String[]) OK");
 
     jclass str_cls = jvm_env->FindClass("java/lang/String");
     if (!str_cls || jvm_env->ExceptionCheck()) {
@@ -1049,6 +1212,11 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         }
     }
 
+    {
+        std::lock_guard<std::mutex> lock(st.mu);
+        st.snapshot.main_invoked = true;
+        st.snapshot.state = NEXORA_PROC_RUNNING;
+    }
     append_log("NEXORA", "Invoking " + spec.main_class + ".main() with args: " + redact_game_args_for_log(spec.game_args));
     jvm_env->CallStaticVoidMethod(main_cls, main_mid, j_args);
 
@@ -1057,6 +1225,16 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         ex_msg = extract_pending_exception(jvm_env);
         append_log("STDERR", ex_msg);
     }
+
+    bool saw_game_init = false;
+    {
+        std::lock_guard<std::mutex> lock(st.mu);
+        saw_game_init = st.snapshot.game_init_detected;
+    }
+    append_log("NEXORA", spec.main_class + ".main() returned (exception=" +
+                         std::string(ex_msg.empty() ? "none" : "yes") +
+                         ", gameInitDetected=" + std::string(saw_game_init ? "true" : "false") +
+                         ", stopRequested=" + std::string(st.stop_requested.load() ? "true" : "false") + ")");
 
     jvm_env->DeleteLocalRef(j_args);
     jvm_env->DeleteLocalRef(str_cls);
@@ -1070,6 +1248,9 @@ void launch_worker_fn(OwnedLaunchSpec spec) {
         finish_process(NEXORA_PROC_CRASHED, 1, tagged.c_str());
     } else if (st.stop_requested.load()) {
         finish_process(NEXORA_PROC_EXITED, 0, "");
+    } else if (!saw_game_init) {
+        std::string early_msg = spec.main_class + ".main() exited before Minecraft finished initializing. Check the live log above for errors.";
+        finish_process(NEXORA_PROC_EXITED, 0, early_msg.c_str());
     } else {
         finish_process(NEXORA_PROC_EXITED, 0, "");
     }
@@ -1686,9 +1867,10 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeLaunchMinecraft(
     cfg.width = j_width;
     cfg.height = j_height;
 
-    char err[512] = {};
+    char err[1024] = {};
     bool started = nexora_jvm_launch_minecraft(&cfg, err, sizeof(err));
-    std::string json = std::string("{\"started\":") + (started ? "true" : "false")
+    std::string json = std::string("{\"ok\":") + (started ? "true" : "false")
+        + ",\"started\":" + (started ? "true" : "false")
         + ",\"error\":\"" + json_escape(err) + "\"}";
     return safe_new_jstring(env, json);
 }
@@ -1712,6 +1894,10 @@ Java_com_nexora_launcher_bridge_NativeBridge_nativeGetProcessStatus(JNIEnv* env,
         + ",\"exitCode\":" + std::to_string(snap.exit_code)
         + ",\"crashDetected\":" + (snap.crash_detected ? "true" : "false")
         + ",\"jvmAlive\":" + (snap.jvm_alive ? "true" : "false")
+        + ",\"mainClassFound\":" + (snap.main_class_found ? "true" : "false")
+        + ",\"mainInvoked\":" + (snap.main_invoked ? "true" : "false")
+        + ",\"gameInitDetected\":" + (snap.game_init_detected ? "true" : "false")
+        + ",\"mainMenuDetected\":" + (snap.main_menu_detected ? "true" : "false")
         + ",\"stdoutPipeActive\":" + (snap.stdout_pipe_active ? "true" : "false")
         + ",\"stderrPipeActive\":" + (snap.stderr_pipe_active ? "true" : "false")
         + ",\"startedAtMs\":" + std::to_string(snap.started_at_ms)

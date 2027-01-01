@@ -506,9 +506,21 @@ class JavaGameLaunchManager(
         val root = JSONObject(preflightRaw)
         val report = root.getJSONObject("data")
         if (!report.optBoolean("ready_to_launch", false)) {
-            val reasons = report.optJSONArray("blocking_reasons")?.toString() ?: "[]"
-            Log.w(TAG, "Launch blocked for instance=$instanceId: ${MinecraftArgumentBuilder.redactText(reasons)}")
-            return preflightRaw
+            val reasonsArr = report.optJSONArray("blocking_reasons") ?: JSONArray()
+            val reasonsList = mutableListOf<String>()
+            for (i in 0 until reasonsArr.length()) {
+                val r = reasonsArr.optString(i, "")
+                if (r.isNotBlank()) reasonsList.add(r)
+            }
+            val errSummary = reasonsList.joinToString("\n").ifBlank { "Launch prerequisites not satisfied." }
+            Log.w(TAG, "Launch blocked for instance=$instanceId: ${MinecraftArgumentBuilder.redactText(errSummary)}")
+            return JSONObject()
+                .put("ok", false)
+                .put("started", false)
+                .put("error", errSummary)
+                .put("blocking_reasons", reasonsArr)
+                .put("data", report)
+                .toString()
         }
 
         val cfg = report.getJSONObject("config")
@@ -533,12 +545,20 @@ class JavaGameLaunchManager(
         val redactedCmd = cfg.optString("command_preview", "")
         val redactedEnv = MinecraftArgumentBuilder.redactEnv(envMap)
         val format = cfg.optString("args_format", "unknown")
-        Log.i(
-            TAG,
-            "Launching MC ${cfg.optString("version_id")} [format=$format, mainClass=${cfg.optString("main_class")}, jvm=${jvmArgs.size}, game=${gameArgs.size}]"
-        )
-        Log.i(TAG, "Command (redacted): $redactedCmd")
-        Log.i(TAG, "Env (redacted): $redactedEnv")
+        val mainClass = cfg.getString("main_class")
+        val classpath = cfg.getString("classpath")
+        val cpCount = if (classpath.isBlank()) 0 else classpath.split(File.pathSeparator).count { it.isNotBlank() }
+        val diagnosticsText = buildString {
+            appendLine("MC=${cfg.optString("version_id")} format=$format mainClass=$mainClass")
+            appendLine("javaHome=${cfg.getString("java_home")}")
+            appendLine("libjvm=${cfg.getString("libjvm_path")}")
+            appendLine("gameDir=${cfg.getString("game_dir")} nativesDir=${cfg.getString("natives_dir")}")
+            appendLine("classpathEntries=$cpCount classpathBytes=${classpath.length}")
+            appendLine("jvmArgs(${jvmArgs.size}) gameArgs(${gameArgs.size}) resolution=${cfg.getInt("resolution_width")}x${cfg.getInt("resolution_height")}")
+            appendLine("env(redacted)=$redactedEnv")
+            append("cmd(redacted)=$redactedCmd")
+        }
+        Log.i(TAG, diagnosticsText)
         val warningsArr = cfg.optJSONArray("args_warnings")
         if (warningsArr != null && warningsArr.length() > 0) {
             for (i in 0 until warningsArr.length()) {
@@ -554,8 +574,8 @@ class JavaGameLaunchManager(
             javaHome = cfg.getString("java_home"),
             ldLibraryPath = cfg.getString("ld_library_path"),
             gameDir = cfg.getString("game_dir"),
-            mainClass = cfg.getString("main_class"),
-            classpath = cfg.getString("classpath"),
+            mainClass = mainClass,
+            classpath = classpath,
             nativesDir = cfg.getString("natives_dir"),
             lwjglLibname = lwjgl.getString("opengl_library"),
             openalLibname = lwjgl.getString("openal_library"),
@@ -566,14 +586,24 @@ class JavaGameLaunchManager(
             width = cfg.getInt("resolution_width"),
             height = cfg.getInt("resolution_height")
         )
-        runCatching {
-            val parsed = JSONObject(launchRes)
-            if (!parsed.optBoolean("started", false)) {
-                val err = MinecraftArgumentBuilder.redactText(parsed.optString("error", "Unknown launch error"))
-                Log.e(TAG, "nativeLaunchMinecraft failed for ${cfg.optString("version_id")}: $err")
-            }
+        val parsed = runCatching { JSONObject(launchRes) }.getOrNull()
+        val started = parsed?.optBoolean("started", false) ?: false
+        val nativeErr = parsed?.optString("error", "").orEmpty()
+        val finalErr = when {
+            started -> ""
+            nativeErr.isNotBlank() -> MinecraftArgumentBuilder.redactText(nativeErr)
+            parsed == null -> "Invalid native launch response: $launchRes"
+            else -> "nativeLaunchMinecraft returned started=false without an error message."
         }
-        return launchRes
+        if (!started) {
+            Log.e(TAG, "nativeLaunchMinecraft failed for ${cfg.optString("version_id")}: $finalErr")
+        }
+        val normalized = (parsed ?: JSONObject())
+            .put("ok", started)
+            .put("started", started)
+            .put("error", finalErr)
+            .put("launch_diagnostics", diagnosticsText)
+        return normalized.toString()
     }
 
     fun stopGracefully(): Boolean = NativeBridge.safeStopMinecraft()
