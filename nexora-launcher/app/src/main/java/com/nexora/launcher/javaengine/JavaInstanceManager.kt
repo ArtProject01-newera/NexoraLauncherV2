@@ -164,7 +164,7 @@ class JavaInstanceManager(private val instancesRoot: File) {
     }
 
     private fun normalizeLoader(raw: String): String = when (raw.lowercase()) {
-        "fabric", "forge", "neoforge", "quilt" -> raw.lowercase()
+        "fabric", "forge", "neoforge", "quilt", "optifine" -> raw.lowercase()
         else -> "vanilla"
     }
 

@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -15,8 +16,10 @@ import android.graphics.Outline
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -27,11 +30,16 @@ import android.view.animation.PathInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
+import android.graphics.drawable.GradientDrawable
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
@@ -61,7 +69,15 @@ import com.nexora.launcher.ui.LauncherSection
 import com.nexora.launcher.ui.LauncherViewModel
 import com.nexora.launcher.ui.VersionDownloadState
 import com.nexora.launcher.version.VersionManager
+import android.text.TextUtils
+import android.widget.ImageView
+import com.nexora.launcher.javaengine.FabricApiInfo
+import com.nexora.launcher.javaengine.LoaderAvailabilityItem
+import com.nexora.launcher.javaengine.LoaderCatalogClient
+import com.nexora.launcher.javaengine.LoaderVersionEntry
+import com.nexora.launcher.javaengine.ModrinthBrowseClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -121,14 +137,45 @@ class MainActivity : AppCompatActivity() {
     private var mgrVersionFilter: String = "release"
     private var mgrLogFilter: String = "all"
     private var mgrShowAllVersions: Boolean = false
+    private var browseManageMode: Boolean = false
+    private var browseQuery: String = ""
+    private var browsePageIdx: Int = 0
+    private var browseTotalHits: Int = 0
+    private var browseVersionFilter: String = "Semua"
+    private var browseSortBy: String = "downloads"
+    private var browseLoaderFilter: String = "Semua"
+    private var browseCategoryFilter: String = "Semua"
+    private var suppressBrowseSpinnerCallbacks: Boolean = false
+    private var browseSearchJob: Job? = null
+    private var browseDebounceJob: Job? = null
+    private var browseInitialized: Boolean = false
     private var currentLanguage: String = "id"
     private var currentResolutionW: Int = 1280
     private var currentResolutionH: Int = 720
     private var currentRamMb: Int = 2048
+    private var padMode: String = "game"
+    private var accentColorHex: String = "#E85D00"
+    private var blurPxValue: Int = 16
+    private var animSpeedValue: String = "normal"
+    private var bannerIdValue: String = "default"
+    private var kontrolInitialized: Boolean = false
     private var bannerCornerRadiusPx: Float = 0f
     private var rendererIds: List<String> = listOf("gl4es", "mobileglues", "kopper_zink", "krypton", "virglrenderer", "freedreno", "panfrost")
     private val runtimeIds = listOf("internal-8", "internal-17", "internal-21", "internal-25")
     private var suppressSpinnerCallbacks = true
+    private var vlMcVersion: String = ""
+    private var vlMcType: String = "release"
+    private var vlMcReleaseTime: String = ""
+    private var vlStep: String = "loader"
+    private var vlSelectedLoader: String = "vanilla"
+    private var vlSelectedLoaderVersion: String = ""
+    private var vlAvailability: Map<String, LoaderAvailabilityItem> = emptyMap()
+    private var vlVersions: List<LoaderVersionEntry> = emptyList()
+    private var vlFabricApi: FabricApiInfo? = null
+    private var vlManualOptiFineUrl: String? = null
+    private var vlInstalling: Boolean = false
+    private var vlLoadJob: Job? = null
+    private var vlVersionsJob: Job? = null
     private var toastHideRunnable: Runnable? = null
     private var dlBarHideRunnable: Runnable? = null
     private var lastDownloadState: VersionDownloadState = VersionDownloadState()
@@ -335,6 +382,12 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            binding.versionLoaderModal.root.visibility == View.VISIBLE -> {
+                if (!vlInstalling) {
+                    if (vlStep == "version" && vlManualOptiFineUrl == null) showVlLoaderStep()
+                    else closeVersionLoaderModal()
+                }
+            }
             binding.xoraModalOverlay.visibility == View.VISIBLE -> {
                 binding.xoraModalOverlay.visibility = View.GONE
             }
@@ -1063,7 +1116,7 @@ class MainActivity : AppCompatActivity() {
         if (isReducedMotion()) return
         val dp = resources.displayMetrics.density
         val container = when (accSubView) {
-            AccSubView.MENU -> binding.accDrawer.accViewMenu
+            AccSubView.MENU -> binding.accDrawer.accMenuContainer
             AccSubView.CHAR -> binding.accDrawer.accViewChar
             AccSubView.TASK -> binding.accDrawer.accTasksContainer
         }
@@ -1104,14 +1157,26 @@ class MainActivity : AppCompatActivity() {
         val showWelcome = prefs.getBoolean(KEY_SHOW_WELCOME, true)
         binding.welcomeOverlay.cbSkipWelcome.isChecked = !showWelcome
         binding.dashContent.cbShowWelcome.isChecked = showWelcome
-        binding.dashContent.cbTouchOverlay.isChecked = prefs.getBoolean(KEY_TOUCH_OVERLAY, true)
+        binding.dashContent.cbLauncherWelcome.isChecked = showWelcome
+        val touchOverlay = prefs.getBoolean(KEY_TOUCH_OVERLAY, true)
+        binding.dashContent.cbTouchOverlay.isChecked = touchOverlay
+        binding.dashContent.cbLauncherTouchOverlay.isChecked = touchOverlay
+        binding.dashContent.cbAllowJava25.isChecked = prefs.getBoolean("allow_experimental_java25", false)
         binding.dashContent.cbFullscreenLaunch.isChecked = prefs.getBoolean(KEY_FULLSCREEN, true)
+        binding.dashContent.cbHideLauncherOnPlay.isChecked = prefs.getBoolean("hide_launcher_on_play", true)
+        binding.dashContent.cbKeepJvmAlive.isChecked = prefs.getBoolean("keep_jvm_alive", true)
         binding.dashContent.etJvmArgs.setText(prefs.getString(KEY_JVM_ARGS, "") ?: "")
         currentLanguage = prefs.getString(KEY_LANGUAGE, "id") ?: "id"
-        binding.dashContent.btnToggleLanguage.text = if (currentLanguage == "en") "English" else "Indonesia"
+        syncLanguageButtonsUi()
+        accentColorHex = prefs.getString("ui_accent_color", "#E85D00") ?: "#E85D00"
+        blurPxValue = prefs.getInt("ui_blur_px", 16).coerceIn(0, 36)
+        animSpeedValue = prefs.getString("ui_anim_speed", "normal") ?: "normal"
+        bannerIdValue = prefs.getString("ui_banner_id", "default") ?: "default"
+        syncBlurUi(blurPxValue)
         binding.dashContent.tvStatAbi.text = abi
-        binding.dashContent.tvAboutMeta.text =
-            "Xora UI v2 · Engine ${JavaCoreEngine.ENGINE_VERSION} · $abi · com.nexora.launcher"
+        val aboutText = "Xora UI v2 · Engine ${JavaCoreEngine.ENGINE_VERSION} · $abi · com.nexora.launcher"
+        binding.dashContent.tvAboutMeta.text = aboutText
+        binding.dashContent.tvGoptAboutMeta.text = "Package ID: com.nexora.launcher · ABI: $abi · Engine ${JavaCoreEngine.ENGINE_VERSION}"
         binding.welcomeOverlay.tvWelcomeAbiFooter.text = "${abi.uppercase(Locale.US)} · Xora v1.0"
 
         val maxRamMb = if (abi == "armeabi-v7a") 1536 else 8192
@@ -1119,8 +1184,18 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.seekRamMb.max = maxSteps
         val progress = ((currentRamMb.coerceIn(256, maxRamMb) - 256) / 128).coerceIn(0, maxSteps)
         binding.dashContent.seekRamMb.progress = progress
-        binding.dashContent.tvRamValue.text = "$currentRamMb MB / $maxRamMb MB ($abi)"
+        syncRamLabels(abi, maxRamMb)
+        syncRuntimeHintLabel(savedRuntime)
         updateResolutionStyles()
+        syncAccountPrefButtons()
+        populateAccentSwatches()
+        populateBannerChoices()
+        populateJavaRuntimeCards()
+        populateGamepadMappings()
+        if (!kontrolInitialized) {
+            kontrolInitialized = true
+            populateKontrolSettings()
+        }
 
         val savedChipName = prefs.getString(KEY_CHIP_USERNAME, "Player") ?: "Player"
         updateChipUsername(savedChipName)
@@ -1232,6 +1307,7 @@ class MainActivity : AppCompatActivity() {
                 val savedRenderer = prefs.getString(KEY_RENDERER_ID, "gl4es") ?: "gl4es"
                 val idx = rendererIds.indexOf(savedRenderer).coerceAtLeast(0)
                 binding.dashContent.spinnerRenderer.setSelection(idx)
+                binding.dashContent.tvSelectedRendererHint.text = "Dipilih: ${labels.getOrElse(idx) { savedRenderer }}"
             }
             suppressSpinnerCallbacks = false
 
@@ -1332,6 +1408,8 @@ class MainActivity : AppCompatActivity() {
                 val selectedId = runtimeIds.getOrElse(position) { "internal-21" }
                 viewModel.selectRuntime(selectedId)
                 prefs.edit().putString(KEY_RUNTIME_ID, selectedId).apply()
+                syncRuntimeHintLabel(selectedId)
+                populateJavaRuntimeCards()
                 runCatching {
                     JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", selectedId).toString())
                 }
@@ -1340,6 +1418,67 @@ class MainActivity : AppCompatActivity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
+
+        // Download concurrency spinner
+        val concValues = listOf(1, 2, 4, 6, 8)
+        val concLabels = concValues.map { "${it}x" }
+        val concAdapter = makeDarkSpinnerAdapter(concLabels)
+        binding.dashContent.spinnerDownloadConcurrency.adapter = concAdapter
+        val savedConc = prefs.getInt("download_concurrency", 4)
+        binding.dashContent.spinnerDownloadConcurrency.setSelection(concValues.indexOf(savedConc).coerceAtLeast(2))
+        binding.dashContent.spinnerDownloadConcurrency.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                (view as? TextView)?.setTextColor(Color.WHITE)
+                if (suppressSpinnerCallbacks) return
+                val v = concValues.getOrElse(position) { 4 }
+                prefs.edit().putInt("download_concurrency", v).apply()
+                showToast("Unduhan paralel: ${v}x")
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        // Launcher language spinner
+        val langValues = listOf("id", "en")
+        val langLabels = listOf("Bahasa Indonesia", "English")
+        binding.dashContent.spinnerLauncherLang.adapter = makeDarkSpinnerAdapter(langLabels)
+        binding.dashContent.spinnerLauncherLang.setSelection(if (currentLanguage == "en") 1 else 0)
+        binding.dashContent.spinnerLauncherLang.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                (view as? TextView)?.setTextColor(Color.WHITE)
+                if (suppressSpinnerCallbacks) return
+                val next = langValues.getOrElse(position) { "id" }
+                if (next != currentLanguage) applyLanguageSetting(next)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        // Animation speed spinners (Launcher & Display synced)
+        val animKeys = listOf("fast", "normal", "calm", "off")
+        val animLabels = listOf("Cepat", "Normal", "Halus", "Mati")
+        val animIdx = animKeys.indexOf(animSpeedValue).coerceAtLeast(1)
+        binding.dashContent.spinnerLauncherAnim.adapter = makeDarkSpinnerAdapter(animLabels)
+        binding.dashContent.spinnerLauncherAnim.setSelection(animIdx)
+        binding.dashContent.spinnerDisplayAnim.adapter = makeDarkSpinnerAdapter(animLabels)
+        binding.dashContent.spinnerDisplayAnim.setSelection(animIdx)
+        val animListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                (view as? TextView)?.setTextColor(Color.WHITE)
+                if (suppressSpinnerCallbacks) return
+                val next = animKeys.getOrElse(position) { "normal" }
+                if (next != animSpeedValue) {
+                    animSpeedValue = next
+                    prefs.edit().putString("ui_anim_speed", next).apply()
+                    suppressSpinnerCallbacks = true
+                    binding.dashContent.spinnerLauncherAnim.setSelection(position)
+                    binding.dashContent.spinnerDisplayAnim.setSelection(position)
+                    suppressSpinnerCallbacks = false
+                    showToast("Kecepatan animasi: ${animLabels.getOrElse(position) { "Normal" }}")
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        binding.dashContent.spinnerLauncherAnim.onItemSelectedListener = animListener
+        binding.dashContent.spinnerDisplayAnim.onItemSelectedListener = animListener
 
         binding.dashContent.spinnerRenderer.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -1350,7 +1489,9 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     JavaCoreEngine.updateConfig(JSONObject().put("defaultRendererId", selectedId).toString())
                 }
-                showToast("Renderer diubah ke $selectedId")
+                val selectedLabel = parent?.getItemAtPosition(position)?.toString().orEmpty().ifBlank { selectedId }
+                binding.dashContent.tvSelectedRendererHint.text = "Dipilih: $selectedLabel"
+                showToast("Renderer diubah ke $selectedLabel")
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -1361,7 +1502,7 @@ class MainActivity : AppCompatActivity() {
                 val abi = JavaCoreEngine.targetAbi()
                 val maxRamMb = if (abi == "armeabi-v7a") 1536 else 8192
                 currentRamMb = (256 + progress * 128).coerceIn(256, maxRamMb)
-                binding.dashContent.tvRamValue.text = "$currentRamMb MB / $maxRamMb MB ($abi)"
+                syncRamLabels(abi, maxRamMb)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -1372,6 +1513,30 @@ class MainActivity : AppCompatActivity() {
                     JavaCoreEngine.updateConfig(JSONObject().put("maxMemoryMb", currentRamMb).toString())
                 }
                 showToast("Alokasi RAM disimpan: $currentRamMb MB")
+            }
+        })
+
+        // Blur sliders (Launcher 0-25, Display 6-36)
+        binding.dashContent.seekLauncherBlur.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                blurPxValue = progress.coerceIn(0, 25)
+                syncBlurUi(blurPxValue)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                prefs.edit().putInt("ui_blur_px", blurPxValue).apply()
+            }
+        })
+        binding.dashContent.seekDisplayBlur.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                blurPxValue = (6 + progress).coerceIn(6, 36)
+                syncBlurUi(blurPxValue)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                prefs.edit().putInt("ui_blur_px", blurPxValue).apply()
             }
         })
     }
@@ -1425,9 +1590,16 @@ class MainActivity : AppCompatActivity() {
             refreshDrawerTasks()
             setAccSubView(AccSubView.TASK)
         }
-        binding.accDrawer.btnAccManageOfficial.setOnClickListener {
-            selectDashTab(DashTab.ACCOUNTS)
-            refreshAccountsUI()
+        binding.accDrawer.btnAccOpenFiles.setOnClickListener {
+            openMinecraftFileManagerDialog()
+        }
+        binding.accDrawer.btnAccOpenMultiplayer.setOnClickListener {
+            openMultiplayerInfoDialog()
+        }
+        binding.accDrawer.btnAccOpenVersions.setOnClickListener {
+            populateVersionPicker()
+            if (mojangReleases.isEmpty()) loadMojangReleasesInBackground(activeVersionFilter)
+            setStageState(StageState.VER)
         }
         binding.accDrawer.btnAccImportSkin.setOnClickListener {
             pickSkinLauncher.launch(arrayOf("image/png"))
@@ -1535,9 +1707,17 @@ class MainActivity : AppCompatActivity() {
             viewModel.cancelActiveVersionDownload()
             showToast("Membatalkan unduhan…")
         }
+        binding.btnVerOpenLoaderModal.setOnClickListener {
+            val targetVer = selectedVersionId.ifBlank {
+                mojangReleases.firstOrNull()?.id ?: "1.21.4"
+            }
+            val relDate = mojangReleases.firstOrNull { it.id == targetVer }?.releaseTime.orEmpty()
+            openVersionLoaderModal(targetVer, activeVersionFilter, relDate)
+        }
         binding.btnVerOpenFullManager.setOnClickListener {
             openManager(ManagerMode.VERSIONS, DashTab.CONTENT)
         }
+        setupVersionLoaderModalListeners()
         binding.etVerSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -1571,32 +1751,178 @@ class MainActivity : AppCompatActivity() {
             setStageState(StageState.VER)
         }
 
-        // Game Options Tab (HTML .gopt rail + cards)
+        // Game Options Tab (matches Web Preview 7-item .gopt rail + dedicated sections)
+        val resPresets = listOf(1280 to 720, 1600 to 900, 1920 to 1080, 2400 to 1080)
         binding.dashContent.goptRailRenderer.setOnClickListener { selectGameOptSection("renderer") }
         binding.dashContent.goptRailGame.setOnClickListener { selectGameOptSection("game") }
+        binding.dashContent.goptRailControls.setOnClickListener { selectGameOptSection("controls") }
+        binding.dashContent.goptRailGamepad.setOnClickListener { selectGameOptSection("gamepad") }
+        binding.dashContent.goptRailLauncher.setOnClickListener { selectGameOptSection("launcher") }
         binding.dashContent.goptRailJava.setOnClickListener { selectGameOptSection("java") }
-        binding.dashContent.goptRailControls.setOnClickListener { selectDashTab(DashTab.DISPLAY) }
-        binding.dashContent.goptRailAll.setOnClickListener { selectGameOptSection("all") }
+        binding.dashContent.goptRailAll.setOnClickListener { selectGameOptSection("about") }
         binding.dashContent.btnGoptNoteClose.setOnClickListener {
             binding.dashContent.goptNoteBanner.visibility = View.GONE
+        }
+        binding.dashContent.btnResPrev.setOnClickListener {
+            val cur = resPresets.indexOfFirst { it.first == currentResolutionW && it.second == currentResolutionH }.takeIf { it >= 0 } ?: 0
+            val next = resPresets[(cur - 1 + resPresets.size) % resPresets.size]
+            setResolution(next.first, next.second)
+        }
+        binding.dashContent.btnResNext.setOnClickListener {
+            val cur = resPresets.indexOfFirst { it.first == currentResolutionW && it.second == currentResolutionH }.takeIf { it >= 0 } ?: 0
+            val next = resPresets[(cur + 1) % resPresets.size]
+            setResolution(next.first, next.second)
         }
         binding.dashContent.btnRes720.setOnClickListener { setResolution(1280, 720) }
         binding.dashContent.btnRes900.setOnClickListener { setResolution(1600, 900) }
         binding.dashContent.btnRes1080.setOnClickListener { setResolution(1920, 1080) }
         binding.dashContent.btnRes2400.setOnClickListener { setResolution(2400, 1080) }
+        binding.dashContent.cbHideLauncherOnPlay.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("hide_launcher_on_play", isChecked).apply()
+            showToast(if (isChecked) "Launcher disembunyikan saat bermain" else "Launcher tetap tampil")
+        }
+        binding.dashContent.cbKeepJvmAlive.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("keep_jvm_alive", isChecked).apply()
+            showToast(if (isChecked) "Proses JVM dipertahankan" else "Proses JVM ditutup saat keluar")
+        }
+        binding.dashContent.cbAllowJava25.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("allow_experimental_java25", isChecked).apply()
+            showToast(if (isChecked) "Java 25 eksperimental diaktifkan" else "Java 25 eksperimental dimatikan")
+        }
+        binding.dashContent.btnRamPrev.setOnClickListener { stepRamMb(-128) }
+        binding.dashContent.btnRamNext.setOnClickListener { stepRamMb(128) }
+        binding.dashContent.btnOpenFullSettings.setOnClickListener { openWorkbench("Pengaturan Lengkap & Diagnostics") }
         binding.dashContent.btnOptTestJvm.setOnClickListener {
             viewModel.testSelectedRuntimeJvm()
             openWorkbench("Live JVM Boot Test")
         }
+        binding.dashContent.btnPadModeGame.setOnClickListener {
+            padMode = "game"
+            populateGamepadMappings()
+        }
+        binding.dashContent.btnPadModeMenu.setOnClickListener {
+            padMode = "menu"
+            populateGamepadMappings()
+        }
+        binding.dashContent.btnLauncherExportCfg.setOnClickListener { openExportSettingsDialog() }
+        binding.dashContent.btnLauncherImportCfg.setOnClickListener { openImportSettingsDialog() }
+        binding.dashContent.btnBlurPrev.setOnClickListener {
+            blurPxValue = (blurPxValue - 1).coerceIn(0, 25)
+            prefs.edit().putInt("ui_blur_px", blurPxValue).apply()
+            syncBlurUi(blurPxValue)
+        }
+        binding.dashContent.btnBlurNext.setOnClickListener {
+            blurPxValue = (blurPxValue + 1).coerceIn(0, 25)
+            prefs.edit().putInt("ui_blur_px", blurPxValue).apply()
+            syncBlurUi(blurPxValue)
+        }
+        binding.dashContent.cbLauncherTouchOverlay.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(KEY_TOUCH_OVERLAY, isChecked).apply()
+            if (binding.dashContent.cbTouchOverlay.isChecked != isChecked) {
+                binding.dashContent.cbTouchOverlay.isChecked = isChecked
+            }
+            showToast(if (isChecked) "Overlay sentuh aktif saat bermain" else "Overlay sentuh disembunyikan default")
+        }
+        binding.dashContent.cbLauncherWelcome.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(KEY_SHOW_WELCOME, isChecked).apply()
+            binding.welcomeOverlay.cbSkipWelcome.isChecked = !isChecked
+            if (binding.dashContent.cbShowWelcome.isChecked != isChecked) {
+                binding.dashContent.cbShowWelcome.isChecked = isChecked
+            }
+        }
+        binding.dashContent.btnLauncherLogs.setOnClickListener { openManager(ManagerMode.LOGS, DashTab.GAME_OPTIONS) }
+        binding.dashContent.btnLauncherConsole.setOnClickListener { openWorkbench("Launch Console & Preflight") }
+        binding.dashContent.btnLauncherSetup.setOnClickListener {
+            binding.setupOverlay.root.alpha = 0f
+            binding.setupOverlay.root.visibility = View.VISIBLE
+            binding.setupOverlay.root.animate().alpha(1f).setDuration(if (isReducedMotion()) 0L else 220L).start()
+            refreshRealSetup(forceRefresh = true)
+        }
+        binding.dashContent.btnJavaRefresh.setOnClickListener {
+            populateJavaRuntimeCards()
+            showToast("Daftar Java disegarkan")
+        }
+        binding.dashContent.btnJavaOpenEngine.setOnClickListener { openWorkbench("Java Native Core Engine") }
         binding.dashContent.btnOpenRuntimesDetail.setOnClickListener {
             openManager(ManagerMode.RUNTIMES, DashTab.GAME_OPTIONS)
         }
         binding.dashContent.btnOpenRenderersDetail.setOnClickListener {
             openManager(ManagerMode.RENDERERS, DashTab.GAME_OPTIONS)
         }
+        binding.dashContent.btnAboutDetail.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Nexora Launcher V3")
+                .setMessage("Package: com.nexora.launcher\nABI: ${JavaCoreEngine.targetAbi()}\nEngine: Java Native Core ${JavaCoreEngine.ENGINE_VERSION}\nBuild: Xora UI Parity")
+                .setPositiveButton("Tutup", null)
+                .show()
+        }
+        binding.dashContent.btnAboutArch.setOnClickListener { openWorkbench("Arsitektur Java Engine") }
+        binding.dashContent.btnAboutVerify.setOnClickListener {
+            binding.setupOverlay.root.alpha = 0f
+            binding.setupOverlay.root.visibility = View.VISIBLE
+            binding.setupOverlay.root.animate().alpha(1f).setDuration(if (isReducedMotion()) 0L else 220L).start()
+            refreshRealSetup(forceRefresh = true)
+        }
         selectGameOptSection("renderer")
 
-        // Accounts Tab
+        // Accounts Tab (2x2 Grid + Full Account Manager)
+        binding.dashContent.btnAkunQuickPlus.setOnClickListener { openAccountModalChoose() }
+        binding.dashContent.btnAkunAdd.setOnClickListener { openAccountModalChoose() }
+        binding.dashContent.btnAkunExport.setOnClickListener { openExportAccountsDialog() }
+        binding.dashContent.btnAkunImport.setOnClickListener { openImportAccountsDialog() }
+        binding.dashContent.btnAkunOpenManage.setOnClickListener {
+            binding.dashContent.akunGridView.visibility = View.GONE
+            binding.dashContent.akunManageView.visibility = View.VISIBLE
+            refreshAccountsUI()
+        }
+        binding.dashContent.btnAkunManageBack.setOnClickListener {
+            binding.dashContent.akunManageView.visibility = View.GONE
+            binding.dashContent.akunGridView.visibility = View.VISIBLE
+            refreshAccountsUI()
+        }
+        binding.dashContent.btnAkunDeleteActive.setOnClickListener {
+            lifecycleScope.launch {
+                val activeUuid = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = JavaCoreEngine.getActiveAccount()
+                        if (raw == "null") "" else JSONObject(raw).optString("uuid").orEmpty()
+                    }.getOrDefault("")
+                }
+                if (activeUuid.isBlank()) return@launch
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Hapus akun aktif?")
+                    .setMessage("Akun ini akan dihapus dari daftar tersimpan di perangkat.")
+                    .setPositiveButton("Ya, hapus") { _, _ ->
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { runCatching { JavaCoreEngine.removeAccount(activeUuid) } }
+                            showToast("Akun dihapus")
+                            refreshAccountsUI()
+                        }
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+        }
+        binding.dashContent.btnPrefSkinModel.setOnClickListener {
+            val next = if (prefs.getString("acc_pref_skin_model", "Klasik") == "Klasik") "Ramping" else "Klasik"
+            prefs.edit().putString("acc_pref_skin_model", next).apply()
+            syncAccountPrefButtons()
+        }
+        binding.dashContent.btnPrefCape.setOnClickListener {
+            val next = if (prefs.getString("acc_pref_cape", "Mati") == "Mati") "Aktif" else "Mati"
+            prefs.edit().putString("acc_pref_cape", next).apply()
+            syncAccountPrefButtons()
+        }
+        binding.dashContent.btnPrefRememberLogin.setOnClickListener {
+            val next = if (prefs.getString("acc_pref_remember", "Aktif") == "Aktif") "Mati" else "Aktif"
+            prefs.edit().putString("acc_pref_remember", next).apply()
+            syncAccountPrefButtons()
+        }
+        binding.dashContent.btnPrefLocalStats.setOnClickListener {
+            val next = if (prefs.getString("acc_pref_stats", "Aktif") == "Aktif") "Mati" else "Aktif"
+            prefs.edit().putString("acc_pref_stats", next).apply()
+            syncAccountPrefButtons()
+        }
         binding.dashContent.btnLoginMicrosoft.setOnClickListener {
             viewModel.startMicrosoftLogin(clientId = "")
             showToast("Memulai Microsoft OAuth2 Device Code...")
@@ -1623,7 +1949,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Content Tab — real interactive managers
+        // Content Tab — real interactive managers + hub import button
+        binding.dashContent.btnHubImportLocal.setOnClickListener {
+            pendingSafTarget = ContentTarget.MOD
+            openDocumentLauncher.launch(arrayOf("application/java-archive", "application/zip", "application/octet-stream", "*/*"))
+        }
         binding.dashContent.cardMods.setOnClickListener {
             openManager(ManagerMode.MODS, DashTab.CONTENT)
         }
@@ -1643,7 +1973,8 @@ class MainActivity : AppCompatActivity() {
             openManager(ManagerMode.VERSIONS, DashTab.CONTENT)
         }
 
-        // Interactive Manager Controls
+        // Interactive Manager Controls (Classic Shell + 3-Column Modrinth Browse Shell)
+        setupBrowseShellListeners()
         binding.dashContent.btnMgrBack.setOnClickListener {
             selectDashTab(previousTabBeforeManager)
         }
@@ -1679,11 +2010,19 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.cbShowWelcome.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean(KEY_SHOW_WELCOME, isChecked).apply()
             binding.welcomeOverlay.cbSkipWelcome.isChecked = !isChecked
+            if (binding.dashContent.cbLauncherWelcome.isChecked != isChecked) {
+                binding.dashContent.cbLauncherWelcome.isChecked = isChecked
+            }
         }
         binding.dashContent.cbTouchOverlay.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean(KEY_TOUCH_OVERLAY, isChecked).apply()
+            if (binding.dashContent.cbLauncherTouchOverlay.isChecked != isChecked) {
+                binding.dashContent.cbLauncherTouchOverlay.isChecked = isChecked
+            }
             showToast(if (isChecked) "Overlay sentuh aktif saat bermain" else "Overlay sentuh disembunyikan default")
         }
+        binding.dashContent.btnLangId.setOnClickListener { applyLanguageSetting("id") }
+        binding.dashContent.btnLangEn.setOnClickListener { applyLanguageSetting("en") }
         binding.dashContent.btnOpenLogs.setOnClickListener {
             openManager(ManagerMode.LOGS, DashTab.DISPLAY)
         }
@@ -1708,13 +2047,7 @@ class MainActivity : AppCompatActivity() {
             showToast("Argumen JVM disimpan")
         }
         binding.dashContent.btnToggleLanguage.setOnClickListener {
-            currentLanguage = if (currentLanguage == "id") "en" else "id"
-            prefs.edit().putString(KEY_LANGUAGE, currentLanguage).apply()
-            binding.dashContent.btnToggleLanguage.text = if (currentLanguage == "en") "English" else "Indonesia"
-            runCatching {
-                JavaCoreEngine.updateConfig(JSONObject().put("language", currentLanguage).toString())
-            }
-            showToast(if (currentLanguage == "en") "Language set to English" else "Bahasa diatur ke Indonesia")
+            applyLanguageSetting(if (currentLanguage == "id") "en" else "id")
         }
         binding.dashContent.btnClearCache.setOnClickListener {
             lifecycleScope.launch {
@@ -1806,6 +2139,121 @@ class MainActivity : AppCompatActivity() {
         animateAccDrawerItems()
     }
 
+    private fun openMinecraftFileManagerDialog() {
+        if (isFinishing || isDestroyed) return
+        lifecycleScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                val gameDir = File(app.storageManager.baseDir, ".minecraft").apply { mkdirs() }
+                val folders = listOf(
+                    "mods" to "Mods (.jar)",
+                    "resourcepacks" to "Resource Packs (.zip)",
+                    "shaderpacks" to "Shaders (.zip)",
+                    "modpacks" to "Modpacks",
+                    "versions" to "Versi Minecraft",
+                    "saves" to "Dunia (Saves)",
+                    "logs" to "Logs",
+                    "screenshots" to "Screenshots"
+                )
+                folders.joinToString("\n") { (dirName, label) ->
+                    val f = File(gameDir, dirName)
+                    val files = f.listFiles()?.toList().orEmpty()
+                    val count = files.size
+                    val bytes = files.sumOf { item ->
+                        if (item.isFile) item.length()
+                        else item.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    }
+                    if (count == 0) "• $label: kosong"
+                    else "• $label: $count item (${formatBytesCompact(bytes)})"
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val dp = resources.displayMetrics.density
+            val dialogScroll = android.widget.ScrollView(this@MainActivity).apply {
+                isFillViewport = true
+            }
+            val dialogView = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((20f * dp).toInt(), (10f * dp).toInt(), (20f * dp).toInt(), (6f * dp).toInt())
+            }
+            dialogScroll.addView(dialogView)
+            dialogView.addView(TextView(this@MainActivity).apply {
+                text = summary
+                setTextColor(Color.parseColor("#E5E7EB"))
+                textSize = 13f
+                setLineSpacing(4f * dp, 1f)
+            })
+            val dialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle("File Manager (.minecraft)")
+                .setView(dialogScroll)
+                .setNegativeButton("Tutup", null)
+                .create()
+
+            val actions = listOf(
+                "Kelola Mod" to { openManager(ManagerMode.MODS, DashTab.CONTENT) },
+                "Kelola Resource Pack" to { openManager(ManagerMode.RESOURCE_PACKS, DashTab.CONTENT) },
+                "Kelola Shader" to { openManager(ManagerMode.SHADERS, DashTab.CONTENT) },
+                "Lihat Log Launcher" to { openManager(ManagerMode.LOGS, DashTab.DISPLAY) }
+            )
+            actions.forEachIndexed { idx, (label, onClick) ->
+                dialogView.addView(androidx.appcompat.widget.AppCompatButton(this@MainActivity).apply {
+                    text = label
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    backgroundTintList = null
+                    stateListAnimator = null
+                    setBackgroundResource(R.drawable.bg_xora_acc_menu_btn)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        (42f * dp).toInt()
+                    ).apply {
+                        topMargin = if (idx == 0) (14f * dp).toInt() else (8f * dp).toInt()
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onClick()
+                    }
+                })
+            }
+            dialog.show()
+        }
+    }
+
+    private fun openMultiplayerInfoDialog() {
+        if (isFinishing || isDestroyed) return
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                val activeRaw = runCatching { JavaCoreEngine.getActiveAccount() }.getOrDefault("")
+                val obj = runCatching { JSONObject(activeRaw) }.getOrNull()
+                val username = obj?.optString("username").orEmpty()
+                val type = obj?.optString("accountType").orEmpty()
+                when {
+                    username.isBlank() ->
+                        "Belum ada akun aktif.\n\n" +
+                            "Buat atau pilih akun terlebih dahulu untuk bermain multiplayer. " +
+                            "Server online-mode memerlukan akun Microsoft resmi; LAN atau server offline-mode bisa digunakan dengan profil Offline."
+                    type.equals("MICROSOFT", ignoreCase = true) ->
+                        "Akun aktif: $username (Microsoft Resmi)\n\n" +
+                            "Kamu dapat bergabung ke server online-mode, Realms yang didukung, dan LAN langsung dari menu Multiplayer di dalam Minecraft."
+                    else ->
+                        "Akun aktif: $username (Offline / Lokal)\n\n" +
+                            "Kamu dapat bermain LAN atau server offline-mode langsung dari menu Multiplayer di dalam Minecraft. " +
+                            "Server online-mode memerlukan login akun Microsoft resmi."
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Multiplayer")
+                .setMessage(message)
+                .setPositiveButton("Kelola Akun") { _, _ ->
+                    selectDashTab(DashTab.ACCOUNTS)
+                    refreshAccountsUI()
+                }
+                .setNegativeButton("Tutup", null)
+                .show()
+        }
+    }
+
     private fun refreshDrawerTasks() {
         val dp = resources.displayMetrics.density
         val container = binding.accDrawer.accTasksContainer
@@ -1815,6 +2263,10 @@ class MainActivity : AppCompatActivity() {
         val queue = runCatching {
             JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue") ?: JSONArray()
         }.getOrElse { JSONArray() }
+
+        val taskCount = (if (hasLiveDlRow) 1 else 0) + queue.length()
+        binding.accDrawer.tvAccTaskCountBadge.visibility = if (taskCount > 0) View.VISIBLE else View.GONE
+        binding.accDrawer.tvAccTaskCountBadge.text = taskCount.toString()
 
         if (!hasLiveDlRow && queue.length() == 0) {
             container.addView(TextView(this).apply {
@@ -2008,30 +2460,651 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectGameOptSection(section: String) {
         activeGoptTab = section
-        val showAll = section == "all"
-        binding.dashContent.goptSecRenderer.visibility = if (showAll || section == "renderer") View.VISIBLE else View.GONE
-        binding.dashContent.goptSecGame.visibility = if (showAll || section == "game") View.VISIBLE else View.GONE
-        binding.dashContent.goptSecJava.visibility = if (showAll || section == "java") View.VISIBLE else View.GONE
+        binding.dashContent.goptNoteBanner.visibility = View.GONE
+        binding.dashContent.goptHeaderRow.visibility = View.GONE
+        binding.dashContent.goptSecRenderer.visibility = if (section == "renderer") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecGame.visibility = if (section == "game") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecControls.visibility = if (section == "controls") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecGamepad.visibility = if (section == "gamepad") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecLauncher.visibility = if (section == "launcher") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecJava.visibility = if (section == "java") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecAbout.visibility = if (section == "about") View.VISIBLE else View.GONE
 
         val rails = listOf(
             binding.dashContent.goptRailRenderer to "renderer",
             binding.dashContent.goptRailGame to "game",
+            binding.dashContent.goptRailControls to "controls",
+            binding.dashContent.goptRailGamepad to "gamepad",
+            binding.dashContent.goptRailLauncher to "launcher",
             binding.dashContent.goptRailJava to "java",
-            binding.dashContent.goptRailAll to "all"
+            binding.dashContent.goptRailAll to "about"
         )
         rails.forEach { (view, key) ->
             view.setBackgroundResource(if (key == section) R.drawable.bg_xora_rail_btn_active else android.R.color.transparent)
         }
-        binding.dashContent.goptRailControls.setBackgroundResource(android.R.color.transparent)
-
-        val (title, sub) = when (section) {
-            "game" -> "Game & Memori" to "Alokasi RAM JVM dan argumen tambahan."
-            "java" -> "Java Runtime" to "Pilih slot OpenJDK terisolasi untuk Minecraft."
-            "all" -> "Semua Pengaturan" to "Ringkasan lengkap perender, RAM, dan Java Runtime."
-            else -> "Perender & Tampilan" to "Backend grafis, resolusi landscape, dan layar penuh."
+        if (section == "java") populateJavaRuntimeCards()
+        if (section == "gamepad") populateGamepadMappings()
+        if (section == "controls" && !kontrolInitialized) {
+            kontrolInitialized = true
+            populateKontrolSettings()
         }
-        binding.dashContent.tvGoptSectionTitle.text = title
-        binding.dashContent.tvGoptSectionSub.text = sub
+    }
+
+    private fun makeDarkSpinnerAdapter(labels: List<String>): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val v = super.getView(position, convertView, parent)
+                (v as? TextView)?.apply {
+                    setTextColor(Color.WHITE)
+                    textSize = 11.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                return v
+            }
+            override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val v = super.getDropDownView(position, convertView, parent)
+                (v as? TextView)?.setTextColor(Color.WHITE)
+                v.setBackgroundColor(Color.parseColor("#18151C"))
+                return v
+            }
+        }.apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+    }
+
+    private fun syncRuntimeHintLabel(runtimeId: String) {
+        val label = when (runtimeId) {
+            "internal-8" -> "Internal-8"
+            "internal-17" -> "Internal-17"
+            "internal-25" -> "Internal-25"
+            else -> "Internal-21"
+        }
+        binding.dashContent.tvSelectedRuntimeHint.text = "Dipilih: $label"
+    }
+
+    private fun syncRamLabels(abi: String, maxRamMb: Int) {
+        binding.dashContent.tvRamValue.text = "Dialokasikan $currentRamMb / $maxRamMb MB ($abi)"
+        binding.dashContent.tvRamStepLabel.text = "$currentRamMb MB"
+    }
+
+    private fun stepRamMb(delta: Int) {
+        val abi = JavaCoreEngine.targetAbi()
+        val maxRamMb = if (abi == "armeabi-v7a") 1536 else 8192
+        currentRamMb = (currentRamMb + delta).coerceIn(256, maxRamMb)
+        val progress = ((currentRamMb - 256) / 128).coerceIn(0, binding.dashContent.seekRamMb.max)
+        binding.dashContent.seekRamMb.progress = progress
+        syncRamLabels(abi, maxRamMb)
+        prefs.edit().putInt(KEY_RAM_MB, currentRamMb).apply()
+        runCatching {
+            JavaCoreEngine.updateConfig(JSONObject().put("maxMemoryMb", currentRamMb).toString())
+        }
+    }
+
+    private fun syncLanguageButtonsUi() {
+        val isEn = currentLanguage == "en"
+        binding.dashContent.btnToggleLanguage.text = if (isEn) "English" else "Indonesia"
+        binding.dashContent.btnLangId.setBackgroundResource(if (!isEn) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+        binding.dashContent.btnLangEn.setBackgroundResource(if (isEn) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+        val prev = suppressSpinnerCallbacks
+        suppressSpinnerCallbacks = true
+        binding.dashContent.spinnerLauncherLang.setSelection(if (isEn) 1 else 0)
+        suppressSpinnerCallbacks = prev
+    }
+
+    private fun applyLanguageSetting(lang: String) {
+        currentLanguage = if (lang == "en") "en" else "id"
+        prefs.edit().putString(KEY_LANGUAGE, currentLanguage).apply()
+        syncLanguageButtonsUi()
+        runCatching {
+            JavaCoreEngine.updateConfig(JSONObject().put("language", currentLanguage).toString())
+        }
+        showToast(if (currentLanguage == "en") "Language set to English" else "Bahasa diatur ke Indonesia")
+    }
+
+    private fun syncBlurUi(px: Int) {
+        val clamped = px.coerceIn(0, 36)
+        binding.dashContent.tvLauncherBlurValue.text = "${clamped.coerceAtMost(25)} px"
+        binding.dashContent.tvDisplayBlurValue.text = "${clamped}px"
+        binding.dashContent.seekLauncherBlur.progress = clamped.coerceIn(0, 25)
+        binding.dashContent.seekDisplayBlur.progress = (clamped - 6).coerceIn(0, 30)
+    }
+
+    private fun syncAccountPrefButtons() {
+        binding.dashContent.btnPrefSkinModel.text = prefs.getString("acc_pref_skin_model", "Klasik") ?: "Klasik"
+        binding.dashContent.btnPrefCape.text = prefs.getString("acc_pref_cape", "Mati") ?: "Mati"
+        binding.dashContent.btnPrefRememberLogin.text = prefs.getString("acc_pref_remember", "Aktif") ?: "Aktif"
+        binding.dashContent.btnPrefLocalStats.text = prefs.getString("acc_pref_stats", "Aktif") ?: "Aktif"
+    }
+
+    private fun populateAccentSwatches() {
+        val accents = listOf(
+            "Oranye" to "#E85D00",
+            "Amber" to "#FFB000",
+            "Merah" to "#DC2626",
+            "Biru" to "#2563EB",
+            "Hijau" to "#10B981",
+            "Ungu" to "#8B5CF6"
+        )
+        val dp = resources.displayMetrics.density
+        // Launcher radio pills
+        val lRow = binding.dashContent.launcherAccentRow
+        lRow.removeAllViews()
+        accents.forEach { (label, hex) ->
+            val selected = accentColorHex.equals(hex, ignoreCase = true)
+            val pill = TextView(this).apply {
+                text = "● $label"
+                setTextColor(if (selected) Color.WHITE else Color.parseColor("#E0FFFFFF"))
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((12f * dp).toInt(), (7f * dp).toInt(), (12f * dp).toInt(), (7f * dp).toInt())
+                setBackgroundResource(if (selected) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (6f * dp).toInt() }
+                setOnClickListener {
+                    accentColorHex = hex
+                    prefs.edit().putString("ui_accent_color", hex).apply()
+                    populateAccentSwatches()
+                    showToast("Tema $label dipilih")
+                }
+            }
+            lRow.addView(pill)
+        }
+        // Display circular swatches
+        val dRow = binding.dashContent.displayAccentRow
+        dRow.removeAllViews()
+        accents.forEach { (label, hex) ->
+            val selected = accentColorHex.equals(hex, ignoreCase = true)
+            val size = (if (selected) 30f else 26f) * dp
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hex))
+                    setStroke(((if (selected) 2.5f else 1f) * dp).toInt(), if (selected) Color.WHITE else Color.parseColor("#55FFFFFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(size.toInt(), size.toInt()).apply {
+                    marginEnd = (8f * dp).toInt()
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                contentDescription = label
+                setOnClickListener {
+                    accentColorHex = hex
+                    prefs.edit().putString("ui_accent_color", hex).apply()
+                    populateAccentSwatches()
+                    showToast("Warna aksen: $label")
+                }
+            }
+            dRow.addView(dot)
+        }
+    }
+
+    private fun populateBannerChoices() {
+        val banners = listOf(
+            Triple("default", "Sunset Block", "#5B2A14"),
+            Triple("nether", "Nether Glow", "#4A1818"),
+            Triple("night", "Midnight Sky", "#162447"),
+            Triple("emerald", "Emerald Vale", "#123C2F")
+        )
+        val dp = resources.displayMetrics.density
+        val row = binding.dashContent.displayBannerRow
+        row.removeAllViews()
+        banners.forEach { (id, label, colorHex) ->
+            val active = bannerIdValue == id
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = 12f * dp
+                    setColor(Color.parseColor(colorHex))
+                    setStroke(((if (active) 2f else 1f) * dp).toInt(), if (active) Color.parseColor("#FFB000") else Color.parseColor("#33FFFFFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams((132f * dp).toInt(), (66f * dp).toInt()).apply {
+                    marginEnd = (8f * dp).toInt()
+                }
+                gravity = Gravity.BOTTOM
+                setPadding((10f * dp).toInt(), (8f * dp).toInt(), (10f * dp).toInt(), (8f * dp).toInt())
+                setOnClickListener {
+                    bannerIdValue = id
+                    prefs.edit().putString("ui_banner_id", id).apply()
+                    populateBannerChoices()
+                    showToast("Latar diganti ke $label")
+                }
+            }
+            card.addView(TextView(this).apply {
+                text = if (active) "✓ $label" else label
+                setTextColor(Color.WHITE)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            row.addView(card)
+        }
+    }
+
+    private fun populateJavaRuntimeCards() {
+        val container = binding.dashContent.goptJavaRuntimeList
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val activeRt = prefs.getString(KEY_RUNTIME_ID, "internal-21") ?: "internal-21"
+        class RtInfo(val id: String, val name: String, val ver: String, val major: String, val range: String, val arch: String)
+        val items = listOf(
+            RtInfo("internal-25", "Internal-25", "25.x (Eksperimental)", "25", "Snapshot terbaru", "arm64-v8a"),
+            RtInfo("internal-21", "Internal-21", "21.x LTS", "21", "MC 1.20.5–1.21.4", "arm64-v8a"),
+            RtInfo("internal-17", "Internal-17", "17.x LTS", "17", "MC 1.17–1.20.4", "arm64-v8a"),
+            RtInfo("internal-8", "Internal-8", "1.8.0", "8", "MC ≤ 1.16.5", "arm64 / arm32")
+        )
+        items.forEach { rt ->
+            val id = rt.id
+            val name = rt.name
+            val ver = rt.ver
+            val major = rt.major
+            val range = rt.range
+            val arch = rt.arch
+            val isActive = id == activeRt
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(if (isActive) R.drawable.bg_xora_note else R.drawable.bg_mc_inner_card)
+                setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (10f * dp).toInt()
+                }
+            }
+            info.addView(TextView(this).apply {
+                text = name
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            info.addView(TextView(this).apply {
+                text = "${if (isActive) "Aktif" else "Bawaan"} · Versi: $ver · Kode: $major · $range · $arch"
+                setTextColor(Color.parseColor("#C4FFFFFF"))
+                textSize = 10.5f
+            })
+            val btn = androidx.appcompat.widget.AppCompatButton(this).apply {
+                text = if (isActive) "Dipakai" else "Pilih"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setBackgroundResource(if (isActive) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+                setPadding((14f * dp).toInt(), 0, (14f * dp).toInt(), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (32f * dp).toInt()
+                )
+                setOnClickListener {
+                    viewModel.selectRuntime(id)
+                    prefs.edit().putString(KEY_RUNTIME_ID, id).apply()
+                    syncRuntimeHintLabel(id)
+                    val prev = suppressSpinnerCallbacks
+                    suppressSpinnerCallbacks = true
+                    binding.dashContent.spinnerRuntime.setSelection(runtimeIds.indexOf(id).coerceAtLeast(0))
+                    suppressSpinnerCallbacks = prev
+                    runCatching { JavaCoreEngine.updateConfig(JSONObject().put("defaultRuntimeId", id).toString()) }
+                    populateJavaRuntimeCards()
+                    showToast("Runtime $name dipilih")
+                }
+            }
+            card.addView(info)
+            card.addView(btn)
+            container.addView(card)
+        }
+    }
+
+    private fun populateGamepadMappings() {
+        val isGame = padMode == "game"
+        binding.dashContent.btnPadModeGame.text = if (isGame) "✓ Dalam game" else "Dalam game"
+        binding.dashContent.btnPadModeMenu.text = if (!isGame) "✓ Dalam menu" else "Dalam menu"
+        binding.dashContent.btnPadModeGame.setBackgroundResource(if (isGame) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+        binding.dashContent.btnPadModeMenu.setBackgroundResource(if (!isGame) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
+
+        val keys = listOf("A", "B", "X", "Y", "Menu", "View", "LB", "RB", "LT", "RT", "Atas", "Kiri", "Bawah", "Kanan", "L3", "R3")
+        val defaultGame = listOf("Space", "Left Shift", "F1", "E", "Esc", "Tombol tengah mouse", "Scroll atas", "Scroll bawah", "Klik kanan mouse", "Klik kiri mouse", "F5", "F", "Q", "T", "Left Control", "")
+        val defaultMenu = listOf("Klik kiri mouse", "Esc", "", "", "Esc", "", "", "", "", "", "", "", "", "", "", "")
+        val defaults = if (isGame) defaultGame else defaultMenu
+        val options = arrayOf("(Kosong)", "Space", "Left Shift", "Left Control", "Left Alt", "Esc", "Tab", "Enter", "W", "A", "S", "D", "E", "F", "Q", "T", "F1", "F5", "Klik kiri mouse", "Klik kanan mouse", "Tombol tengah mouse", "Scroll atas", "Scroll bawah")
+        val prefKey = "nexora_gamepad_map_v1_${padMode}"
+        val savedJson = runCatching { JSONArray(prefs.getString(prefKey, "[]") ?: "[]") }.getOrElse { JSONArray() }
+        val currentMap = MutableList(keys.size) { i ->
+            if (i < savedJson.length()) savedJson.optString(i, defaults[i]) else defaults[i]
+        }
+
+        val container = binding.dashContent.goptGamepadList
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+        keys.forEachIndexed { idx, keyName ->
+            val bound = currentMap[idx]
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_mc_inner_card)
+                setPadding((12f * dp).toInt(), (9f * dp).toInt(), (10f * dp).toInt(), (9f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6f * dp).toInt() }
+            }
+            val badge = TextView(this).apply {
+                text = when (keyName) { "Menu" -> "☰"; "View" -> "❐"; else -> keyName }
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_xora_pad_badge)
+                minWidth = (42f * dp).toInt()
+                setPadding((8f * dp).toInt(), (6f * dp).toInt(), (8f * dp).toInt(), (6f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (10f * dp).toInt() }
+            }
+            val label = TextView(this).apply {
+                text = if (bound.isNotBlank()) "Tombol: $bound" else "Tidak ada tombol yang diatur"
+                setTextColor(if (bound.isNotBlank()) Color.WHITE else Color.parseColor("#B0FFFFFF"))
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnReset = TextView(this).apply {
+                text = "↺"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_xora_row_card)
+                layoutParams = LinearLayout.LayoutParams((32f * dp).toInt(), (32f * dp).toInt()).apply {
+                    marginEnd = (6f * dp).toInt()
+                }
+                setOnClickListener {
+                    currentMap[idx] = defaults[idx]
+                    prefs.edit().putString(prefKey, JSONArray(currentMap).toString()).apply()
+                    populateGamepadMappings()
+                    showToast("Tombol $keyName dikembalikan")
+                }
+            }
+            val btnEdit = TextView(this).apply {
+                text = "▸"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_xora_row_card)
+                layoutParams = LinearLayout.LayoutParams((32f * dp).toInt(), (32f * dp).toInt())
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Ubah tombol $keyName")
+                        .setItems(options) { _, which ->
+                            val picked = if (which == 0) "" else options[which]
+                            currentMap[idx] = picked
+                            prefs.edit().putString(prefKey, JSONArray(currentMap).toString()).apply()
+                            populateGamepadMappings()
+                            showToast("$keyName → ${if (picked.isBlank()) "Kosong" else picked}")
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                }
+            }
+            row.addView(badge)
+            row.addView(label)
+            row.addView(btnReset)
+            row.addView(btnEdit)
+            container.addView(row)
+        }
+    }
+
+    private fun populateKontrolSettings() {
+        val container = binding.dashContent.goptSecControls
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+
+        fun addSwitchRow(key: String, title: String, desc: String, defaultVal: Boolean) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_mc_inner_card)
+                setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (10f * dp).toInt()
+                }
+            }
+            textCol.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD })
+            if (desc.isNotBlank()) textCol.addView(TextView(this).apply { text = desc; setTextColor(Color.parseColor("#B8FFFFFF")); textSize = 10.5f })
+            val cb = CheckBox(this).apply {
+                background = null
+                setButtonDrawable(R.drawable.bg_xora_switch_selector)
+                isChecked = prefs.getBoolean("kontrol_$key", defaultVal)
+                minimumWidth = 0; minimumHeight = 0; minWidth = 0; minHeight = 0
+                setOnCheckedChangeListener { _, checked ->
+                    prefs.edit().putBoolean("kontrol_$key", checked).apply()
+                    if (key == "gesture_control" || key == "gyro_control") populateKontrolSettings()
+                }
+            }
+            row.addView(textCol); row.addView(cb); container.addView(row)
+        }
+
+        fun addSliderRow(key: String, title: String, desc: String, defaultVal: Int, minVal: Int, maxVal: Int, unit: String, enabled: Boolean = true) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                alpha = if (enabled) 1f else 0.45f
+                setBackgroundResource(R.drawable.bg_mc_inner_card)
+                setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
+            textCol.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD })
+            if (desc.isNotBlank()) textCol.addView(TextView(this).apply { text = desc; setTextColor(Color.parseColor("#B8FFFFFF")); textSize = 10.5f })
+            val curVal = prefs.getInt("kontrol_$key", defaultVal).coerceIn(minVal, maxVal)
+            val valLabel = TextView(this).apply { text = "$curVal$unit"; setTextColor(Color.parseColor("#FFD27A")); textSize = 11f; typeface = Typeface.MONOSPACE }
+            top.addView(textCol); top.addView(valLabel)
+            val seek = SeekBar(this).apply {
+                max = (maxVal - minVal).coerceAtLeast(1)
+                progress = curVal - minVal
+                isEnabled = enabled
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { valLabel.text = "${minVal + p}$unit" }
+                    override fun onStartTrackingTouch(s: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(s: SeekBar?) {
+                        prefs.edit().putInt("kontrol_$key", minVal + progress).apply()
+                    }
+                })
+            }
+            row.addView(top); row.addView(seek); container.addView(row)
+        }
+
+        fun addSelectRow(key: String, title: String, desc: String, options: List<String>, defaultVal: String, enabled: Boolean = true) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                alpha = if (enabled) 1f else 0.45f
+                setBackgroundResource(R.drawable.bg_mc_inner_card)
+                setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            val cur = prefs.getString("kontrol_$key", defaultVal) ?: defaultVal
+            val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (10f * dp).toInt() } }
+            textCol.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD })
+            if (desc.isNotBlank()) textCol.addView(TextView(this).apply { text = desc; setTextColor(Color.parseColor("#B8FFFFFF")); textSize = 10.5f })
+            val btn = androidx.appcompat.widget.AppCompatButton(this).apply {
+                text = cur; isAllCaps = false; isEnabled = enabled; setTextColor(Color.parseColor("#FFD27A")); textSize = 11.5f; typeface = Typeface.DEFAULT_BOLD
+                setBackgroundResource(R.drawable.bg_xora_btn_glass)
+                setPadding((12f * dp).toInt(), 0, (12f * dp).toInt(), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (32f * dp).toInt())
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(title)
+                        .setItems(options.toTypedArray()) { _, which ->
+                            prefs.edit().putString("kontrol_$key", options[which]).apply()
+                            populateKontrolSettings()
+                        }.show()
+                }
+            }
+            row.addView(textCol); row.addView(btn); container.addView(row)
+        }
+
+        val gestOn = prefs.getBoolean("kontrol_gesture_control", false)
+        val gyroOn = prefs.getBoolean("kontrol_gyro_control", false)
+
+        addSwitchRow("physical_mouse", "Mouse fisik", "Saat tersambung, kursor virtual mati dan kursor sistem yang dipakai", true)
+        addSelectRow("ime_shortcut", "Pintasan IME keyboard", "Ikat tombol untuk memanggil keyboard saat bermain", listOf("Belum terikat", "F6", "F7", "F8"), "Belum terikat")
+        addSliderRow("msize", "Ukuran mouse virtual", "", 24, 12, 40, " dp")
+        addSwitchRow("hide_virtual_mouse", "Sembunyikan mouse virtual", "Tidak memengaruhi mouse fisik atau kontrol geser", false)
+        addSwitchRow("touchpad_mode", "Mode touchpad", "Ketuk untuk klik kiri, tekan lama untuk menahan klik kiri", true)
+        addSelectRow("mouse_mode", "Mode kontrol mouse", "Geser layar atau ketuk langsung untuk memindahkan kursor", listOf("Kontrol geser", "Kontrol ketuk"), "Kontrol geser")
+        addSliderRow("vsens", "Sensitivitas mouse virtual", "Kecepatan kursor di mode normal", 101, 25, 300, "%")
+        addSliderRow("csens", "Sensitivitas mouse ditangkap", "Kecepatan gerak tampilan game", 100, 25, 300, "%")
+        addSliderRow("hold_ms", "Penundaan tekan lama", "Waktu untuk mengenali tekan lama di layar", 300, 100, 1000, " ms")
+        addSwitchRow("gesture_control", "Kontrol gestur", "Sentuh dan tekan lama seperti Bedrock Edition", false)
+        addSelectRow("touch_action", "Tindakan saat disentuh", "Dipicu saat menyentuh layar", listOf("Klik kanan", "Klik kiri"), "Klik kanan", gestOn)
+        addSelectRow("hold_action", "Tindakan saat tekan lama", "Dipicu saat menekan lama", listOf("Klik kiri", "Klik kanan"), "Klik kiri", gestOn)
+        addSliderRow("ghold_ms", "Penundaan gestur tekan lama", "Waktu untuk mengenali gestur tekan lama", 300, 100, 1000, " ms", gestOn)
+        addSwitchRow("gyro_control", "Kontrol giroskop", "Gerakkan kamera dengan memutar perangkat", false)
+        addSliderRow("gsens", "Sensitivitas giroskop", "", 100, 25, 300, "%", gyroOn)
+        addSliderRow("grate_ms", "Laju sampel giroskop", "Makin cepat makin real-time, lebih boros daya", 16, 5, 50, " ms", gyroOn)
+        addSwitchRow("gyro_smooth", "Haluskan gerakan giroskop", "Mengurangi getaran, menambah sedikit latensi", true)
+        addSliderRow("gwin", "Jendela penghalusan", "Makin besar makin halus, respons lebih lambat", 4, 1, 10, "", gyroOn)
+        addSwitchRow("invert_x", "Balikkan sumbu X", "Arah kiri dan kanan dibalik", false)
+        addSwitchRow("invert_y", "Balikkan sumbu Y", "Arah atas dan bawah dibalik", false)
+
+        // Bottom Layout Kontrol button
+        val editRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_mc_inner_card)
+            setPadding((14f * dp).toInt(), (12f * dp).toInt(), (14f * dp).toInt(), (12f * dp).toInt())
+        }
+        val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (10f * dp).toInt() } }
+        infoCol.addView(TextView(this).apply { text = "Layout kontrol"; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD })
+        infoCol.addView(TextView(this).apply { text = "Atur tata letak dan lapisan tombol kontrol di layar"; setTextColor(Color.parseColor("#B8FFFFFF")); textSize = 10.5f })
+        val editBtn = androidx.appcompat.widget.AppCompatButton(this).apply {
+            text = "Edit layout kontrol"; isAllCaps = false; setTextColor(Color.WHITE); textSize = 11.5f; typeface = Typeface.DEFAULT_BOLD
+            setBackgroundResource(R.drawable.bg_xora_btn_active)
+            setPadding((14f * dp).toInt(), 0, (14f * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (34f * dp).toInt())
+            setOnClickListener { selectDashTab(DashTab.DISPLAY) }
+        }
+        editRow.addView(infoCol); editRow.addView(editBtn); container.addView(editRow)
+    }
+
+    private fun openExportSettingsDialog() {
+        val json = JSONObject()
+            .put("defaultRuntimeId", prefs.getString(KEY_RUNTIME_ID, "internal-21"))
+            .put("defaultRendererId", prefs.getString(KEY_RENDERER_ID, "gl4es"))
+            .put("maxMemoryMb", currentRamMb)
+            .put("resolutionWidth", currentResolutionW)
+            .put("resolutionHeight", currentResolutionH)
+            .put("fullscreenOnLaunch", prefs.getBoolean(KEY_FULLSCREEN, true))
+            .put("showWelcomeOnStartup", prefs.getBoolean(KEY_SHOW_WELCOME, true))
+            .put("touchOverlayDefault", prefs.getBoolean(KEY_TOUCH_OVERLAY, true))
+            .put("language", currentLanguage)
+            .put("accentColor", accentColorHex)
+            .put("blurPx", blurPxValue)
+            .put("animSpeed", animSpeedValue)
+            .toString(2)
+        AlertDialog.Builder(this)
+            .setTitle("Ekspor Pengaturan (JSON)")
+            .setMessage(json)
+            .setPositiveButton("Salin") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Nexora Settings", json))
+                showToast("JSON pengaturan disalin")
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun openImportSettingsDialog() {
+        val input = EditText(this).apply { hint = "Tempel JSON pengaturan di sini…" }
+        AlertDialog.Builder(this)
+            .setTitle("Impor Pengaturan (JSON)")
+            .setView(input)
+            .setPositiveButton("Terapkan") { _, _ ->
+                val raw = input.text?.toString()?.trim().orEmpty()
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val ed = prefs.edit()
+                    if (obj.has("maxMemoryMb")) ed.putInt(KEY_RAM_MB, obj.getInt("maxMemoryMb"))
+                    if (obj.has("resolutionWidth")) ed.putInt(KEY_RES_W, obj.getInt("resolutionWidth"))
+                    if (obj.has("resolutionHeight")) ed.putInt(KEY_RES_H, obj.getInt("resolutionHeight"))
+                    if (obj.has("defaultRuntimeId")) ed.putString(KEY_RUNTIME_ID, obj.getString("defaultRuntimeId"))
+                    if (obj.has("defaultRendererId")) ed.putString(KEY_RENDERER_ID, obj.getString("defaultRendererId"))
+                    if (obj.has("language")) ed.putString(KEY_LANGUAGE, obj.getString("language"))
+                    if (obj.has("accentColor")) ed.putString("ui_accent_color", obj.getString("accentColor"))
+                    if (obj.has("blurPx")) ed.putInt("ui_blur_px", obj.getInt("blurPx"))
+                    if (obj.has("animSpeed")) ed.putString("ui_anim_speed", obj.getString("animSpeed"))
+                    ed.apply()
+                    loadLocalPreferences()
+                    showToast("Pengaturan berhasil diimpor")
+                }.onFailure { showToast("JSON tidak valid") }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun openExportAccountsDialog() {
+        lifecycleScope.launch {
+            val raw = withContext(Dispatchers.IO) { runCatching { JavaCoreEngine.listAllAccounts() }.getOrDefault("{}") }
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Export Akun (JSON)")
+                .setMessage(raw)
+                .setPositiveButton("Salin") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Nexora Accounts", raw))
+                    showToast("Daftar akun disalin")
+                }
+                .setNegativeButton("Tutup", null)
+                .show()
+        }
+    }
+
+    private fun openImportAccountsDialog() {
+        val input = EditText(this).apply { hint = "Tempel JSON daftar akun offline…" }
+        AlertDialog.Builder(this)
+            .setTitle("Import Akun Offline")
+            .setView(input)
+            .setPositiveButton("Impor") { _, _ ->
+                val raw = input.text?.toString()?.trim().orEmpty()
+                lifecycleScope.launch {
+                    val count = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(raw)
+                            val arr = obj.optJSONArray("offlineAccounts") ?: obj.optJSONArray("accounts") ?: JSONArray()
+                            var added = 0
+                            for (i in 0 until arr.length()) {
+                                val item = arr.optJSONObject(i) ?: continue
+                                val type = item.optString("accountType", "OFFLINE")
+                                if (!type.equals("OFFLINE", ignoreCase = true)) continue
+                                val u = item.optString("username").orEmpty()
+                                if (u.matches(Regex("^\\w{3,16}$"))) {
+                                    runCatching { JavaCoreEngine.addOfflineAccount(u); added++ }
+                                }
+                            }
+                            added
+                        }.getOrDefault(0)
+                    }
+                    refreshAccountsUI()
+                    showToast(if (count > 0) "$count akun offline diimpor" else "Tidak ada akun valid ditemukan")
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun updateMenuTabStyles() {
@@ -2057,7 +3130,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateResolutionStyles() {
-        binding.dashContent.tvResolutionLabel.text = "Resolusi Landscape (${currentResolutionW}×${currentResolutionH})"
+        binding.dashContent.tvResolutionLabel.text = "${currentResolutionW}×${currentResolutionH}"
         val map = listOf(
             Triple(binding.dashContent.btnRes720, 1280, 720),
             Triple(binding.dashContent.btnRes900, 1600, 900),
@@ -2066,7 +3139,7 @@ class MainActivity : AppCompatActivity() {
         )
         map.forEach { (btn, w, h) ->
             val active = currentResolutionW == w && currentResolutionH == h
-            btn.setBackgroundResource(if (active) R.drawable.bg_mc_menu_btn_active else R.drawable.bg_mc_menu_btn)
+            btn.setBackgroundResource(if (active) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass)
         }
     }
 
@@ -2174,12 +3247,13 @@ class MainActivity : AppCompatActivity() {
         playLp.height = if (isSetOrVer) playBtnCircle.toInt() else (capHHome - 12f * dp).toInt()
         binding.btnPlayCapsule.layoutParams = playLp
 
-        // Show/hide home tags & account chip
-        val showTags = isHome || isAcc
+        // Show/hide home tags & account chip (hide left Xora v1.0 while account drawer covers left edge)
+        val showLeftTag = isHome
+        val showRightTag = isHome || isAcc
         val showChip = isHome || isAcc
         val quickDur = if (animate && !isReducedMotion()) 240L else 0L
-        binding.tagXoraVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(quickDur).start()
-        binding.tagMcVersion.animate().alpha(if (showTags) 1f else 0f).setDuration(quickDur).start()
+        binding.tagXoraVersion.animate().alpha(if (showLeftTag) 1f else 0f).setDuration(quickDur).start()
+        binding.tagMcVersion.animate().alpha(if (showRightTag) 1f else 0f).setDuration(quickDur).start()
         binding.chipAccount.animate().alpha(if (showChip) 1f else 0f).setDuration(quickDur).start()
         binding.chipAccount.isClickable = showChip
 
@@ -2343,11 +3417,14 @@ class MainActivity : AppCompatActivity() {
             hasVersion -> "Java $selectedVersionId"
             else -> "Belum ada versi"
         }
+        val loaderLabel = if (matched && inst != null && inst.modLoader != "vanilla") {
+            " · ${LoaderCatalogClient.displayNameFor(inst.modLoader)}"
+        } else ""
         binding.tvCapsuleVersionSub.text = when {
-            hasVersion -> "Ukuran ± ${estimateSizeMb(selectedVersionId)} MB"
+            hasVersion -> "Ukuran ± ${estimateSizeMb(selectedVersionId)} MB$loaderLabel"
             else -> "Pilih & unduh versi Minecraft"
         }
-        binding.tagMcVersion.text = if (hasVersion) "Minecraft $selectedVersionId" else "Belum ada versi"
+        binding.tagMcVersion.text = if (hasVersion) "Minecraft $selectedVersionId$loaderLabel" else "Belum ada versi"
         binding.tvPlayBtnLabel.text = if (hasVersion) getString(R.string.mc_play) else "Pilih Versi"
         binding.tvPanelPlayLabel.text = when {
             isDownloadingThis -> "Mengunduh ${dl.progress}%"
@@ -2468,8 +3545,9 @@ class MainActivity : AppCompatActivity() {
 
         matchingInstances.forEach { inst ->
             val active = selectedInstance?.id == inst.id && selectedVersionId == inst.versionId
+            val loaderBadge = LoaderCatalogClient.displayNameFor(inst.modLoader)
             binding.verInstancesList.addView(
-                createPickerRow(inst.name, inst.versionId, active, dp) {
+                createPickerRow(inst.name, "${inst.versionId} · $loaderBadge", active, dp) {
                     selectedInstance = inst
                     selectedVersionId = inst.versionId
                     prefs.edit().putString(KEY_SELECTED_VERSION, selectedVersionId).apply()
@@ -2527,18 +3605,10 @@ class MainActivity : AppCompatActivity() {
         filtered.take(limit).forEach { rel ->
             val installed = installedInstances.any { it.versionId == rel.id } || installedVersionIds.contains(rel.id)
             val active = selectedVersionId == rel.id
-            val badge = if (installed) "Terpasang" else rel.releaseTime.take(4)
+            val badge = if (installed) "Terpasang" else "${rel.releaseTime.take(4)} · Modloader ›"
             binding.verReleasesList.addView(
                 createPickerRow("Java ${rel.id}", badge, active, dp) {
-                    selectedVersionId = rel.id
-                    selectedInstance = installedInstances.firstOrNull { it.versionId == rel.id }
-                    prefs.edit().putString(KEY_SELECTED_VERSION, selectedVersionId).apply()
-                    updateCapsuleTexts()
-                    showToast(
-                        if (selectedInstance != null) "Instance ${selectedInstance!!.name} dipilih"
-                        else "Java ${rel.id} dipilih · Ketuk Play untuk unduh"
-                    )
-                    setStageState(StageState.SET)
+                    openVersionLoaderModal(rel.id, activeVersionFilter, rel.releaseTime)
                 }
             )
         }
@@ -2557,6 +3627,553 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11.5f
                 setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
             })
+        }
+    }
+
+    private fun setupVersionLoaderModalListeners() {
+        val m = binding.versionLoaderModal
+        m.btnVlClose.setOnClickListener { if (!vlInstalling) closeVersionLoaderModal() }
+        m.btnVlCancel.setOnClickListener { if (!vlInstalling) closeVersionLoaderModal() }
+        m.btnVlBack.setOnClickListener { if (!vlInstalling) showVlLoaderStep() }
+        m.btnVlAvailRetry.setOnClickListener { loadVlAvailability() }
+        m.btnVlVersionsRetry.setOnClickListener { openVlVersionStep(vlSelectedLoader) }
+        m.btnVlInstall.setOnClickListener { handleVlInstall() }
+        m.btnVlOpenOptiFineUrl.setOnClickListener {
+            val rawUrl = vlManualOptiFineUrl ?: "https://optifine.net/downloads"
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)))
+            }.onFailure {
+                showToast("Tidak dapat membuka browser untuk optifine.net")
+            }
+        }
+        m.root.setOnClickListener {
+            if (!vlInstalling) closeVersionLoaderModal()
+        }
+    }
+
+    private fun openVersionLoaderModal(mcVersion: String, mcType: String, releaseTime: String) {
+        vlMcVersion = mcVersion.trim()
+        vlMcType = when (mcType) {
+            "snapshot" -> "Snapshot"
+            "old_beta" -> "Old Beta"
+            "old_alpha" -> "Old Alpha"
+            "installed" -> "Terpasang"
+            else -> "Release"
+        }
+        vlMcReleaseTime = releaseTime.take(10)
+        vlSelectedLoader = "vanilla"
+        vlSelectedLoaderVersion = ""
+        vlAvailability = emptyMap()
+        vlVersions = emptyList()
+        vlFabricApi = null
+        vlManualOptiFineUrl = null
+        vlInstalling = false
+
+        val m = binding.versionLoaderModal
+        val app = application as NexoraApplication
+        val isInstalled = installedVersionIds.contains(vlMcVersion) || installedInstances.any { it.versionId == vlMcVersion }
+        val abi = JavaCoreEngine.targetAbi()
+        val javaReq = LoaderCatalogClient.inferJavaReqForMc(vlMcVersion, File(app.storageManager.baseDir, ".minecraft"))
+        val freeText = runCatching {
+            val st = StatFs(app.storageManager.internalDataDir.absolutePath)
+            val gb = st.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+            String.format(Locale.US, " · %.1f GB bebas", gb)
+        }.getOrDefault("")
+
+        m.tvVlMetaVersion.text = "MC $vlMcVersion ($vlMcType)"
+        m.tvVlMetaDate.text = vlMcReleaseTime
+        m.tvVlMetaDate.visibility = if (vlMcReleaseTime.isNotBlank()) View.VISIBLE else View.GONE
+        m.tvVlMetaInstalled.text = if (isInstalled) "Terpasang" else "Belum terpasang"
+        m.tvVlMetaInstalled.setBackgroundResource(if (isInstalled) R.drawable.bg_xora_status_pill_green else R.drawable.bg_xora_pill)
+        m.tvVlMetaJava.text = "Java ${javaReq.major}"
+        m.tvVlMetaAbiDisk.text = "$abi$freeText"
+        m.tvVlJavaReason.text = javaReq.reason
+
+        showVlLoaderStep()
+        m.root.alpha = 0f
+        m.root.visibility = View.VISIBLE
+        m.root.animate().alpha(1f).setDuration(if (isReducedMotion()) 0L else 180L).start()
+        loadVlAvailability()
+    }
+
+    private fun closeVersionLoaderModal() {
+        vlLoadJob?.cancel()
+        vlVersionsJob?.cancel()
+        val m = binding.versionLoaderModal
+        m.root.animate().alpha(0f).setDuration(if (isReducedMotion()) 0L else 140L)
+            .withEndAction { m.root.visibility = View.GONE }
+            .start()
+    }
+
+    private fun showVlLoaderStep() {
+        vlStep = "loader"
+        vlManualOptiFineUrl = null
+        val m = binding.versionLoaderModal
+        m.btnVlBack.visibility = View.GONE
+        m.tvVlTitle.text = "Pilih Versi & Modloader"
+        m.tvVlSubtitle.text = "Pilih platform untuk Minecraft Java Edition."
+        m.vlStepLoader.visibility = View.VISIBLE
+        m.vlStepVersion.visibility = View.GONE
+        m.btnVlInstall.visibility = View.GONE
+        m.tvVlInstallError.visibility = View.GONE
+        m.btnVlCancel.text = "Batal"
+        renderVlLoaderCards(loading = vlAvailability.isEmpty() && vlLoadJob?.isActive == true)
+    }
+
+    private fun loadVlAvailability() {
+        vlLoadJob?.cancel()
+        val ver = vlMcVersion
+        if (ver.isBlank()) return
+        val m = binding.versionLoaderModal
+        m.vlAvailErrorRow.visibility = View.GONE
+        renderVlLoaderCards(loading = true)
+        vlLoadJob = lifecycleScope.launch {
+            runCatching { LoaderCatalogClient.fetchAllLoadersAvailability(ver) }
+                .onSuccess { list ->
+                    if (vlMcVersion != ver) return@launch
+                    vlAvailability = list.associateBy { it.loader }
+                    val allErr = list.filter { it.loader != "vanilla" }.all { it.status == "error" }
+                    m.vlAvailErrorRow.visibility = if (allErr) View.VISIBLE else View.GONE
+                    m.tvVlAvailError.text = "Tidak dapat menjangkau server resmi modloader. Periksa koneksi internet."
+                    renderVlLoaderCards(loading = false)
+                }
+                .onFailure { err ->
+                    if (vlMcVersion != ver) return@launch
+                    m.vlAvailErrorRow.visibility = View.VISIBLE
+                    m.tvVlAvailError.text = err.message ?: "Gagal memeriksa ketersediaan modloader."
+                    renderVlLoaderCards(loading = false)
+                }
+        }
+    }
+
+    private fun renderVlLoaderCards(loading: Boolean) {
+        val container = binding.versionLoaderModal.vlLoaderGrid
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+
+        class LoaderDef(val id: String, val name: String, val sub: String, val source: String, val iconRes: Int)
+        val defs = listOf(
+            LoaderDef("vanilla", "Vanilla", "Minecraft Java Edition Original", "Mojang Official", R.drawable.ic_loader_vanilla),
+            LoaderDef("optifine", "OptiFine", "Graphics Optimization & Shaders", "optifine.net", R.drawable.ic_loader_optifine),
+            LoaderDef("fabric", "Fabric", "Lightweight Mod Loader", "meta.fabricmc.net", R.drawable.ic_loader_fabric),
+            LoaderDef("forge", "Forge", "Minecraft Modding Platform", "files.minecraftforge.net", R.drawable.ic_loader_forge),
+            LoaderDef("neoforge", "NeoForge", "Modern Modding Platform", "maven.neoforged.net", R.drawable.ic_loader_neoforge),
+            LoaderDef("quilt", "Quilt", "Community Mod Loader", "meta.quiltmc.org", R.drawable.ic_loader_quilt)
+        )
+
+        defs.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8f * dp).toInt() }
+            }
+            pair.forEachIndexed { colIdx, def ->
+                val info = vlAvailability[def.id]
+                val status = when {
+                    def.id == "vanilla" -> "official"
+                    loading -> "checking"
+                    else -> info?.status ?: "error"
+                }
+                val statusText = when (status) {
+                    "official" -> "Official"
+                    "checking" -> "Memeriksa..."
+                    "available" -> "Tersedia (${info?.count ?: 0})"
+                    "unavailable" -> "Belum tersedia"
+                    else -> "Tidak dijangkau"
+                }
+                val badgeBg = when (status) {
+                    "official" -> R.drawable.bg_xora_status_pill_green
+                    "available" -> R.drawable.bg_xora_status_pill_amber
+                    "checking" -> R.drawable.bg_xora_pill
+                    else -> R.drawable.bg_xora_status_pill_red
+                }
+                val badgeColor = when (status) {
+                    "official" -> "#A7F3D0"
+                    "available" -> "#FFD27A"
+                    "checking" -> "#CCFFFFFF"
+                    else -> "#FECACA"
+                }
+                val rightMeta = when {
+                    !info?.latestVersion.isNullOrBlank() && status == "available" -> info!!.latestVersion!!
+                    def.id == "vanilla" -> vlMcVersion
+                    else -> def.source
+                }
+
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(if (def.id == "vanilla") R.drawable.bg_xora_loader_card_accent else R.drawable.bg_xora_loader_card)
+                    setPadding((12f * dp).toInt(), (10f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt())
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (colIdx == 0) marginEnd = (8f * dp).toInt()
+                    }
+                    setOnClickListener { openVlVersionStep(def.id) }
+                }
+                val top = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val iconBox = FrameLayout(this).apply {
+                    setBackgroundResource(R.drawable.bg_xora_panel_dark)
+                    layoutParams = LinearLayout.LayoutParams((38f * dp).toInt(), (38f * dp).toInt()).apply {
+                        marginEnd = (10f * dp).toInt()
+                    }
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(def.iconRes)
+                        layoutParams = FrameLayout.LayoutParams((22f * dp).toInt(), (22f * dp).toInt(), Gravity.CENTER)
+                    })
+                }
+                val titleCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                titleCol.addView(TextView(this).apply {
+                    text = def.name
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                titleCol.addView(TextView(this).apply {
+                    text = def.sub
+                    setTextColor(Color.parseColor("#B8FFFFFF"))
+                    textSize = 10f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                top.addView(iconBox)
+                top.addView(titleCol)
+
+                val bottom = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (8f * dp).toInt() }
+                }
+                bottom.addView(TextView(this).apply {
+                    text = statusText
+                    setTextColor(Color.parseColor(badgeColor))
+                    textSize = 9.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setBackgroundResource(badgeBg)
+                    setPadding((8f * dp).toInt(), (2f * dp).toInt(), (8f * dp).toInt(), (2f * dp).toInt())
+                })
+                bottom.addView(TextView(this).apply {
+                    text = rightMeta
+                    setTextColor(Color.parseColor("#9EFFFFFF"))
+                    textSize = 9.5f
+                    typeface = Typeface.MONOSPACE
+                    gravity = Gravity.END
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = (6f * dp).toInt()
+                    }
+                })
+                card.addView(top)
+                card.addView(bottom)
+                row.addView(card)
+            }
+            container.addView(row)
+        }
+    }
+
+    private fun openVlVersionStep(loader: String) {
+        vlVersionsJob?.cancel()
+        vlStep = "version"
+        vlSelectedLoader = loader
+        vlSelectedLoaderVersion = ""
+        vlVersions = emptyList()
+        vlFabricApi = null
+        vlManualOptiFineUrl = null
+
+        val loaderName = LoaderCatalogClient.displayNameFor(loader)
+        val m = binding.versionLoaderModal
+        m.btnVlBack.visibility = View.VISIBLE
+        m.tvVlTitle.text = "$loaderName · Minecraft $vlMcVersion"
+        m.tvVlSubtitle.text = "Pilih versi $loaderName yang kompatibel dari ${LoaderCatalogClient.sourceUrlFor(loader).removePrefix("https://")}."
+        m.vlStepLoader.visibility = View.GONE
+        m.vlStepVersion.visibility = View.VISIBLE
+        m.etVlInstanceName.setText("Minecraft $vlMcVersion - $loaderName")
+        m.tvVlVersionsHeader.text = "Versi $loaderName yang kompatibel"
+        m.vlVersionsErrorBox.visibility = View.GONE
+        m.tvVlVersionsEmpty.visibility = View.GONE
+        m.vlVersionsContainer.removeAllViews()
+        m.vlFabricApiBox.visibility = if (loader == "fabric") View.VISIBLE else View.GONE
+        m.vlOptiFineNoticeBox.visibility = View.GONE
+        m.btnVlOpenOptiFineUrl.visibility = View.GONE
+        m.tvVlInstallError.visibility = View.GONE
+        m.btnVlInstall.visibility = View.VISIBLE
+        m.btnVlInstall.text = "Install $loaderName"
+        m.btnVlInstall.isEnabled = false
+        m.btnVlInstall.alpha = 0.5f
+
+        if (loader == "vanilla") {
+            vlVersions = listOf(
+                LoaderVersionEntry(
+                    version = vlMcVersion,
+                    stable = true,
+                    installerUrl = null,
+                    metadataUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+                    sourceHost = "piston-meta.mojang.com"
+                )
+            )
+            vlSelectedLoaderVersion = vlMcVersion
+            m.tvVlVersionsLoading.visibility = View.GONE
+            renderVlVersionRows()
+            m.btnVlInstall.isEnabled = true
+            m.btnVlInstall.alpha = 1f
+            return
+        }
+
+        m.tvVlVersionsLoading.visibility = View.VISIBLE
+        if (loader == "fabric") {
+            m.cbVlInstallFabricApi.isEnabled = false
+            m.cbVlInstallFabricApi.isChecked = true
+            m.cbVlInstallFabricApi.text = "Memeriksa Fabric API di Modrinth..."
+        }
+
+        val ver = vlMcVersion
+        vlVersionsJob = lifecycleScope.launch {
+            runCatching { LoaderCatalogClient.fetchOfficialLoaderVersions(loader, ver) }
+                .onSuccess { payload ->
+                    if (vlMcVersion != ver || vlSelectedLoader != loader) return@launch
+                    m.tvVlVersionsLoading.visibility = View.GONE
+                    vlVersions = payload.versions
+                    vlSelectedLoaderVersion = vlVersions.firstOrNull()?.version.orEmpty()
+                    if (vlVersions.isEmpty()) {
+                        m.tvVlVersionsEmpty.visibility = View.VISIBLE
+                        m.tvVlVersionsEmpty.text = payload.note ?: "$loaderName belum tersedia untuk Minecraft $ver."
+                        m.btnVlInstall.isEnabled = false
+                        m.btnVlInstall.alpha = 0.5f
+                    } else {
+                        renderVlVersionRows()
+                        m.btnVlInstall.isEnabled = true
+                        m.btnVlInstall.alpha = 1f
+                        if (loader == "optifine" && !payload.note.isNullOrBlank()) {
+                            m.vlOptiFineNoticeBox.visibility = View.VISIBLE
+                            m.tvVlOptiFineNotice.text = payload.note
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    if (vlMcVersion != ver || vlSelectedLoader != loader) return@launch
+                    m.tvVlVersionsLoading.visibility = View.GONE
+                    m.vlVersionsErrorBox.visibility = View.VISIBLE
+                    m.tvVlVersionsError.text = err.message ?: "Gagal memuat versi resmi $loaderName."
+                }
+
+            if (loader == "fabric") {
+                val fapi = LoaderCatalogClient.fetchFabricApiDependency(ver)
+                if (vlMcVersion != ver || vlSelectedLoader != "fabric") return@launch
+                vlFabricApi = fapi
+                if (fapi.available) {
+                    val mb = if (fapi.sizeBytes > 0) " (${formatBytesCompact(fapi.sizeBytes)})" else ""
+                    m.cbVlInstallFabricApi.isEnabled = true
+                    m.cbVlInstallFabricApi.isChecked = true
+                    m.cbVlInstallFabricApi.text = "Pasang Fabric API ${fapi.versionNumber.orEmpty()}$mb"
+                } else {
+                    m.cbVlInstallFabricApi.isEnabled = false
+                    m.cbVlInstallFabricApi.isChecked = false
+                    m.cbVlInstallFabricApi.text = "Fabric API belum tersedia di Modrinth untuk MC $ver."
+                }
+            }
+        }
+    }
+
+    private fun renderVlVersionRows() {
+        val container = binding.versionLoaderModal.vlVersionsContainer
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+        vlVersions.forEachIndexed { idx, entry ->
+            val active = vlSelectedLoaderVersion == entry.version
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(if (active) R.drawable.bg_xora_loader_card_accent else R.drawable.bg_xora_loader_card)
+                setPadding((12f * dp).toInt(), (9f * dp).toInt(), (12f * dp).toInt(), (9f * dp).toInt())
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6f * dp).toInt() }
+                setOnClickListener {
+                    vlSelectedLoaderVersion = entry.version
+                    renderVlVersionRows()
+                }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (8f * dp).toInt()
+                }
+            }
+            textCol.addView(TextView(this).apply {
+                text = entry.version
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            textCol.addView(TextView(this).apply {
+                text = entry.sourceHost
+                setTextColor(Color.parseColor("#A6FFFFFF"))
+                textSize = 10f
+            })
+            row.addView(textCol)
+            if (idx == 0) {
+                row.addView(TextView(this).apply {
+                    text = "Terbaru"
+                    setTextColor(Color.parseColor("#FFD27A"))
+                    textSize = 9f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setBackgroundResource(R.drawable.bg_xora_status_pill_amber)
+                    setPadding((7f * dp).toInt(), (2f * dp).toInt(), (7f * dp).toInt(), (2f * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = (5f * dp).toInt() }
+                })
+            }
+            row.addView(TextView(this).apply {
+                text = if (entry.stable) "Stabil" else "Preview"
+                setTextColor(Color.parseColor(if (entry.stable) "#A7F3D0" else "#FFE7B3"))
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                setBackgroundResource(if (entry.stable) R.drawable.bg_xora_status_pill_green else R.drawable.bg_xora_status_pill_amber)
+                setPadding((7f * dp).toInt(), (2f * dp).toInt(), (7f * dp).toInt(), (2f * dp).toInt())
+            })
+            if (active) {
+                row.addView(TextView(this).apply {
+                    text = " ✓"
+                    setTextColor(Color.parseColor("#FFD27A"))
+                    textSize = 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+            }
+            container.addView(row)
+        }
+    }
+
+    private fun handleVlInstall() {
+        if (vlInstalling) return
+        val m = binding.versionLoaderModal
+        val name = m.etVlInstanceName.text?.toString()?.trim().orEmpty()
+        if (name.length < 2 || name.length > 48) {
+            m.tvVlInstallError.visibility = View.VISIBLE
+            m.tvVlInstallError.text = "Nama instance harus antara 2–48 karakter."
+            return
+        }
+        if (vlSelectedLoader != "vanilla" && vlSelectedLoaderVersion.isBlank()) {
+            m.tvVlInstallError.visibility = View.VISIBLE
+            m.tvVlInstallError.text = "Pilih versi modloader yang kompatibel terlebih dahulu."
+            return
+        }
+
+        val mcVer = vlMcVersion
+        val loader = vlSelectedLoader
+        val loaderVer = if (loader == "vanilla") null else vlSelectedLoaderVersion
+        val entry = vlVersions.firstOrNull { it.version == vlSelectedLoaderVersion }
+        val wantFabricApi = loader == "fabric" && m.cbVlInstallFabricApi.isChecked && vlFabricApi?.available == true
+        val fapi = vlFabricApi
+        val loaderName = LoaderCatalogClient.displayNameFor(loader)
+
+        vlInstalling = true
+        m.tvVlInstallError.visibility = View.GONE
+        m.btnVlInstall.isEnabled = false
+        m.btnVlInstall.text = "Memasang..."
+
+        val app = application as NexoraApplication
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val instMgr = JavaInstanceManager(File(app.storageManager.internalDataDir, "instances"))
+                    val javaReq = LoaderCatalogClient.inferJavaReqForMc(mcVer, File(app.storageManager.baseDir, ".minecraft"))
+                    val rtId = when (javaReq.major) {
+                        8 -> "internal-8"
+                        17 -> "internal-17"
+                        else -> "internal-21"
+                    }
+                    val inst = instMgr.createInstance(
+                        name = name,
+                        versionId = mcVer,
+                        modLoader = loader,
+                        modLoaderVersion = loaderVer,
+                        runtimeId = rtId,
+                        rendererId = prefs.getString(KEY_RENDERER_ID, "gl4es") ?: "gl4es",
+                        maxMemoryMb = currentRamMb,
+                        width = currentResolutionW,
+                        height = currentResolutionH,
+                        extraJvmArgs = prefs.getString(KEY_JVM_ARGS, "") ?: ""
+                    )
+                    LoaderCatalogClient.saveLoaderProfileJson(
+                        loader = loader,
+                        mcVersion = mcVer,
+                        loaderVersion = loaderVer,
+                        installerUrl = entry?.installerUrl,
+                        gameDir = inst.gameDir
+                    )
+                    var fapiOk = false
+                    var fapiErr: String? = null
+                    if (wantFabricApi && fapi != null) {
+                        val dl = LoaderCatalogClient.downloadFabricApiJar(fapi, inst.modsDir)
+                        fapiOk = dl.isSuccess
+                        fapiErr = dl.exceptionOrNull()?.message
+                    }
+                    Triple(inst, instMgr.listInstances(), Pair(fapiOk, fapiErr))
+                }
+            }
+
+            vlInstalling = false
+            m.btnVlInstall.isEnabled = true
+            m.btnVlInstall.text = "Install $loaderName"
+
+            result.onSuccess { (inst, allInsts, fapiStatus) ->
+                installedInstances = allInsts
+                selectedInstance = inst
+                selectedVersionId = inst.versionId
+                prefs.edit().putString(KEY_SELECTED_VERSION, selectedVersionId).apply()
+                updateCapsuleTexts()
+                updateContentTabCounts()
+                if (stageState == StageState.VER) populateVersionPicker()
+
+                if (loader == "optifine") {
+                    val manualUrl = entry?.installerUrl ?: "https://optifine.net/downloads"
+                    vlManualOptiFineUrl = manualUrl
+                    m.vlOptiFineNoticeBox.visibility = View.VISIBLE
+                    m.tvVlOptiFineNotice.text =
+                        "Instance \"${inst.name}\" dibuat, tetapi OptiFine belum aktif. Unduh installer resmi OptiFine lalu pasang manual:"
+                    m.btnVlOpenOptiFineUrl.visibility = View.VISIBLE
+                    m.btnVlInstall.visibility = View.GONE
+                    m.btnVlCancel.text = "Selesai"
+                    showToast("Instance OptiFine dibuat · unduh installer resmi")
+                } else {
+                    closeVersionLoaderModal()
+                    setStageState(StageState.SET)
+                    val extraNote = when {
+                        fapiStatus.first -> " + Fabric API"
+                        fapiStatus.second != null -> " (Fabric API gagal: ${fapiStatus.second})"
+                        else -> ""
+                    }
+                    if (!installedVersionIds.contains(mcVer)) {
+                        showToast("Instance ${inst.name}$extraNote dibuat · Mengunduh MC $mcVer…")
+                        viewModel.installMinecraftVersionWithProgress(mcVer)
+                    } else {
+                        showToast("Instance ${inst.name}$extraNote siap dimainkan!")
+                    }
+                }
+            }.onFailure { err ->
+                m.tvVlInstallError.visibility = View.VISIBLE
+                m.tvVlInstallError.text = err.message ?: "Gagal membuat instance."
+            }
         }
     }
 
@@ -2620,6 +4237,78 @@ class MainActivity : AppCompatActivity() {
             val container = binding.dashContent.accountsListContainer
             container.removeAllViews()
             val dp = resources.displayMetrics.density
+
+            val gridContainer = binding.dashContent.akunGridListContainer
+            gridContainer.removeAllViews()
+            val totalCount = msArr.length() + offlineArr.length()
+            binding.dashContent.tvAkunListHeader.text = "Daftar akun ($totalCount)"
+            binding.dashContent.btnAkunDeleteActive.visibility = if (activeAcct != null) View.VISIBLE else View.GONE
+            if (activeAcct == null) {
+                binding.dashContent.tvAkunGridName.text = "Player"
+                binding.dashContent.tvAkunGridMeta.text = "Tekan + untuk tambah akun"
+            } else {
+                val t = if (activeAcct.optString("accountType") == "MICROSOFT") "Microsoft" else "Offline"
+                binding.dashContent.tvAkunGridName.text = activeAcct.optString("username", "Player")
+                binding.dashContent.tvAkunGridMeta.text = "Akun $t"
+            }
+
+            fun renderGridList(arr: JSONArray, label: String) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uuid = obj.optString("uuid")
+                    val uname = obj.optString("username", "Player")
+                    val isActive = uuid.isNotBlank() && uuid == activeUuid
+                    val row = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundResource(if (isActive) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_panel_dark)
+                        setPadding((12f * dp).toInt(), (9f * dp).toInt(), (12f * dp).toInt(), (9f * dp).toInt())
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (6f * dp).toInt() }
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            if (uuid.isNotBlank() && !isActive) {
+                                lifecycleScope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { JavaCoreEngine.switchAccount(uuid) } }
+                                    prefs.edit().putString(KEY_CHIP_USERNAME, uname).apply()
+                                    updateChipUsername(uname)
+                                    showToast("Akun aktif: $uname")
+                                    refreshAccountsUI()
+                                }
+                            }
+                        }
+                    }
+                    row.addView(TextView(this@MainActivity).apply {
+                        text = uname
+                        setTextColor(Color.WHITE)
+                        textSize = 12.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(TextView(this@MainActivity).apply {
+                        text = "$label${if (isActive) " • aktif" else ""}"
+                        setTextColor(Color.parseColor("#E6FFFFFF"))
+                        textSize = 10.5f
+                    })
+                    gridContainer.addView(row)
+                }
+            }
+            if (totalCount == 0) {
+                gridContainer.addView(TextView(this@MainActivity).apply {
+                    text = "Belum ada akun tersimpan."
+                    setTextColor(Color.parseColor("#B8FFFFFF"))
+                    textSize = 11.5f
+                    setPadding((4f * dp).toInt(), (8f * dp).toInt(), (4f * dp).toInt(), (8f * dp).toInt())
+                })
+            } else {
+                renderGridList(msArr, "Microsoft")
+                renderGridList(offlineArr, "Offline")
+            }
 
             if (offlineArr.length() == 0 && msArr.length() == 0) {
                 container.addView(TextView(this@MainActivity).apply {
@@ -3072,13 +4761,37 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Complete Interactive Managers (Mods, Resource Packs, Shaders, Modpacks, Downloads, Versions, Runtimes, Renderers, Logs) ----
 
+    private fun isBrowseShellMode(mode: ManagerMode): Boolean {
+        return mode == ManagerMode.MODS ||
+            mode == ManagerMode.RESOURCE_PACKS ||
+            mode == ManagerMode.SHADERS ||
+            mode == ManagerMode.MODPACKS ||
+            mode == ManagerMode.DOWNLOADS
+    }
+
     private fun openManager(mode: ManagerMode, backTab: DashTab) {
         previousTabBeforeManager = backTab
+        val switchedMode = activeManagerMode != mode
         activeManagerMode = mode
         activeTab = DashTab.MANAGER
         mgrSearchQuery = ""
         binding.dashContent.etMgrSearch.setText("")
         binding.dashContent.tvMgrNotice.visibility = View.GONE
+        binding.dashContent.tvBrowseNotice.visibility = View.GONE
+        if (isBrowseShellMode(mode)) {
+            if (switchedMode) {
+                browseManageMode = false
+                browsePageIdx = 0
+                browseLoaderFilter = "Semua"
+                browseCategoryFilter = "Semua"
+            }
+            binding.dashContent.mgrBrowseShell.visibility = View.VISIBLE
+            binding.dashContent.mgrClassicShell.visibility = View.GONE
+            syncBrowseShellChrome()
+        } else {
+            binding.dashContent.mgrBrowseShell.visibility = View.GONE
+            binding.dashContent.mgrClassicShell.visibility = View.VISIBLE
+        }
         updateMenuTabStyles()
         showWorkspaceTab(DashTab.MANAGER)
         if (stageState != StageState.DASH) {
@@ -3088,11 +4801,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showManagerNotice(msg: String?) {
-        if (msg.isNullOrBlank()) {
-            binding.dashContent.tvMgrNotice.visibility = View.GONE
+        if (isBrowseShellMode(activeManagerMode)) {
+            if (msg.isNullOrBlank()) {
+                binding.dashContent.tvBrowseNotice.visibility = View.GONE
+            } else {
+                binding.dashContent.tvBrowseNotice.text = msg
+                binding.dashContent.tvBrowseNotice.visibility = View.VISIBLE
+            }
         } else {
-            binding.dashContent.tvMgrNotice.text = msg
-            binding.dashContent.tvMgrNotice.visibility = View.VISIBLE
+            if (msg.isNullOrBlank()) {
+                binding.dashContent.tvMgrNotice.visibility = View.GONE
+            } else {
+                binding.dashContent.tvMgrNotice.text = msg
+                binding.dashContent.tvMgrNotice.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -3244,7 +4966,7 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val removed = withContext(Dispatchers.IO) { JavaCoreEngine.clearFinishedDownloads() }
                     showToast("$removed tugas selesai/batal dibersihkan")
-                    renderDownloadsManager()
+                    refreshActiveManager(forceRefresh = false)
                 }
             }
             ManagerMode.VERSIONS -> {
@@ -3269,6 +4991,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshActiveManager(forceRefresh: Boolean = false, showNotice: String? = null) {
         if (showNotice != null) showManagerNotice(showNotice)
+        if (isBrowseShellMode(activeManagerMode)) {
+            binding.dashContent.mgrBrowseShell.visibility = View.VISIBLE
+            binding.dashContent.mgrClassicShell.visibility = View.GONE
+            syncBrowseShellChrome()
+            if (activeManagerMode == ManagerMode.DOWNLOADS) {
+                renderBrowseDownloadsView()
+            } else if (browseManageMode) {
+                when (activeManagerMode) {
+                    ManagerMode.MODS -> renderModsManager()
+                    ManagerMode.RESOURCE_PACKS -> renderResourcePacksManager()
+                    ManagerMode.SHADERS -> renderShadersManager()
+                    ManagerMode.MODPACKS -> renderModpacksManager()
+                    else -> Unit
+                }
+            } else {
+                fetchModrinthBrowseCatalog()
+            }
+            return
+        }
+        binding.dashContent.mgrBrowseShell.visibility = View.GONE
+        binding.dashContent.mgrClassicShell.visibility = View.VISIBLE
         when (activeManagerMode) {
             ManagerMode.MODS -> renderModsManager()
             ManagerMode.RESOURCE_PACKS -> renderResourcePacksManager()
@@ -3279,6 +5022,721 @@ class MainActivity : AppCompatActivity() {
             ManagerMode.RUNTIMES -> renderRuntimesManager()
             ManagerMode.RENDERERS -> renderRenderersManager()
             ManagerMode.LOGS -> renderLogsManager()
+        }
+    }
+
+    private fun activeLocalContentContainer(): LinearLayout {
+        return if (isBrowseShellMode(activeManagerMode)) {
+            binding.dashContent.browseListContainer
+        } else {
+            binding.dashContent.mgrListContainer
+        }
+    }
+
+    private fun makeBrowseSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val tv = (super.getView(position, convertView, parent) as TextView).apply {
+                    setTextColor(Color.WHITE)
+                    textSize = 11f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTypeface(null, Typeface.BOLD)
+                }
+                return tv
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val dp = resources.displayMetrics.density
+                val tv = (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#1D1924"))
+                    textSize = 12f
+                    setPadding((12f * dp).toInt(), (9f * dp).toInt(), (12f * dp).toInt(), (9f * dp).toInt())
+                }
+                return tv
+            }
+        }
+    }
+
+    private fun browseProjectType(mode: ManagerMode): String = when (mode) {
+        ManagerMode.MODPACKS -> "modpack"
+        ManagerMode.RESOURCE_PACKS -> "resourcepack"
+        ManagerMode.SHADERS -> "shader"
+        else -> "mod"
+    }
+
+    private fun browseDisplayTitle(mode: ManagerMode): String = when (mode) {
+        ManagerMode.MODPACKS -> "Modpack"
+        ManagerMode.MODS -> "Mod"
+        ManagerMode.RESOURCE_PACKS -> "Paket sumber"
+        ManagerMode.SHADERS -> "Shader"
+        ManagerMode.DOWNLOADS -> "Unduhan"
+        else -> "Manager"
+    }
+
+    private fun browseCategoryOptions(mode: ManagerMode): List<Pair<String, String>> = when (mode) {
+        ManagerMode.MODPACKS -> listOf(
+            "Semua" to "Semua",
+            "optimization" to "Optimasi",
+            "adventure" to "Petualangan",
+            "magic" to "Sihir",
+            "technology" to "Teknologi",
+            "multiplayer" to "Multiplayer",
+            "lightweight" to "Ringan",
+            "kitchen-sink" to "Kitchen Sink",
+            "quests" to "Quest"
+        )
+        ManagerMode.RESOURCE_PACKS -> listOf(
+            "Semua" to "Semua",
+            "vanilla-like" to "Mirip Vanilla",
+            "simplistic" to "Simpel",
+            "realistic" to "Realistis",
+            "themed" to "Bertema",
+            "gui" to "GUI",
+            "blocks" to "Blok",
+            "items" to "Item",
+            "entities" to "Entitas"
+        )
+        ManagerMode.SHADERS -> listOf(
+            "Semua" to "Semua",
+            "realistic" to "Realistis",
+            "semi-realistic" to "Semi-Realistis",
+            "vanilla-like" to "Mirip Vanilla",
+            "cartoon" to "Kartun",
+            "fantasy" to "Fantasi",
+            "high" to "Tinggi",
+            "medium" to "Sedang",
+            "low" to "Rendah",
+            "potato" to "Ringan (Potato)"
+        )
+        else -> listOf(
+            "Semua" to "Semua",
+            "optimization" to "Optimasi",
+            "library" to "Library",
+            "utility" to "Utilitas",
+            "technology" to "Teknologi",
+            "magic" to "Sihir",
+            "adventure" to "Petualangan",
+            "worldgen" to "Worldgen",
+            "decoration" to "Dekorasi",
+            "equipment" to "Peralatan",
+            "storage" to "Penyimpanan",
+            "food" to "Makanan"
+        )
+    }
+
+    private fun browseLoaderOptions(mode: ManagerMode): Pair<String, List<String>> = when (mode) {
+        ManagerMode.RESOURCE_PACKS -> "Resolusi" to listOf("Semua", "8x-", "16x", "32x", "64x", "128x", "256x", "512x+")
+        ManagerMode.SHADERS -> "Shader loader" to listOf("Semua", "iris", "optifine", "oculus", "canvas")
+        else -> "Mod loader" to listOf("Semua", "fabric", "forge", "neoforge", "quilt")
+    }
+
+    private fun setupBrowseShellListeners() {
+        val dc = binding.dashContent
+        dc.btnBrowseBack.setOnClickListener {
+            selectDashTab(previousTabBeforeManager)
+        }
+        val switchRail = { mode: ManagerMode ->
+            if (activeManagerMode != mode) {
+                activeManagerMode = mode
+                browseManageMode = false
+                browsePageIdx = 0
+                browseLoaderFilter = "Semua"
+                browseCategoryFilter = "Semua"
+                dc.tvBrowseNotice.visibility = View.GONE
+            }
+            refreshActiveManager(forceRefresh = false)
+        }
+        dc.btnRailModpack.setOnClickListener { switchRail(ManagerMode.MODPACKS) }
+        dc.btnRailMod.setOnClickListener { switchRail(ManagerMode.MODS) }
+        dc.btnRailPack.setOnClickListener { switchRail(ManagerMode.RESOURCE_PACKS) }
+        dc.btnRailShader.setOnClickListener { switchRail(ManagerMode.SHADERS) }
+        dc.btnRailDownloads.setOnClickListener { switchRail(ManagerMode.DOWNLOADS) }
+
+        dc.btnBrowsePrev.setOnClickListener {
+            if (browsePageIdx > 0) {
+                browsePageIdx--
+                fetchModrinthBrowseCatalog()
+            }
+        }
+        dc.btnBrowseNext.setOnClickListener {
+            val totalPages = maxOf(1, (browseTotalHits + 11) / 12)
+            if (browsePageIdx + 1 < totalPages) {
+                browsePageIdx++
+                fetchModrinthBrowseCatalog()
+            }
+        }
+        dc.btnBrowseToggleManage.setOnClickListener {
+            if (activeManagerMode == ManagerMode.DOWNLOADS) {
+                handleManagerSecondaryAction()
+                return@setOnClickListener
+            }
+            browseManageMode = !browseManageMode
+            dc.tvBrowseNotice.visibility = View.GONE
+            refreshActiveManager(forceRefresh = false)
+        }
+        dc.btnBrowseImport.setOnClickListener {
+            handleManagerPrimaryAction()
+        }
+        dc.btnBrowseRetry.setOnClickListener {
+            fetchModrinthBrowseCatalog()
+        }
+
+        dc.etBrowseSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (suppressBrowseSpinnerCallbacks) return
+                val next = s?.toString()?.trim().orEmpty()
+                if (next == browseQuery) return
+                browseQuery = next
+                browsePageIdx = 0
+                if (browseManageMode) {
+                    mgrSearchQuery = next
+                    refreshActiveManager(forceRefresh = false)
+                } else if (activeManagerMode != ManagerMode.DOWNLOADS) {
+                    browseDebounceJob?.cancel()
+                    browseDebounceJob = lifecycleScope.launch {
+                        delay(380L)
+                        fetchModrinthBrowseCatalog()
+                    }
+                }
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val sortKeys = listOf("downloads", "relevance", "newest", "updated")
+        dc.spBrowseSort.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressBrowseSpinnerCallbacks) return
+                val next = sortKeys.getOrElse(position) { "downloads" }
+                if (next != browseSortBy) {
+                    browseSortBy = next
+                    browsePageIdx = 0
+                    if (!browseManageMode && activeManagerMode != ManagerMode.DOWNLOADS) fetchModrinthBrowseCatalog()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        dc.spBrowseVersion.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressBrowseSpinnerCallbacks) return
+                val next = parent?.getItemAtPosition(position)?.toString().orEmpty().ifBlank { "Semua" }
+                if (next != browseVersionFilter) {
+                    browseVersionFilter = next
+                    browsePageIdx = 0
+                    if (!browseManageMode && activeManagerMode != ManagerMode.DOWNLOADS) fetchModrinthBrowseCatalog()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        dc.spBrowseLoader.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressBrowseSpinnerCallbacks) return
+                val opts = browseLoaderOptions(activeManagerMode).second
+                val next = opts.getOrElse(position) { "Semua" }
+                if (next != browseLoaderFilter) {
+                    browseLoaderFilter = next
+                    browsePageIdx = 0
+                    if (!browseManageMode && activeManagerMode != ManagerMode.DOWNLOADS) fetchModrinthBrowseCatalog()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        dc.spBrowseCategory.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressBrowseSpinnerCallbacks) return
+                val opts = browseCategoryOptions(activeManagerMode)
+                val next = opts.getOrElse(position) { "Semua" to "Semua" }.first
+                if (next != browseCategoryFilter) {
+                    browseCategoryFilter = next
+                    browsePageIdx = 0
+                    if (!browseManageMode && activeManagerMode != ManagerMode.DOWNLOADS) fetchModrinthBrowseCatalog()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun syncBrowseShellChrome() {
+        val dc = binding.dashContent
+        val mode = activeManagerMode
+        val isDownloads = mode == ManagerMode.DOWNLOADS
+
+        // Highlight active left rail button
+        val rails = listOf(
+            dc.btnRailModpack to (mode == ManagerMode.MODPACKS),
+            dc.btnRailMod to (mode == ManagerMode.MODS),
+            dc.btnRailPack to (mode == ManagerMode.RESOURCE_PACKS),
+            dc.btnRailShader to (mode == ManagerMode.SHADERS),
+            dc.btnRailDownloads to isDownloads
+        )
+        rails.forEach { (view, active) ->
+            if (active) {
+                view.setBackgroundResource(R.drawable.bg_xora_btn_active)
+                view.alpha = 1f
+            } else {
+                view.background = null
+                view.alpha = 0.78f
+            }
+        }
+
+        val label = browseDisplayTitle(mode)
+        dc.tvBrowseTitle.text = when {
+            isDownloads -> "Unduhan"
+            browseManageMode -> "Kelola · $label"
+            else -> "Unduh · $label"
+        }
+
+        val showBrowseControls = !isDownloads && !browseManageMode
+        dc.llBrowsePager.visibility = if (showBrowseControls) View.VISIBLE else View.GONE
+        dc.browseFiltersScroll.visibility = if (showBrowseControls) View.VISIBLE else View.GONE
+
+        if (isDownloads) {
+            dc.tvBrowseToggleManage.text = "Bersihkan"
+            dc.btnBrowseToggleManage.setBackgroundResource(R.drawable.bg_xora_btn_glass)
+            dc.btnBrowseImport.visibility = View.GONE
+        } else {
+            dc.btnBrowseImport.visibility = View.VISIBLE
+            dc.tvBrowseToggleManage.text = if (browseManageMode) "Unduh" else "Kelola"
+            dc.btnBrowseToggleManage.setBackgroundResource(
+                if (browseManageMode) R.drawable.bg_xora_btn_active else R.drawable.bg_xora_btn_glass
+            )
+        }
+
+        // Populate filter spinners without firing duplicate API requests
+        suppressBrowseSpinnerCallbacks = true
+        try {
+            val instNames = if (installedInstances.isNotEmpty()) {
+                installedInstances.map { "${it.name} (${it.versionId})" }
+            } else {
+                listOf("Default (.minecraft)")
+            }
+            dc.spBrowseInstance.adapter = makeBrowseSpinnerAdapter(instNames)
+
+            val versionList = linkedSetOf("Semua")
+            if (selectedVersionId.isNotBlank()) versionList.add(selectedVersionId)
+            installedInstances.forEach { if (it.versionId.isNotBlank()) versionList.add(it.versionId) }
+            versionList.addAll(
+                listOf("1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2", "1.8.9", "1.7.10")
+            )
+            val versions = versionList.toList()
+            dc.spBrowseVersion.adapter = makeBrowseSpinnerAdapter(versions)
+            val verIdx = versions.indexOf(browseVersionFilter).takeIf { it >= 0 } ?: 0
+            dc.spBrowseVersion.setSelection(verIdx, false)
+
+            if (!browseInitialized) {
+                browseInitialized = true
+                dc.spBrowsePlatform.adapter = makeBrowseSpinnerAdapter(listOf("Modrinth (Resmi)"))
+                dc.spBrowseSort.adapter = makeBrowseSpinnerAdapter(
+                    listOf("Terpopuler", "Relevan", "Terbaru", "Terakhir diperbarui")
+                )
+            }
+            val sortKeys = listOf("downloads", "relevance", "newest", "updated")
+            val sortIdx = sortKeys.indexOf(browseSortBy).takeIf { it >= 0 } ?: 0
+            dc.spBrowseSort.setSelection(sortIdx, false)
+
+            val (loaderLabel, loaderOpts) = browseLoaderOptions(mode)
+            dc.tvBrowseLoaderLabel.text = loaderLabel
+            dc.spBrowseLoader.adapter = makeBrowseSpinnerAdapter(loaderOpts)
+            val loaderIdx = loaderOpts.indexOf(browseLoaderFilter).takeIf { it >= 0 } ?: 0
+            dc.spBrowseLoader.setSelection(loaderIdx, false)
+
+            val catOpts = browseCategoryOptions(mode)
+            dc.spBrowseCategory.adapter = makeBrowseSpinnerAdapter(catOpts.map { it.second })
+            val catIdx = catOpts.indexOfFirst { it.first == browseCategoryFilter }.takeIf { it >= 0 } ?: 0
+            dc.spBrowseCategory.setSelection(catIdx, false)
+
+            if (dc.etBrowseSearch.text?.toString() != browseQuery) {
+                dc.etBrowseSearch.setText(browseQuery)
+            }
+        } finally {
+            suppressBrowseSpinnerCallbacks = false
+        }
+    }
+
+    private fun fetchModrinthBrowseCatalog() {
+        val dc = binding.dashContent
+        val mode = activeManagerMode
+        val projectType = browseProjectType(mode)
+        val pageSize = 12
+        val offset = browsePageIdx * pageSize
+        val query = browseQuery
+        val ver = browseVersionFilter
+        val loader = browseLoaderFilter
+        val cat = browseCategoryFilter
+        val sort = browseSortBy
+
+        browseSearchJob?.cancel()
+        dc.llBrowseLoading.visibility = View.VISIBLE
+        dc.llBrowseError.visibility = View.GONE
+        dc.browseScrollView.visibility = View.GONE
+        dc.tvBrowseStats.text = "Mengambil katalog resmi dari Modrinth API..."
+
+        browseSearchJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ModrinthBrowseClient.searchProjects(
+                        projectType = projectType,
+                        query = query,
+                        gameVersion = ver,
+                        loader = loader,
+                        category = cat,
+                        sortBy = sort,
+                        offset = offset,
+                        limit = pageSize
+                    )
+                }
+            }
+            if (activeManagerMode != mode || browseManageMode || activeTab != DashTab.MANAGER) return@launch
+            dc.llBrowseLoading.visibility = View.GONE
+            result.onSuccess { res ->
+                browseTotalHits = res.totalHits
+                val totalPages = maxOf(1, (res.totalHits + pageSize - 1) / pageSize)
+                dc.tvBrowsePage.text = "${browsePageIdx + 1} / $totalPages"
+                dc.btnBrowsePrev.alpha = if (browsePageIdx > 0) 1f else 0.35f
+                dc.btnBrowseNext.alpha = if (browsePageIdx + 1 < totalPages) 1f else 0.35f
+                dc.tvBrowseStats.text = "${ModrinthBrowseClient.formatProjectCountId(res.totalHits)} hasil dari Modrinth API"
+                dc.browseScrollView.visibility = View.VISIBLE
+                dc.browseScrollView.scrollTo(0, 0)
+                renderModrinthHits(res.hits, mode)
+            }.onFailure { err ->
+                dc.browseScrollView.visibility = View.GONE
+                dc.llBrowseError.visibility = View.VISIBLE
+                dc.tvBrowseStats.text = "Gagal terhubung ke Modrinth API"
+                dc.tvBrowseError.text = "Tidak dapat mengambil katalog dari Modrinth: ${err.message ?: "Periksa koneksi internet"}"
+            }
+        }
+    }
+
+    private fun renderModrinthHits(hits: List<ModrinthBrowseClient.ModrinthProject>, mode: ManagerMode) {
+        val dc = binding.dashContent
+        val container = dc.browseListContainer
+        container.removeAllViews()
+        if (hits.isEmpty()) {
+            addManagerEmpty(container, "Tidak ada proyek ditemukan untuk filter saat ini.")
+            return
+        }
+        val dp = resources.displayMetrics.density
+        val fallbackIcon = when (mode) {
+            ManagerMode.MODPACKS -> R.drawable.ic_rail_modpack
+            ManagerMode.RESOURCE_PACKS -> R.drawable.ic_rail_pack
+            ManagerMode.SHADERS -> R.drawable.ic_rail_shader
+            else -> R.drawable.ic_rail_mod
+        }
+        hits.forEach { item ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_xora_browse_card)
+                setPadding((10f * dp).toInt(), (9f * dp).toInt(), (12f * dp).toInt(), (9f * dp).toInt())
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (7f * dp).toInt() }
+                setOnClickListener { openModrinthProjectDialog(item, mode) }
+            }
+
+            val iconWrap = FrameLayout(this).apply {
+                setBackgroundResource(R.drawable.bg_xora_row_card)
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams((46f * dp).toInt(), (46f * dp).toInt()).apply {
+                    marginEnd = (10f * dp).toInt()
+                }
+            }
+            val iconView = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageResource(fallbackIcon)
+                val p = (10f * dp).toInt()
+                setPadding(p, p, p, p)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            iconWrap.addView(iconView)
+            card.addView(iconWrap)
+
+            if (item.iconUrl.isNotBlank()) {
+                val expectedUrl = item.iconUrl
+                iconView.tag = expectedUrl
+                lifecycleScope.launch {
+                    val bmp = withContext(Dispatchers.IO) {
+                        ModrinthBrowseClient.loadIconBitmap(expectedUrl)
+                    }
+                    if (bmp != null && iconView.tag == expectedUrl) {
+                        iconView.setPadding(0, 0, 0, 0)
+                        iconView.setImageBitmap(bmp)
+                    }
+                }
+            }
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
+                text = item.title
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            textCol.addView(TextView(this).apply {
+                text = item.description.ifBlank { "Proyek resmi Modrinth" }
+                setTextColor(Color.parseColor("#D1D5DB"))
+                textSize = 10.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (2f * dp).toInt() }
+            })
+            val tags = item.categories.take(3).joinToString(", ") { c ->
+                c.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            }.ifBlank { browseDisplayTitle(mode) }
+            val dlStr = "${ModrinthBrowseClient.formatDownloadsCompact(item.downloads)} ↓"
+            val dateStr = ModrinthBrowseClient.formatDateShortId(item.dateModified)
+            val meta = listOf(item.author, tags, dlStr, dateStr).filter { it.isNotBlank() }.joinToString(" · ")
+            textCol.addView(TextView(this).apply {
+                text = meta
+                setTextColor(Color.parseColor("#FFD27A"))
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (3f * dp).toInt() }
+            })
+            card.addView(textCol)
+            container.addView(card)
+        }
+    }
+
+    private fun openModrinthProjectDialog(item: ModrinthBrowseClient.ModrinthProject, mode: ManagerMode) {
+        if (isFinishing || isDestroyed) return
+        val dp = resources.displayMetrics.density
+        val scroll = android.widget.ScrollView(this).apply { isFillViewport = true }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20f * dp).toInt(), (10f * dp).toInt(), (20f * dp).toInt(), (10f * dp).toInt())
+        }
+        scroll.addView(body)
+        body.addView(TextView(this).apply {
+            text = "Oleh ${item.author} · ${ModrinthBrowseClient.formatDownloadsCompact(item.downloads)} unduhan · Modrinth"
+            setTextColor(Color.parseColor("#FFD27A"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        body.addView(TextView(this).apply {
+            text = item.description.ifBlank { "Tidak ada deskripsi singkat." }
+            setTextColor(Color.parseColor("#E5E7EB"))
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8f * dp).toInt() }
+        })
+        val versionsStatus = TextView(this).apply {
+            text = "Mengambil daftar versi dari Modrinth..."
+            setTextColor(Color.parseColor("#B8FFFFFF"))
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (12f * dp).toInt() }
+        }
+        body.addView(versionsStatus)
+
+        val versionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8f * dp).toInt() }
+        }
+        body.addView(versionsContainer)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setView(scroll)
+            .setNegativeButton("Tutup", null)
+            .show()
+
+        val targetDirName = when (mode) {
+            ManagerMode.MODPACKS -> "modpacks"
+            ManagerMode.RESOURCE_PACKS -> "resourcepacks"
+            ManagerMode.SHADERS -> "shaderpacks"
+            else -> "mods"
+        }
+
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val loaderParam = if (mode == ManagerMode.MODS || mode == ManagerMode.MODPACKS) browseLoaderFilter else ""
+                    val list = ModrinthBrowseClient.getProjectVersions(
+                        projectId = item.projectId,
+                        gameVersion = browseVersionFilter,
+                        loader = loaderParam
+                    )
+                    if (list.isNotEmpty()) list
+                    else ModrinthBrowseClient.getProjectVersions(projectId = item.projectId)
+                }
+            }
+            if (!dialog.isShowing || isFinishing || isDestroyed) return@launch
+            res.onSuccess { versions ->
+                if (versions.isEmpty()) {
+                    versionsStatus.text = "Tidak ada file unduhan tersedia untuk proyek ini."
+                    return@onSuccess
+                }
+                versionsStatus.text = "Pilih versi untuk diunduh ke .minecraft/$targetDirName:"
+                versions.take(15).forEach { ver ->
+                    val row = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundResource(R.drawable.bg_xora_row_card)
+                        setPadding((10f * dp).toInt(), (8f * dp).toInt(), (10f * dp).toInt(), (8f * dp).toInt())
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (6f * dp).toInt() }
+                    }
+                    val info = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = (8f * dp).toInt()
+                        }
+                    }
+                    info.addView(TextView(this@MainActivity).apply {
+                        text = ver.name
+                        setTextColor(Color.WHITE)
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val mcText = ver.gameVersions.take(3).joinToString(", ").ifBlank { "-" }
+                    val ldText = ver.loaders.take(2).joinToString(", ")
+                    info.addView(TextView(this@MainActivity).apply {
+                        text = "MC $mcText${if (ldText.isNotBlank()) " · $ldText" else ""} · ${formatBytesCompact(ver.sizeBytes)}"
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        textSize = 10f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    row.addView(info)
+
+                    val installBtn = androidx.appcompat.widget.AppCompatButton(this@MainActivity).apply {
+                        text = "Pasang"
+                        isAllCaps = false
+                        textSize = 11f
+                        setTextColor(Color.WHITE)
+                        setTypeface(null, Typeface.BOLD)
+                        backgroundTintList = null
+                        stateListAnimator = null
+                        setBackgroundResource(R.drawable.bg_xora_btn_active)
+                        minHeight = 0
+                        minimumHeight = 0
+                        setPadding((12f * dp).toInt(), (6f * dp).toInt(), (12f * dp).toInt(), (6f * dp).toInt())
+                        setOnClickListener {
+                            isEnabled = false
+                            text = "0%"
+                            val app = application as NexoraApplication
+                            val targetDir = File(app.storageManager.baseDir, ".minecraft/$targetDirName")
+                            lifecycleScope.launch {
+                                val dlRes = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        ModrinthBrowseClient.downloadProjectFile(
+                                            downloadUrl = ver.downloadUrl,
+                                            targetDir = targetDir,
+                                            rawFileName = ver.fileName
+                                        ) { pct ->
+                                            runOnUiThread { text = "$pct%" }
+                                        }
+                                    }
+                                }
+                                dlRes.onSuccess { savedFile ->
+                                    text = "Terpasang"
+                                    setBackgroundResource(R.drawable.bg_xora_btn_glass)
+                                    showToast("Berhasil dipasang: ${savedFile.name}")
+                                    showManagerNotice("Terpasang ke .minecraft/$targetDirName/${savedFile.name}")
+                                    updateContentTabCounts()
+                                }.onFailure { err ->
+                                    isEnabled = true
+                                    text = "Pasang"
+                                    showToast("Gagal mengunduh: ${err.message}")
+                                }
+                            }
+                        }
+                    }
+                    row.addView(installBtn)
+                    versionsContainer.addView(row)
+                }
+            }.onFailure { err ->
+                versionsStatus.text = "Gagal mengambil versi: ${err.message ?: "Coba lagi"}"
+            }
+        }
+    }
+
+    private fun renderBrowseDownloadsView() {
+        val dc = binding.dashContent
+        dc.llBrowseLoading.visibility = View.GONE
+        dc.llBrowseError.visibility = View.GONE
+        dc.browseScrollView.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val queue = withContext(Dispatchers.IO) {
+                runCatching { JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue") ?: JSONArray() }
+                    .getOrElse { JSONArray() }
+            }
+            val container = dc.browseListContainer
+            container.removeAllViews()
+            var count = 0
+            val dl = lastDownloadState
+            if (dl.versionId.isNotBlank() && (dl.active || dl.failed || dl.completed)) {
+                count++
+                addManagerCard(
+                    container = container,
+                    title = "Minecraft ${dl.versionId}",
+                    subtitle = "${dl.stage} · ${dl.progress}%",
+                    badge = if (dl.failed) "GAGAL" else if (dl.completed) "SELESAI" else "MENGUNDUH",
+                    badgeActive = dl.active || dl.completed,
+                    actions = if (dl.active) listOf("Batalkan" to (false to { viewModel.cancelActiveVersionDownload() })) else emptyList()
+                )
+            }
+            for (i in 0 until queue.length()) {
+                val obj = queue.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val url = obj.optString("url")
+                val status = obj.optString("status", "queued")
+                count++
+                addManagerCard(
+                    container = container,
+                    title = url.substringAfterLast('/').ifBlank { id },
+                    subtitle = "$status · $url",
+                    badge = status.uppercase(Locale.US),
+                    badgeActive = status == "completed" || status == "downloading",
+                    actions = listOf(
+                        "Hapus" to (false to {
+                            if (id.isNotBlank()) {
+                                lifecycleScope.launch {
+                                    withContext(Dispatchers.IO) { JavaCoreEngine.cancelDownload(id) }
+                                    renderBrowseDownloadsView()
+                                }
+                            }
+                        })
+                    )
+                )
+            }
+            dc.tvBrowseStats.text = "$count tugas unduhan"
+            if (count == 0) {
+                addManagerEmpty(container, "Belum ada tugas unduhan tercatat. Pasang Mod, Modpack, Paket sumber, atau Shader untuk memantau statusnya di sini.")
+            }
         }
     }
 
@@ -3325,8 +5783,14 @@ class MainActivity : AppCompatActivity() {
                     JSONObject(JavaContentManager.scanMods(gameDir)).optJSONArray("mods") ?: JSONArray()
                 }.getOrElse { JSONArray() }
             }
-            val container = binding.dashContent.mgrListContainer
+            val container = activeLocalContentContainer()
             container.removeAllViews()
+            if (isBrowseShellMode(activeManagerMode)) {
+                binding.dashContent.llBrowseLoading.visibility = View.GONE
+                binding.dashContent.llBrowseError.visibility = View.GONE
+                binding.dashContent.browseScrollView.visibility = View.VISIBLE
+                binding.dashContent.tvBrowseStats.text = "${arr.length()} mod terpasang di .minecraft/mods"
+            }
             val q = mgrSearchQuery.lowercase(Locale.US)
             var shown = 0
             for (i in 0 until arr.length()) {
@@ -3399,8 +5863,14 @@ class MainActivity : AppCompatActivity() {
             }
             val arr = loaded.first
             val enabledList = loaded.second
-            val container = binding.dashContent.mgrListContainer
+            val container = activeLocalContentContainer()
             container.removeAllViews()
+            if (isBrowseShellMode(activeManagerMode)) {
+                binding.dashContent.llBrowseLoading.visibility = View.GONE
+                binding.dashContent.llBrowseError.visibility = View.GONE
+                binding.dashContent.browseScrollView.visibility = View.VISIBLE
+                binding.dashContent.tvBrowseStats.text = "${arr.length()} resource pack terpasang di .minecraft/resourcepacks"
+            }
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val fileName = obj.optString("fileName")
@@ -3466,8 +5936,14 @@ class MainActivity : AppCompatActivity() {
             val arr = loaded.first
             val activeName = loaded.second
             val shadersEnabled = loaded.third
-            val container = binding.dashContent.mgrListContainer
+            val container = activeLocalContentContainer()
             container.removeAllViews()
+            if (isBrowseShellMode(activeManagerMode)) {
+                binding.dashContent.llBrowseLoading.visibility = View.GONE
+                binding.dashContent.llBrowseError.visibility = View.GONE
+                binding.dashContent.browseScrollView.visibility = View.VISIBLE
+                binding.dashContent.tvBrowseStats.text = "${arr.length()} shader terpasang di .minecraft/shaderpacks"
+            }
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val fileName = obj.optString("fileName")
@@ -3526,8 +6002,14 @@ class MainActivity : AppCompatActivity() {
                     ext == "mrpack" || ext == "zip"
                 }?.sortedBy { it.name.lowercase(Locale.US) }.orEmpty()
             }
-            val container = binding.dashContent.mgrListContainer
+            val container = activeLocalContentContainer()
             container.removeAllViews()
+            if (isBrowseShellMode(activeManagerMode)) {
+                binding.dashContent.llBrowseLoading.visibility = View.GONE
+                binding.dashContent.llBrowseError.visibility = View.GONE
+                binding.dashContent.browseScrollView.visibility = View.VISIBLE
+                binding.dashContent.tvBrowseStats.text = "${files.size} modpack tersimpan di .minecraft/modpacks"
+            }
             files.forEach { file ->
                 addManagerCard(
                     container = container,

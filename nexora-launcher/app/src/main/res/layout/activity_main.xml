@@ -587,6 +587,17 @@
                         android:textSize="11.5sp" />
 
                     <Button
+                        android:id="@+id/btnVerOpenLoaderModal"
+                        style="@style/Widget.Nexora.GlassAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginBottom="6dp"
+                        android:background="@drawable/bg_xora_btn_active"
+                        android:text="Pilih Versi &amp; Modloader (Fabric / Forge / NeoForge / Quilt / OptiFine)"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
                         android:id="@+id/btnVerOpenFullManager"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
@@ -944,6 +955,12 @@
                 </FrameLayout>
             </ScrollView>
         </FrameLayout>
+
+        <!-- 9b. Pilih Versi & Modloader 2-Step Modal (Vanilla / OptiFine / Fabric / Forge / NeoForge / Quilt) -->
+        <include
+            android:id="@+id/versionLoaderModal"
+            layout="@layout/layout_xora_version_loader_modal"
+            android:visibility="gone" />
 
         <!-- 10. Siapkan Xora First-time Setup Overlay -->
         <include
