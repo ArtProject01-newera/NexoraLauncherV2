@@ -395,9 +395,9 @@ class NexoraWebBridge(
                         LoaderCatalogClient.saveLoaderProfileJson(
                             loader = loader,
                             mcVersion = versionId,
-                            entry = entry,
-                            gameDir = inst.gameDir,
-                            minecraftRoot = app.storageManager.minecraftDir
+                            loaderVersion = entry.version,
+                            installerUrl = entry.installerUrl ?: entry.metadataUrl,
+                            gameDir = inst.gameDir
                         )
                     }
                 }
