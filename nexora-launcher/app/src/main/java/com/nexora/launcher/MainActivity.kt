@@ -1214,13 +1214,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun computeDirSize(dir: File): Long {
-        if (!dir.exists()) return 0L
-        var total = 0L
-        runCatching {
-            dir.walkTopDown().maxDepth(5).filter { it.isFile }.forEach { total += it.length() }
+    private fun computeDirSize(dir: File): Long = computeDirSizeSafe(dir, maxDepth = 5, currentDepth = 0)
+
+    private fun computeDirSizeSafe(dir: File, maxDepth: Int, currentDepth: Int): Long {
+        if (currentDepth > maxDepth) return 0L
+        return try {
+            if (!dir.exists()) return 0L
+            if (dir.isFile) return dir.length()
+            val children: Array<File> = dir.listFiles() ?: return 0L
+            var total = 0L
+            for (child: File in children) {
+                total += try {
+                    if (child.isFile) child.length()
+                    else if (child.isDirectory) computeDirSizeSafe(child, maxDepth, currentDepth + 1)
+                    else 0L
+                } catch (_: SecurityException) {
+                    0L
+                } catch (_: java.io.IOException) {
+                    0L
+                }
+            }
+            total
+        } catch (_: SecurityException) {
+            0L
+        } catch (_: java.io.IOException) {
+            0L
         }
-        return total
     }
 
     private fun loadSavedCustomSkin(app: NexoraApplication) {
@@ -2141,10 +2160,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun openMinecraftFileManagerDialog() {
         if (isFinishing || isDestroyed) return
+        val app: NexoraApplication = application as NexoraApplication
+        val gameDir: File = app.storageManager.minecraftDir
         lifecycleScope.launch {
-            val summary = withContext(Dispatchers.IO) {
-                val gameDir = File(app.storageManager.baseDir, ".minecraft").apply { mkdirs() }
-                val folders = listOf(
+            val summary: String = withContext<String>(Dispatchers.IO) {
+                try {
+                    if (!gameDir.exists()) {
+                        gameDir.mkdirs()
+                    }
+                } catch (_: SecurityException) {
+                    // Directory may be temporarily inaccessible; continue safely.
+                } catch (_: java.io.IOException) {
+                    // Ignore creation failure and report folder state below.
+                }
+                val folders: List<Pair<String, String>> = listOf(
                     "mods" to "Mods (.jar)",
                     "resourcepacks" to "Resource Packs (.zip)",
                     "shaderpacks" to "Shaders (.zip)",
@@ -2154,13 +2183,32 @@ class MainActivity : AppCompatActivity() {
                     "logs" to "Logs",
                     "screenshots" to "Screenshots"
                 )
-                folders.joinToString("\n") { (dirName, label) ->
-                    val f = File(gameDir, dirName)
-                    val files = f.listFiles()?.toList().orEmpty()
-                    val count = files.size
-                    val bytes = files.sumOf { item ->
-                        if (item.isFile) item.length()
-                        else item.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                folders.joinToString("\n") { entry: Pair<String, String> ->
+                    val dirName: String = entry.first
+                    val label: String = entry.second
+                    val targetDir: File = File(gameDir, dirName)
+                    val files: List<File> = try {
+                        if (targetDir.exists() && targetDir.isDirectory) {
+                            targetDir.listFiles()?.toList().orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                    } catch (_: SecurityException) {
+                        emptyList()
+                    } catch (_: java.io.IOException) {
+                        emptyList()
+                    }
+                    val count: Int = files.size
+                    val bytes: Long = files.sumOf { item: File ->
+                        try {
+                            if (item.isFile) item.length()
+                            else if (item.isDirectory) computeDirSizeSafe(item, maxDepth = 8, currentDepth = 0)
+                            else 0L
+                        } catch (_: SecurityException) {
+                            0L
+                        } catch (_: java.io.IOException) {
+                            0L
+                        }
                     }
                     if (count == 0) "• $label: kosong"
                     else "• $label: $count item (${formatBytesCompact(bytes)})"
@@ -5690,20 +5738,28 @@ class MainActivity : AppCompatActivity() {
         dc.llBrowseError.visibility = View.GONE
         dc.browseScrollView.visibility = View.VISIBLE
         lifecycleScope.launch {
-            val queue = withContext(Dispatchers.IO) {
+            val queue: JSONArray = withContext<JSONArray>(Dispatchers.IO) {
                 runCatching { JSONObject(JavaCoreEngine.getDownloadQueue()).optJSONArray("queue") ?: JSONArray() }
                     .getOrElse { JSONArray() }
             }
+            if (isFinishing || isDestroyed) return@launch
             val container = dc.browseListContainer
             container.removeAllViews()
             var count = 0
-            val dl = lastDownloadState
+            val dl: VersionDownloadState = lastDownloadState
             if (dl.versionId.isNotBlank() && (dl.active || dl.failed || dl.completed)) {
                 count++
+                val stageText: String = dl.phase.ifBlank { dl.label }.ifBlank {
+                    when {
+                        dl.failed -> "Gagal"
+                        dl.completed -> "Selesai"
+                        else -> "Mengunduh"
+                    }
+                }
                 addManagerCard(
                     container = container,
                     title = "Minecraft ${dl.versionId}",
-                    subtitle = "${dl.stage} · ${dl.progress}%",
+                    subtitle = "$stageText · ${dl.progress}%",
                     badge = if (dl.failed) "GAGAL" else if (dl.completed) "SELESAI" else "MENGUNDUH",
                     badgeActive = dl.active || dl.completed,
                     actions = if (dl.active) listOf("Batalkan" to (false to { viewModel.cancelActiveVersionDownload() })) else emptyList()
@@ -5711,9 +5767,10 @@ class MainActivity : AppCompatActivity() {
             }
             for (i in 0 until queue.length()) {
                 val obj = queue.optJSONObject(i) ?: continue
-                val id = obj.optString("id")
-                val url = obj.optString("url")
-                val status = obj.optString("status", "queued")
+                val id: String = obj.optString("id")
+                val url: String = obj.optString("url")
+                val status: String = obj.optString("status", "queued")
+                val isActiveTask: Boolean = status == "queued" || status == "downloading"
                 count++
                 addManagerCard(
                     container = container,
@@ -5722,11 +5779,19 @@ class MainActivity : AppCompatActivity() {
                     badge = status.uppercase(Locale.US),
                     badgeActive = status == "completed" || status == "downloading",
                     actions = listOf(
-                        "Hapus" to (false to {
+                        (if (isActiveTask) "Batalkan" else "Hapus") to (false to {
                             if (id.isNotBlank()) {
                                 lifecycleScope.launch {
-                                    withContext(Dispatchers.IO) { JavaCoreEngine.cancelDownload(id) }
-                                    renderBrowseDownloadsView()
+                                    withContext<Boolean>(Dispatchers.IO) {
+                                        if (isActiveTask) {
+                                            JavaCoreEngine.cancelDownload(id)
+                                        } else {
+                                            JavaCoreEngine.removeDownload(id)
+                                        }
+                                    }
+                                    if (!isFinishing && !isDestroyed) {
+                                        renderBrowseDownloadsView()
+                                    }
                                 }
                             }
                         })

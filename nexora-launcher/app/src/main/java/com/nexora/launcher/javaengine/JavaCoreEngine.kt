@@ -328,13 +328,24 @@ object JavaCoreEngine {
 
     fun enqueueDownload(requestJson: String): String {
         val req = JSONObject(requestJson)
-        val rawUrl = req.getString("url")
+        val rawUrl = req.getString("url").trim()
         assertOfficialHttps(rawUrl)
+        val destination = req.optString("destination", "").trim()
+        val existingActive = downloadQueue.firstOrNull { item ->
+            val st = item.optString("status")
+            (st == "queued" || st == "downloading") &&
+                item.optString("url") == rawUrl &&
+                item.optString("destination") == destination
+        }
+        if (existingActive != null) {
+            appendLog("[DOWNLOAD] Skipped duplicate active task ${existingActive.optString("id")} -> $rawUrl")
+            return existingActive.toString()
+        }
         val id = "dl_${UUID.randomUUID().toString().take(12)}"
         val task = JSONObject()
             .put("id", id)
             .put("url", rawUrl)
-            .put("destination", req.optString("destination", ""))
+            .put("destination", destination)
             .put("status", "queued")
             .put("bytesDownloaded", 0L)
             .put("totalBytes", 0L)
@@ -348,6 +359,60 @@ object JavaCoreEngine {
         val item = downloadQueue.firstOrNull { it.optString("id") == taskId } ?: return false
         item.put("status", status)
         return true
+    }
+
+    fun cancelDownload(taskId: String): Boolean {
+        if (taskId.isBlank()) return false
+        val item = downloadQueue.firstOrNull { it.optString("id") == taskId } ?: return false
+        val currentStatus = item.optString("status", "queued")
+        if (currentStatus == "completed") {
+            return false
+        }
+        if (currentStatus != "cancelled") {
+            item.put("status", "cancelled")
+            item.put("cancelledAt", System.currentTimeMillis())
+        }
+        cleanupPartialDownload(item.optString("destination", ""))
+        appendLog("[DOWNLOAD] Cancelled $taskId")
+        return true
+    }
+
+    fun removeDownload(taskId: String): Boolean {
+        if (taskId.isBlank()) return false
+        val item = downloadQueue.firstOrNull { it.optString("id") == taskId } ?: return false
+        val currentStatus = item.optString("status", "queued")
+        if (currentStatus == "queued" || currentStatus == "downloading") {
+            cancelDownload(taskId)
+        }
+        val removed = downloadQueue.remove(item)
+        if (removed) {
+            appendLog("[DOWNLOAD] Removed $taskId from queue")
+        }
+        return removed
+    }
+
+    private fun cleanupPartialDownload(destination: String) {
+        val raw = destination.trim()
+        if (raw.isEmpty()) return
+        runCatching {
+            val target = File(raw).canonicalFile
+            val allowedRoots = listOfNotNull(baseDir, internalDataDir, cacheDir)
+                .mapNotNull { root -> runCatching { root.canonicalPath }.getOrNull() }
+            val targetPath = target.path
+            val isInsideStorage = allowedRoots.any { root ->
+                targetPath == root || targetPath.startsWith(root + File.separator)
+            }
+            if (!isInsideStorage) return
+            val parent = target.parentFile ?: return
+            listOf(
+                File(parent, "${target.name}.part"),
+                File(parent, "${target.name}.tmp")
+            ).forEach { partial ->
+                if (partial.exists() && partial.isFile) {
+                    partial.delete()
+                }
+            }
+        }
     }
 
     fun getDownloadQueue(): String {
