@@ -560,6 +560,12 @@ jobs:
           cat release-artifacts/SHA256SUMS.txt
           {
             echo "### Xora Launcher ${{ matrix.short }} (${{ matrix.abi }}) APK Audit"
+            if [ "${NEXORA_HAS_PERSISTENT_DEBUG_KEY:-false}" = "true" ]; then
+              echo "- **Debug Signing:** Persistent GitHub Secret (\`NEXORA_DEBUG_KEYSTORE_BASE64\`)"
+            else
+              echo "- **Debug Signing:** ⚠️ Cache fallback (configure \`NEXORA_DEBUG_KEYSTORE_BASE64\` to prevent \`INSTALL_FAILED_UPDATE_INCOMPATIBLE\`)"
+            fi
+            echo "- **Base versionCode:** \`${NEXORA_VERSION_CODE:-unknown}\` (ARMv7 \`1000+\`, ARM64 \`2000+\`)"
             echo '```'
             cat release-artifacts/APK-AUDIT.txt
             echo '```'

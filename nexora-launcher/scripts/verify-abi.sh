@@ -357,7 +357,14 @@ for name in apks:
                     emit(f"file ({so_name})   : {desc}", report_lines)
                 if readelf_bin:
                     d_res = subprocess.run([readelf_bin, "-d", so_path], capture_output=True, text=True)
-                    needed = re.findall(r"Shared library: \[([^\]]+)\]", d_res.stdout or "")
+                    dyn_out = d_res.stdout or ""
+                    if "TEXTREL" in dyn_out:
+                        print(
+                            f"ERROR: Forbidden TEXTREL (text relocation) detected in {name}:{so_name}; Android 6.0+ rejects loading it.",
+                            file=sys.stderr,
+                        )
+                        sys.exit(1)
+                    needed = re.findall(r"Shared library: \[([^\]]+)\]", dyn_out)
                     emit(f"DT_NEEDED ({so_name}): {', '.join(needed) if needed else 'none'}", report_lines)
                     for dep in needed:
                         if dep not in ANDROID_SYSTEM_LIBS and dep not in native_names:
@@ -437,8 +444,50 @@ for name in apks:
                     sys.exit(1)
             else:
                 emit("extractNativeLibs    : NOT EXPLICIT (defaults to AGP packaging)", report_lines)
-            if "MainActivity" in xml_res.stdout and "exported" in xml_res.stdout:
-                emit("MainActivity exported: PRESENT", report_lines)
+            if re.search(r"android:testOnly\([^)]*\)=\([^)]*\)(0xffffffff|true|0x1)", xml_res.stdout):
+                print(f"ERROR: {name} has android:testOnly=true; PackageInstaller rejects sideloading.", file=sys.stderr)
+                sys.exit(1)
+            # Android 12+ requires android:exported on every activity/service/receiver with <intent-filter>
+            cur_tag = None
+            cur_indent = -1
+            cur_name = ""
+            cur_exported = False
+            cur_has_filter = False
+            missing_exported: list[str] = []
+            for raw_line in xml_res.stdout.splitlines():
+                stripped = raw_line.lstrip(" ")
+                indent = len(raw_line) - len(stripped)
+                if cur_tag is not None and stripped.startswith(("E: ", "A: ")) and indent <= cur_indent:
+                    if cur_has_filter and not cur_exported:
+                        missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
+                    cur_tag = None
+                m_el = re.match(r"E: (activity|activity-alias|service|receiver)\b", stripped)
+                if m_el:
+                    if cur_tag is not None and cur_has_filter and not cur_exported:
+                        missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
+                    cur_tag = m_el.group(1)
+                    cur_indent = indent
+                    cur_name = ""
+                    cur_exported = False
+                    cur_has_filter = False
+                elif cur_tag is not None:
+                    if indent == cur_indent + 2 and stripped.startswith("A: android:name"):
+                        m_nm = re.search(r'="([^"]+)"', stripped)
+                        if m_nm:
+                            cur_name = m_nm.group(1)
+                    elif indent == cur_indent + 2 and stripped.startswith("A: android:exported"):
+                        cur_exported = True
+                    elif stripped.startswith("E: intent-filter"):
+                        cur_has_filter = True
+            if cur_tag is not None and cur_has_filter and not cur_exported:
+                missing_exported.append(f"{cur_tag}:{cur_name or '?'}")
+            if missing_exported:
+                print(
+                    f"ERROR: Components with <intent-filter> missing android:exported in {name}: {missing_exported}",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            emit("exported check       : PASS (all intent-filter components explicit)", report_lines)
     elif aapt_bin:
         res = subprocess.run([aapt_bin, "dump", "badging", path], capture_output=True, text=True)
         if res.returncode == 0:
