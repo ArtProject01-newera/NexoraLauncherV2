@@ -5,6 +5,10 @@ import JSZip from 'jszip';
 import type { GameInstanceRecord } from './server-launch';
 import type { InstalledModView } from './server-mods';
 import { GPU_PROFILES, type GpuProfile } from './server-renderers';
+import {
+  evaluateExactShaderCompatibility,
+  validateShaderZipBuffer,
+} from './server-shaders';
 
 export const OFFICIAL_PACK_AND_SHADER_HOSTS = new Set([
   'api.modrinth.com',
@@ -131,10 +135,23 @@ export interface ShaderCompatibilityDetail {
   status: 'compatible' | 'limited' | 'unsupported';
   mcVersion: string;
   detectedLoader: 'iris' | 'optifine' | 'conflict' | 'none';
+  exactLoader?: 'iris' | 'oculus' | 'optifine' | 'conflict' | 'none';
   detectedLoaderLabel: string;
   hasIris: boolean;
+  hasOculus?: boolean;
   hasSodium: boolean;
+  hasEmbeddium?: boolean;
   hasOptiFine: boolean;
+  canActivateShaders?: boolean;
+  recommendedLoader?: {
+    id: 'iris' | 'oculus' | 'optifine';
+    label: string;
+    modrinthProjectId: string | null;
+    supportedGameLoader: string;
+    requiresSodium: boolean;
+    installUrl: string;
+    note: string;
+  } | null;
   rendererId: string;
   rendererLabel: string;
   gpuProfileId: string;
@@ -904,121 +921,7 @@ export function evaluateShaderCompatibility(params: {
   gpuProfileId?: string;
   stageCounts?: { vsh: number; fsh: number; gsh: number; csh: number };
 }): ShaderCompatibilityDetail {
-  const { inst, mods } = params;
-  const { hasIris, hasSodium, hasOptiFine } = detectShaderLoadersFromMods(mods);
-  const rendererId = (params.rendererId && params.rendererId !== 'auto' ? params.rendererId : inst.rendererId) || 'mobileglues';
-  const gpuProfile: GpuProfile =
-    GPU_PROFILES.find((p) => p.id === (params.gpuProfileId || 'host-container')) || GPU_PROFILES[0];
-
-  const rendererLabelMap: Record<string, string> = {
-    mobileglues: 'MobileGlues',
-    krypton: 'Krypton Wrapper',
-    kopper_zink: 'Kopper Zink',
-    gl4es: 'GL4ES',
-    virglrenderer: 'VirGLRenderer',
-    freedreno: 'Freedreno (Adreno)',
-    panfrost: 'Panfrost (Mali)',
-    auto: 'Auto (MobileGlues)',
-  };
-  const effectiveRenderer = rendererId === 'auto' ? 'mobileglues' : rendererId;
-  const notes: string[] = [];
-  let status: 'compatible' | 'limited' | 'unsupported' = 'compatible';
-
-  let detectedLoader: ShaderCompatibilityDetail['detectedLoader'] = 'none';
-  let detectedLoaderLabel = 'Belum ada shader loader';
-
-  if (hasIris && hasOptiFine) {
-    detectedLoader = 'conflict';
-    detectedLoaderLabel = 'Konflik (Iris + OptiFine)';
-    status = 'unsupported';
-    notes.push('Iris/Oculus dan OptiFine tidak dapat berjalan bersamaan dalam satu instance.');
-  } else if (hasIris) {
-    detectedLoader = 'iris';
-    detectedLoaderLabel = hasSodium ? 'Iris Shaders + Sodium' : 'Iris Shaders (tanpa Sodium)';
-    if (!hasSodium) {
-      status = 'limited';
-      notes.push('Iris disarankan dipasangkan dengan Sodium agar pipeline render stabil dan lebih cepat.');
-    }
-  } else if (hasOptiFine) {
-    detectedLoader = 'optifine';
-    detectedLoaderLabel = 'OptiFine';
-    if (hasSodium) {
-      status = 'unsupported';
-      notes.push('OptiFine tidak kompatibel dengan Sodium dalam satu instance.');
-    }
-  } else {
-    status = 'unsupported';
-    notes.push(
-      `Belum ada mod shader loader di instance '${inst.name}'. Pasang Iris Shaders (+ Sodium) atau OptiFine yang sesuai dengan Minecraft ${inst.versionId}.`
-    );
-  }
-
-  switch (effectiveRenderer) {
-    case 'mobileglues':
-      if (status === 'compatible') status = 'limited';
-      notes.push(
-        'MobileGlues mendukung terjemahan GLSL modern untuk banyak shader Iris, namun compute shader berat tetap bisa gagal pada driver tertentu.'
-      );
-      break;
-    case 'kopper_zink':
-      if (!gpuProfile.vulkanSupported) {
-        status = 'unsupported';
-        notes.push(`Kopper Zink membutuhkan Vulkan, tetapi profil GPU '${gpuProfile.gpuModel}' tidak mendukung Vulkan.`);
-      } else {
-        if (status === 'compatible') status = 'limited';
-        notes.push('Kopper Zink menjalankan OpenGL di atas Vulkan; performa & ekstensi shader sangat bergantung pada driver Vulkan perangkat.');
-      }
-      break;
-    case 'krypton':
-      if (status === 'compatible') status = 'limited';
-      notes.push('Krypton Wrapper bersifat eksperimental untuk shader GLSL kompleks; uji mulai dari profil Low/Lite.');
-      break;
-    case 'gl4es':
-      status = 'unsupported';
-      notes.push('GL4ES hanya memaparkan OpenGL 2.1 legacy sehingga sebagian besar shader modern (GLSL 330+/430+) tidak dapat dikompilasi.');
-      break;
-    case 'virglrenderer':
-      if (status === 'compatible') status = 'limited';
-      notes.push('VirGLRenderer bergantung pada kemampuan GPU virtual/host; shader berat sering mengalami drop FPS atau error.');
-      break;
-    default:
-      if (status === 'compatible') status = 'limited';
-      notes.push(`Renderer ${rendererLabelMap[effectiveRenderer] || effectiveRenderer} perlu diverifikasi langsung pada perangkat Android yang didukung.`);
-      break;
-  }
-
-  if (params.stageCounts && params.stageCounts.csh > 0) {
-    notes.push(`Shader ini memiliki ${params.stageCounts.csh} compute shader (.csh); membutuhkan OpenGL ES 3.2 / driver modern.`);
-    if (gpuProfile.glesMajor * 10 + gpuProfile.glesMinor < 32) {
-      status = 'unsupported';
-      notes.push(`Profil GPU ${gpuProfile.gpuModel} hanya melaporkan GLES ${gpuProfile.glesMajor}.${gpuProfile.glesMinor} (compute shader tidak didukung penuh).`);
-    }
-  }
-
-  if (gpuProfile.id === 'host-container') {
-    status = 'unsupported';
-    notes.push('Lingkungan host saat ini adalah container Linux non-Android tanpa GPU/EGL Android. Aktivasi file konfigurasi berhasil, tetapi render shader hanya dapat diverifikasi di perangkat Android.');
-  } else if (gpuProfile.glesMajor * 10 + gpuProfile.glesMinor < 32) {
-    notes.push(`GPU ${gpuProfile.gpuModel} memakai GLES ${gpuProfile.glesMajor}.${gpuProfile.glesMinor}; disarankan GLES 3.2+ untuk shader modern.`);
-  }
-
-  return {
-    status,
-    mcVersion: inst.versionId,
-    detectedLoader,
-    detectedLoaderLabel,
-    hasIris,
-    hasSodium,
-    hasOptiFine,
-    rendererId: effectiveRenderer,
-    rendererLabel: rendererLabelMap[effectiveRenderer] || effectiveRenderer,
-    gpuProfileId: gpuProfile.id,
-    gpuModel: gpuProfile.gpuModel,
-    glesVersion: `GLES ${gpuProfile.glesMajor}.${gpuProfile.glesMinor}`,
-    vulkanSupported: gpuProfile.vulkanSupported,
-    notes,
-    disclaimer: 'Shader tidak dijamin berjalan pada semua GPU Android. Kompatibilitas bergantung pada versi Minecraft, shader loader, renderer, dan driver GPU perangkat.',
-  };
+  return evaluateExactShaderCompatibility(params);
 }
 
 export async function scanInstanceShaders(
@@ -1107,9 +1010,11 @@ export async function importShaderBuffer(
   if (!safeName || !safeName.toLowerCase().endsWith('.zip')) {
     throw new Error('Nama file shader tidak valid atau bukan .zip.');
   }
-  const meta = await inspectShaderZipBuffer(buffer);
-  if (!meta.validStructure) {
-    throw new Error('Arsip shader tidak memiliki folder shaders/ yang valid sesuai standar Minecraft Java.');
+  const validation = await validateShaderZipBuffer(buffer);
+  if (!validation.validStructure) {
+    throw new Error(
+      validation.rejectionReason || 'Arsip shader tidak memiliki folder shaders/ yang valid sesuai standar Minecraft Java.'
+    );
   }
   ensureDir(inst.shaderpacksDir);
   const dest = confineInside(inst.shaderpacksDir, safeName);
@@ -1255,8 +1160,8 @@ function setPackCache(key: string, value: unknown, ttlMs = PACK_CACHE_TTL_MS): v
   PACK_SEARCH_CACHE.set(key, { expiresAt: Date.now() + ttlMs, value });
 }
 
-function normalizeContentSort(sort?: string): 'relevance' | 'downloads' | 'newest' | 'updated' {
-  if (sort === 'downloads' || sort === 'newest' || sort === 'updated') return sort;
+function normalizeContentSort(sort?: string): 'relevance' | 'downloads' | 'follows' | 'newest' | 'updated' {
+  if (sort === 'downloads' || sort === 'follows' || sort === 'newest' || sort === 'updated') return sort;
   return 'relevance';
 }
 
@@ -1343,7 +1248,7 @@ export async function searchModrinthContentPaged(params: {
         developer: h.author,
         description: h.description,
         latestVersion: h.latest_version || null,
-        gameVersions: (h.versions || []).slice(-8),
+        gameVersions: Array.isArray(h.versions) ? h.versions : [],
         loaders: actualLoaders,
         downloads: h.downloads || 0,
         license: h.license || null,
@@ -1528,7 +1433,11 @@ export async function searchCurseForgeContent(
   };
 }
 
-export async function downloadOfficialZip(downloadUrl: string, expectedSha1?: string | null): Promise<Buffer> {
+export async function downloadOfficialZip(
+  downloadUrl: string,
+  expectedSha1?: string | null,
+  expectedSha512?: string | null
+): Promise<Buffer> {
   const parsed = ensureOfficialPackOrShaderUrl(downloadUrl);
   const res = await fetch(parsed.toString(), { headers: { 'User-Agent': USER_AGENT } });
   if (!res.ok) throw new Error(`Gagal mengunduh dari sumber resmi: HTTP ${res.status}`);
@@ -1536,6 +1445,12 @@ export async function downloadOfficialZip(downloadUrl: string, expectedSha1?: st
   if (len > MAX_PACK_BYTES) throw new Error('Ukuran unduhan melebihi batas 60 MB.');
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_PACK_BYTES) throw new Error('Ukuran file yang diunduh melebihi batas 60 MB.');
+  if (expectedSha512) {
+    const actualSha512 = crypto.createHash('sha512').update(buf).digest('hex');
+    if (actualSha512.toLowerCase() !== expectedSha512.trim().toLowerCase()) {
+      throw new Error('Verifikasi SHA-512 gagal; file ditolak.');
+    }
+  }
   if (expectedSha1) {
     const actualSha1 = crypto.createHash('sha1').update(buf).digest('hex');
     if (actualSha1.toLowerCase() !== expectedSha1.trim().toLowerCase()) {

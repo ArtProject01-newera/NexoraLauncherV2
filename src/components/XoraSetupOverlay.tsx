@@ -10,6 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { getAndroidDeviceInfo } from '../bridge/androidBridge';
 
 export type SetupAbi = 'arm64-v8a' | 'armeabi-v7a';
 
@@ -105,8 +106,6 @@ export interface SetupSnapshot {
   updatedAt: string;
 }
 
-const MC_PRESETS = ['1.21.4', '1.20.4', '1.16.5', '1.8.9'];
-
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
@@ -154,8 +153,11 @@ export function XoraSetupOverlay({
   onEnterLauncher,
   onStatusChange,
 }: XoraSetupOverlayProps) {
-  const [mcVersion, setMcVersion] = useState<string>(initialMcVersion || '1.21.4');
-  const [abi, setAbi] = useState<SetupAbi>('arm64-v8a');
+  const [mcVersion] = useState<string>(initialMcVersion || '1.21.4');
+  const [abi] = useState<SetupAbi>(() => {
+    const devAbi = getAndroidDeviceInfo()?.abi;
+    return devAbi === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a';
+  });
   const [snapshot, setSnapshot] = useState<SetupSnapshot | null>(null);
   const [checking, setChecking] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -352,22 +354,17 @@ export function XoraSetupOverlay({
       role="dialog"
       aria-label="Siapkan Nexora"
     >
-      {/* Left: 2-column 10-card component list */}
-      <section className="xora-glass rounded-[24px] p-3.5 overflow-y-auto flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2 px-1">
+      {/* Left: 2-column component list filling viewport height */}
+      <section className="xora-glass rounded-[22px] p-3.5 overflow-y-auto flex flex-col gap-2.5 min-w-0 min-h-0 h-full">
+        <div className="flex items-center justify-between gap-2 px-1 shrink-0">
           <div className="text-[11px] font-medium text-white/75">
             {checking && !snapshot
               ? 'Memeriksa file dan metadata resmi…'
               : `${snapshot?.installedRequiredCount ?? 0} dari ${snapshot?.totalRequiredCount ?? 0} komponen wajib terpasang`}
           </div>
-          {compat && (
-            <div className="text-[11px] text-[#ffd27a] font-medium">
-              Java {compat.requiredJavaMajor} · {compat.selectedAbi}
-            </div>
-          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0 content-start">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0 content-stretch auto-rows-[minmax(108px,1fr)]">
           {components.length === 0 && (
             <div className="col-span-full py-12 flex flex-col items-center justify-center gap-2 text-white/70 text-xs">
               <Loader2 className="w-5 h-5 animate-spin text-[#ffb000]" aria-hidden="true" />
@@ -563,7 +560,7 @@ export function XoraSetupOverlay({
       </section>
 
       {/* Right: Siapkan Nexora summary & primary controls */}
-      <aside className="xora-glass rounded-[24px] p-5 flex flex-col gap-3 text-center overflow-y-auto">
+      <aside className="xora-glass rounded-[22px] p-5 flex flex-col gap-4 text-center overflow-y-auto min-w-0 min-h-0 h-full">
         <img
           src="./src/assets/images/xora_logo.png"
           alt="Logo Nexora"
@@ -576,54 +573,6 @@ export function XoraSetupOverlay({
           <p className="text-[12px] leading-relaxed text-white/85 mt-1">
             Semua runtime Java dan library diunduh langsung dari sumber resmi dan diverifikasi checksum sebelum digunakan.
           </p>
-        </div>
-
-        {/* Compatibility controls */}
-        <div className="text-left space-y-2 rounded-2xl bg-black/30 border border-white/10 p-3 text-[11px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-white/65">Versi MC</span>
-            <select
-              aria-label="Versi Minecraft untuk instalasi"
-              value={mcVersion}
-              disabled={installingAny}
-              onChange={(e) => setMcVersion(e.target.value)}
-              className="bg-[#202027] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
-            >
-              {MC_PRESETS.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-white/65">Target ABI</span>
-            <select
-              aria-label="Arsitektur ABI perangkat"
-              value={abi}
-              disabled={installingAny}
-              onChange={(e) => setAbi(e.target.value === 'armeabi-v7a' ? 'armeabi-v7a' : 'arm64-v8a')}
-              className="bg-[#202027] text-white border border-white/20 rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
-            >
-              <option value="arm64-v8a">arm64-v8a (64-bit)</option>
-              <option value="armeabi-v7a">armeabi-v7a (32-bit)</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-white/75">
-            <span>Penyimpanan bebas</span>
-            <span className="font-semibold tabular-nums text-white">
-              {compat?.freeStorageBytes != null ? formatBytes(compat.freeStorageBytes) : 'Tidak terbaca'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-white/75">
-            <span>Koneksi resmi</span>
-            <span className={compat?.internetConnected ? 'text-[#ffd27a] font-semibold' : 'text-red-300 font-semibold'}>
-              {compat?.internetConnected ? 'Terhubung' : 'Tidak terhubung'}
-            </span>
-          </div>
         </div>
 
         {(requestError || (compat?.warnings && compat.warnings.length > 0)) && (

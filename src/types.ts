@@ -872,14 +872,29 @@ export interface ShaderConfigView {
   optifineSettings: Record<string, string>;
 }
 
+export interface ShaderRecommendedLoader {
+  id: 'iris' | 'oculus' | 'optifine';
+  label: string;
+  modrinthProjectId: string | null;
+  supportedGameLoader: string;
+  requiresSodium: boolean;
+  installUrl: string;
+  note: string;
+}
+
 export interface ShaderCompatibilityDetail {
   status: 'compatible' | 'limited' | 'unsupported';
   mcVersion: string;
   detectedLoader: 'iris' | 'optifine' | 'conflict' | 'none';
+  exactLoader?: 'iris' | 'oculus' | 'optifine' | 'conflict' | 'none';
   detectedLoaderLabel: string;
   hasIris: boolean;
+  hasOculus?: boolean;
   hasSodium: boolean;
+  hasEmbeddium?: boolean;
   hasOptiFine: boolean;
+  canActivateShaders?: boolean;
+  recommendedLoader?: ShaderRecommendedLoader | null;
   rendererId: string;
   rendererLabel: string;
   gpuProfileId: string;
@@ -888,6 +903,34 @@ export interface ShaderCompatibilityDetail {
   vulkanSupported: boolean;
   notes: string[];
   disclaimer: string;
+}
+
+export interface ShaderDownloadJob {
+  id: string;
+  instanceId: string;
+  instanceName: string;
+  projectId: string | null;
+  versionId: string | null;
+  title: string;
+  fileName: string;
+  downloadUrl: string;
+  source: 'modrinth' | 'curseforge';
+  expectedSizeBytes: number;
+  expectedSha1: string | null;
+  expectedSha512: string | null;
+  actualSha1: string | null;
+  actualSha512: string | null;
+  bytesDone: number;
+  bytesTotal: number;
+  speedBytesPerSec: number;
+  progress: number;
+  status: 'queued' | 'downloading' | 'verifying' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  supportsResume: boolean;
+  checksumVerified: boolean;
+  error: string | null;
+  savedPath: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ShaderPackView {
@@ -931,6 +974,7 @@ export interface RemoteContentSearchItem {
   gameVersions: string[];
   loaders: string[];
   downloads: number;
+  follows?: number;
   license: string | null;
   iconUrl: string | null;
   projectUrl: string;
@@ -941,14 +985,16 @@ export interface RemoteContentSearchItem {
 
 export interface RemoteContentVersionItem {
   versionId: string;
-  name: string;
+  name?: string;
   versionNumber: string;
+  versionType?: string;
   gameVersions: string[];
   loaders: string[];
   fileName: string;
   downloadUrl: string;
   sizeBytes: number;
   sha1: string | null;
+  sha512?: string | null;
   datePublished?: string | null;
   changelog?: string | null;
 }

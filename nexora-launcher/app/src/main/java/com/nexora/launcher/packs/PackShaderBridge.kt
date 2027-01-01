@@ -48,7 +48,7 @@ class PackShaderBridge {
         JavaContentManager.scanShaders(instanceGameDir)
 
     fun importShader(instanceGameDir: String, sourceZipPath: String): String =
-        JavaContentManager.importZipToDir(sourceZipPath, File(instanceGameDir, "shaderpacks"))
+        JavaContentManager.importShaderZip(sourceZipPath, File(instanceGameDir, "shaderpacks"))
 
     fun applyActiveShader(
         instanceGameDir: String,

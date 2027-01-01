@@ -226,27 +226,159 @@ object JavaContentManager {
 
     // ---- Shaders ----
 
-    fun scanShaders(instanceGameDir: String): String {
-        val dir = File(instanceGameDir, "shaderpacks").apply { mkdirs() }
-        val arr = JSONArray()
-        dir.listFiles { f -> f.extension.equals("zip", true) }
-            ?.sortedBy { it.name.lowercase() }
-            ?.forEach { f ->
-                var hasShaders = false
-                runCatching {
-                    ZipFile(f).use { zf ->
-                        hasShaders = zf.getEntry("shaders/shaders.properties") != null ||
-                            zf.entries().asSequence().any { it.name.startsWith("shaders/") }
+    private val shaderExtensions = listOf(".vsh", ".fsh", ".gsh", ".csh", ".glsl")
+
+    fun validateShaderZip(zipFile: File): JSONObject {
+        if (!zipFile.exists() || !zipFile.isFile || zipFile.length() == 0L) {
+            return JSONObject().put("valid", false).put("reason", "File shader kosong atau tidak ditemukan.")
+        }
+        var hasShadersDir = false
+        var hasProperties = false
+        var hasShaderCode = false
+        var vsh = 0
+        var fsh = 0
+        var gsh = 0
+        var csh = 0
+        return runCatching {
+            ZipFile(zipFile).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val norm = entry.name.replace('\\', '/')
+                    val lower = norm.lowercase()
+                    val isInsideShaders = lower.startsWith("shaders/") || lower.contains("/shaders/")
+                    if (isInsideShaders) {
+                        hasShadersDir = true
+                        if (!entry.isDirectory) {
+                            if (lower == "shaders/shaders.properties" || lower.endsWith("/shaders.properties")) {
+                                hasProperties = true
+                                hasShaderCode = true
+                            } else if (shaderExtensions.any { lower.endsWith(it) }) {
+                                hasShaderCode = true
+                            }
+                        }
+                    }
+                    if (!entry.isDirectory) {
+                        when {
+                            lower.endsWith(".vsh") -> vsh++
+                            lower.endsWith(".fsh") -> fsh++
+                            lower.endsWith(".gsh") -> gsh++
+                            lower.endsWith(".csh") -> csh++
+                        }
                     }
                 }
-                arr.put(
-                    JSONObject()
-                        .put("fileName", f.name)
-                        .put("valid", hasShaders)
-                        .put("sizeBytes", f.length())
-                )
             }
-        return JSONObject().put("ok", true).put("shaders", arr).toString()
+            val valid = hasShadersDir && hasShaderCode
+            val reason = when {
+                !hasShadersDir -> "Arsip .zip bukan shader pack Minecraft Java: folder shaders/ tidak ditemukan."
+                !hasShaderCode -> "Folder shaders/ tidak berisi shaders.properties maupun file shader (.vsh/.fsh/.gsh/.csh/.glsl)."
+                else -> ""
+            }
+            JSONObject()
+                .put("valid", valid)
+                .put("hasProperties", hasProperties)
+                .put("reason", reason)
+                .put("stageCounts", JSONObject().put("vsh", vsh).put("fsh", fsh).put("gsh", gsh).put("csh", csh))
+        }.getOrElse {
+            JSONObject().put("valid", false).put("reason", "File bukan arsip .zip yang valid atau arsip rusak.")
+        }
+    }
+
+    fun importShaderZip(sourceZipPath: String, targetDir: File, overrideFileName: String = ""): String {
+        val src = File(sourceZipPath)
+        val rawName = overrideFileName.ifBlank { src.name }
+        require(src.exists() && src.isFile && rawName.lowercase().endsWith(".zip")) {
+            "File shader harus berupa arsip .zip yang valid."
+        }
+        val check = validateShaderZip(src)
+        require(check.optBoolean("valid", false)) {
+            check.optString("reason", "Struktur arsip shader .zip tidak valid.")
+        }
+        targetDir.mkdirs()
+        val dest = safeChild(targetDir, rawName)
+        if (src.canonicalFile != dest.canonicalFile) {
+            src.copyTo(dest, overwrite = true)
+        }
+        return JSONObject().put("ok", true).put("fileName", dest.name).put("path", dest.absolutePath).toString()
+    }
+
+    fun detectShaderLoaders(instanceGameDir: String, instanceModLoader: String): JSONObject {
+        val modsDir = File(instanceGameDir, "mods")
+        var hasIris = false
+        var hasOculus = false
+        var hasSodium = false
+        var hasEmbeddium = false
+        var hasOptiFine = instanceModLoader.equals("optifine", ignoreCase = true)
+        modsDir.listFiles()?.forEach { f ->
+            val lower = f.name.lowercase()
+            if (!lower.endsWith(".jar")) return@forEach
+            if (lower.contains("iris")) hasIris = true
+            if (lower.contains("oculus")) hasOculus = true
+            if (lower.contains("sodium")) hasSodium = true
+            if (lower.contains("embeddium") || lower.contains("rubidium")) hasEmbeddium = true
+            if (lower.contains("optifine") || lower.contains("optifabric")) hasOptiFine = true
+        }
+        val activeIrisOrOculus = hasIris || hasOculus
+        val exactLoader = when {
+            activeIrisOrOculus && hasOptiFine -> "conflict"
+            hasIris -> "iris"
+            hasOculus -> "oculus"
+            hasOptiFine -> "optifine"
+            else -> "none"
+        }
+        val label = when (exactLoader) {
+            "conflict" -> if (hasOculus) "Konflik (Oculus + OptiFine)" else "Konflik (Iris + OptiFine)"
+            "iris" -> if (hasSodium) "Iris Shaders + Sodium" else "Iris Shaders"
+            "oculus" -> if (hasEmbeddium) "Oculus + Embeddium" else "Oculus"
+            "optifine" -> "OptiFine"
+            else -> "Belum ada shader loader"
+        }
+        val canActivate = exactLoader != "none" && exactLoader != "conflict" && !(hasOptiFine && (hasSodium || hasEmbeddium))
+        return JSONObject()
+            .put("detectedLoader", if (exactLoader == "oculus") "iris" else exactLoader)
+            .put("exactLoader", exactLoader)
+            .put("detectedLoaderLabel", label)
+            .put("hasIris", hasIris)
+            .put("hasOculus", hasOculus)
+            .put("hasSodium", hasSodium)
+            .put("hasEmbeddium", hasEmbeddium)
+            .put("hasOptiFine", hasOptiFine)
+            .put("canActivateShaders", canActivate)
+    }
+
+    fun scanShaders(instanceGameDir: String): String {
+        val dir = File(instanceGameDir, "shaderpacks").apply { mkdirs() }
+        val cfg = JSONObject(readShaderConfig(instanceGameDir))
+        val activeName = cfg.optString("activeShader", "")
+        val shadersEnabled = cfg.optBoolean("shadersEnabled", false)
+        val arr = JSONArray()
+        dir.listFiles { f ->
+            val lower = f.name.lowercase()
+            f.isFile && (lower.endsWith(".zip") || lower.endsWith(".zip.disabled"))
+        }?.sortedBy { it.name.lowercase() }?.forEach { f ->
+            val isDisabled = f.name.lowercase().endsWith(".zip.disabled")
+            val canonical = f.name.removeSuffix(".disabled")
+            val v = validateShaderZip(f)
+            val cfgFile = File(dir, "$canonical.txt")
+            arr.put(
+                JSONObject()
+                    .put("fileName", f.name)
+                    .put("canonicalName", canonical)
+                    .put("enabled", !isDisabled)
+                    .put("active", shadersEnabled && !isDisabled && activeName == canonical)
+                    .put("valid", v.optBoolean("valid", false))
+                    .put("validStructure", v.optBoolean("valid", false))
+                    .put("hasProperties", v.optBoolean("hasProperties", false))
+                    .put("stageCounts", v.optJSONObject("stageCounts") ?: JSONObject().put("vsh", 0).put("fsh", 0).put("gsh", 0).put("csh", 0))
+                    .put("sizeBytes", f.length())
+                    .put("hasConfigFile", cfgFile.exists())
+                    .put("configFilePath", cfgFile.absolutePath)
+                    .put("profiles", JSONArray())
+                    .put("optionKeys", JSONArray())
+                    .put("currentOverrides", JSONObject())
+            )
+        }
+        return JSONObject().put("ok", true).put("shaders", arr).put("config", cfg).toString()
     }
 
     fun applyShaderConfig(
@@ -256,24 +388,63 @@ object JavaContentManager {
         irisOverridesJson: String,
         optifineOverridesJson: String
     ): String {
+        val cleanName = shaderFileName.trim().removeSuffix(".disabled")
         val configDir = File(instanceGameDir, "config").apply { mkdirs() }
-        val irisContent = "shaderPack=$shaderFileName\nenableShaders=$enabled\n"
+        val irisContent = if (enabled && cleanName.isNotBlank()) {
+            "shaderPack=$cleanName\nenableShaders=true\n"
+        } else {
+            "shaderPack=$cleanName\nenableShaders=false\n"
+        }
         JavaCoreEngine.atomicWrite(File(configDir, "iris.properties"), irisContent)
-        val optiContent = "shaderPack=${if (enabled) shaderFileName else "OFF"}\n"
+        val optiContent = "shaderPack=${if (enabled && cleanName.isNotBlank()) cleanName else "OFF"}\n"
         JavaCoreEngine.atomicWrite(File(instanceGameDir, "optionsshaders.txt"), optiContent)
-        if (irisOverridesJson.isNotBlank() && irisOverridesJson != "{}") {
-            JavaCoreEngine.atomicWrite(File(instanceGameDir, "shaderpacks/$shaderFileName.iris.json"), irisOverridesJson)
+        if (cleanName.isNotBlank() && irisOverridesJson.isNotBlank() && irisOverridesJson != "{}") {
+            JavaCoreEngine.atomicWrite(File(instanceGameDir, "shaderpacks/$cleanName.iris.json"), irisOverridesJson)
         }
-        if (optifineOverridesJson.isNotBlank() && optifineOverridesJson != "{}") {
-            JavaCoreEngine.atomicWrite(File(instanceGameDir, "shaderpacks/$shaderFileName.txt"), optifineOverridesJson)
+        if (cleanName.isNotBlank() && optifineOverridesJson.isNotBlank() && optifineOverridesJson != "{}") {
+            JavaCoreEngine.atomicWrite(File(instanceGameDir, "shaderpacks/$cleanName.txt"), optifineOverridesJson)
         }
-        return JSONObject().put("ok", true).put("shaderPack", shaderFileName).put("enabled", enabled).toString()
+        return JSONObject().put("ok", true).put("shaderPack", cleanName).put("enabled", enabled).toString()
     }
 
     fun readShaderConfig(instanceGameDir: String): String {
         val irisFile = File(instanceGameDir, "config/iris.properties")
-        val content = if (irisFile.exists()) irisFile.readText(Charsets.UTF_8) else ""
-        return JSONObject().put("ok", true).put("irisProperties", content).toString()
+        val optiFile = File(instanceGameDir, "optionsshaders.txt")
+        val irisSettings = JSONObject()
+        val optiSettings = JSONObject()
+        if (irisFile.exists()) {
+            irisFile.readLines(Charsets.UTF_8).forEach { line ->
+                val idx = line.indexOf('=')
+                if (idx > 0 && !line.trimStart().startsWith("#")) {
+                    irisSettings.put(line.substring(0, idx).trim(), line.substring(idx + 1).trim())
+                }
+            }
+        }
+        if (optiFile.exists()) {
+            optiFile.readLines(Charsets.UTF_8).forEach { line ->
+                val idx = line.indexOf('=')
+                if (idx > 0 && !line.trimStart().startsWith("#")) {
+                    optiSettings.put(line.substring(0, idx).trim(), line.substring(idx + 1).trim())
+                }
+            }
+        }
+        val candidate = irisSettings.optString("shaderPack").ifBlank { optiSettings.optString("shaderPack") }
+        val activeShader = if (candidate.isBlank() || candidate == "OFF" || candidate == "(internal)") "" else candidate
+        val shadersEnabled = if (irisSettings.has("enableShaders")) {
+            irisSettings.optString("enableShaders") == "true"
+        } else {
+            activeShader.isNotBlank()
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("activeShader", if (activeShader.isBlank()) JSONObject.NULL else activeShader)
+            .put("shadersEnabled", shadersEnabled)
+            .put("irisPropertiesPath", irisFile.absolutePath)
+            .put("optifinePropertiesPath", optiFile.absolutePath)
+            .put("irisSettings", irisSettings)
+            .put("optifineSettings", optiSettings)
+            .put("irisProperties", if (irisFile.exists()) irisFile.readText(Charsets.UTF_8) else "")
+            .toString()
     }
 
     // ---- Modpacks ----

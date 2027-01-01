@@ -53,7 +53,35 @@ object ModrinthBrowseClient {
         val datePublished: String,
         val fileName: String,
         val downloadUrl: String,
-        val sizeBytes: Long
+        val sizeBytes: Long,
+        val sha1: String = "",
+        val sha512: String = "",
+        val changelog: String = ""
+    )
+
+    data class ModrinthProjectDetail(
+        val id: String,
+        val slug: String,
+        val projectType: String,
+        val title: String,
+        val description: String,
+        val body: String,
+        val categories: List<String>,
+        val loaders: List<String>,
+        val gameVersions: List<String>,
+        val downloads: Long,
+        val followers: Long,
+        val updated: String,
+        val published: String,
+        val license: String,
+        val iconUrl: String,
+        val sourceUrl: String,
+        val issuesUrl: String,
+        val wikiUrl: String,
+        val clientSide: String,
+        val serverSide: String,
+        val projectUrl: String,
+        val gallery: JSONArray
     )
 
     fun searchProjects(
@@ -72,7 +100,9 @@ object ModrinthBrowseClient {
             facets.put(JSONArray().put("versions:$gameVersion"))
         }
         if (loader.isNotBlank() && !loader.equals("Semua", ignoreCase = true)) {
-            facets.put(JSONArray().put("categories:${loader.lowercase(Locale.US)}"))
+            val normalizedLoader = loader.lowercase(Locale.US)
+            val mappedLoader = if (projectType == "shader" && normalizedLoader == "oculus") "iris" else normalizedLoader
+            facets.put(JSONArray().put("categories:$mappedLoader"))
         }
         if (category.isNotBlank() && !category.equals("Semua", ignoreCase = true)) {
             facets.put(JSONArray().put("categories:${category.lowercase(Locale.US)}"))
@@ -98,6 +128,10 @@ object ModrinthBrowseClient {
         val list = ArrayList<ModrinthProject>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
+            val hitType = o.optString("project_type", projectType).lowercase(Locale.US)
+            if (hitType.isNotBlank() && hitType != projectType.lowercase(Locale.US)) {
+                continue
+            }
             val cats = jsonStringList(o.optJSONArray("categories"))
             val vers = jsonStringList(o.optJSONArray("versions"))
             list.add(
@@ -112,7 +146,7 @@ object ModrinthBrowseClient {
                     categories = cats,
                     versions = vers,
                     dateModified = o.optString("date_modified", ""),
-                    projectType = o.optString("project_type", projectType)
+                    projectType = hitType.ifBlank { projectType }
                 )
             )
         }
@@ -121,6 +155,79 @@ object ModrinthBrowseClient {
             totalHits = root.optInt("total_hits", list.size),
             offset = root.optInt("offset", offset),
             limit = root.optInt("limit", limit)
+        )
+    }
+
+    fun searchShaders(
+        query: String = "",
+        gameVersion: String = "",
+        loader: String = "",
+        category: String = "",
+        sortBy: String = "downloads",
+        offset: Int = 0,
+        limit: Int = 12
+    ): ModrinthSearchResult = searchProjects(
+        projectType = "shader",
+        query = query,
+        gameVersion = gameVersion,
+        loader = loader,
+        category = category,
+        sortBy = sortBy,
+        offset = offset,
+        limit = limit
+    )
+
+    fun getProjectDetail(projectId: String, expectedType: String? = null): ModrinthProjectDetail {
+        val safeId = projectId.trim()
+        require(safeId.isNotEmpty() && safeId.matches(Regex("^[a-zA-Z0-9._-]+$"))) {
+            "ID proyek Modrinth tidak valid"
+        }
+        val body = httpGetText("$API_BASE/project/$safeId", requireModrinthHost = true)
+        val p = JSONObject(body)
+        val actualType = p.optString("project_type", "mod").lowercase(Locale.US)
+        if (!expectedType.isNullOrBlank() && actualType != expectedType.lowercase(Locale.US)) {
+            error("Proyek '$safeId' bukan $expectedType (project_type=$actualType)")
+        }
+        val slug = p.optString("slug", safeId)
+        val licenseObj = p.optJSONObject("license")
+        val license = licenseObj?.optString("name")?.ifBlank { licenseObj.optString("id") }.orEmpty()
+        val rawGallery = p.optJSONArray("gallery") ?: JSONArray()
+        val galleryOut = JSONArray()
+        for (i in 0 until rawGallery.length().coerceAtMost(10)) {
+            val g = rawGallery.optJSONObject(i) ?: continue
+            val imgUrl = g.optString("url").ifBlank { g.optString("raw_url") }.trim()
+            if (!imgUrl.startsWith("https://")) continue
+            galleryOut.put(
+                JSONObject()
+                    .put("url", imgUrl)
+                    .put("title", g.optString("title", ""))
+                    .put("description", g.optString("description", ""))
+                    .put("featured", g.optBoolean("featured", false))
+            )
+        }
+        return ModrinthProjectDetail(
+            id = p.optString("id", safeId),
+            slug = slug,
+            projectType = actualType,
+            title = p.optString("title", slug),
+            description = p.optString("description", ""),
+            body = p.optString("body", "").take(24_000),
+            categories = jsonStringList(p.optJSONArray("categories")),
+            loaders = jsonStringList(p.optJSONArray("loaders")),
+            gameVersions = jsonStringList(p.optJSONArray("game_versions")),
+            downloads = p.optLong("downloads", 0L),
+            followers = p.optLong("followers", 0L),
+            updated = p.optString("updated", ""),
+            published = p.optString("published", ""),
+            license = license,
+            iconUrl = p.optString("icon_url", ""),
+            sourceUrl = p.optString("source_url", ""),
+            issuesUrl = p.optString("issues_url", ""),
+            wikiUrl = p.optString("wiki_url", ""),
+            clientSide = p.optString("client_side", ""),
+            serverSide = p.optString("server_side", ""),
+            projectUrl = "https://modrinth.com/$actualType/$slug",
+            gallery = galleryOut
         )
     }
 
@@ -138,7 +245,8 @@ object ModrinthBrowseClient {
             params.add("game_versions=${enc(JSONArray().put(gameVersion).toString())}")
         }
         if (loader.isNotBlank() && !loader.equals("Semua", ignoreCase = true)) {
-            params.add("loaders=${enc(JSONArray().put(loader.lowercase(Locale.US)).toString())}")
+            val mappedLoader = if (loader.equals("oculus", ignoreCase = true)) "iris" else loader.lowercase(Locale.US)
+            params.add("loaders=${enc(JSONArray().put(mappedLoader).toString())}")
         }
         val qs = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
         val body = httpGetText("$API_BASE/project/$safeId/version$qs", requireModrinthHost = true)
@@ -160,6 +268,7 @@ object ModrinthBrowseClient {
             val dlUrl = chosen.optString("url", "").trim()
             val fname = sanitizeFileName(chosen.optString("filename", ""))
             if (dlUrl.isEmpty() || fname.isEmpty()) continue
+            val hashes = chosen.optJSONObject("hashes")
             out.add(
                 ModrinthVersion(
                     id = o.optString("id"),
@@ -171,17 +280,32 @@ object ModrinthBrowseClient {
                     datePublished = o.optString("date_published", ""),
                     fileName = fname,
                     downloadUrl = dlUrl,
-                    sizeBytes = chosen.optLong("size", 0L)
+                    sizeBytes = chosen.optLong("size", 0L),
+                    sha1 = hashes?.optString("sha1", "").orEmpty(),
+                    sha512 = hashes?.optString("sha512", "").orEmpty(),
+                    changelog = o.optString("changelog", "").take(8000)
                 )
             )
         }
         return out
     }
 
+    fun getShaderVersions(
+        projectId: String,
+        gameVersion: String = "",
+        loader: String = ""
+    ): List<ModrinthVersion> {
+        getProjectDetail(projectId, expectedType = "shader")
+        return getProjectVersions(projectId, gameVersion, loader)
+    }
+
     fun downloadProjectFile(
         downloadUrl: String,
         targetDir: File,
         rawFileName: String,
+        expectedSha1: String = "",
+        expectedSha512: String = "",
+        expectedSizeBytes: Long = 0L,
         onProgress: (percent: Int) -> Unit = {}
     ): File {
         if (!targetDir.exists()) targetDir.mkdirs()
@@ -200,12 +324,16 @@ object ModrinthBrowseClient {
             require(isAllowedDownloadHost(parsed.host)) {
                 "Host unduhan tidak diizinkan: ${parsed.host}"
             }
+            val resumeOffset = if (tempFile.exists() && tempFile.length() > 0L) tempFile.length() else 0L
             val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = 45_000
                 instanceFollowRedirects = false
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", USER_AGENT)
+                if (resumeOffset > 0L) {
+                    setRequestProperty("Range", "bytes=$resumeOffset-")
+                }
             }
             try {
                 val code = conn.responseCode
@@ -216,12 +344,28 @@ object ModrinthBrowseClient {
                     redirects++
                     continue
                 }
-                require(code in 200..299) { "HTTP $code saat mengunduh file" }
-                val total = conn.contentLengthLong
-                var downloaded = 0L
+                var append = false
+                var total = conn.contentLengthLong
+                if (code == HttpURLConnection.HTTP_PARTIAL && resumeOffset > 0L) {
+                    val cr = conn.getHeaderField("Content-Range").orEmpty()
+                    val m = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE).find(cr.trim())
+                    if (m != null && m.groupValues[1].toLongOrNull() == resumeOffset) {
+                        append = true
+                        total = m.groupValues[3].toLongOrNull() ?: (resumeOffset + conn.contentLengthLong)
+                    } else {
+                        tempFile.delete()
+                        error("Offset HTTP 206 tidak cocok; unduhan diulang dari awal.")
+                    }
+                } else if (code == HttpURLConnection.HTTP_OK) {
+                    append = false
+                } else {
+                    error("HTTP $code saat mengunduh file")
+                }
+
+                var downloaded = if (append) resumeOffset else 0L
                 var lastPct = -1
                 conn.inputStream.use { input ->
-                    FileOutputStream(tempFile).use { output ->
+                    FileOutputStream(tempFile, append).use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buf)
@@ -229,7 +373,7 @@ object ModrinthBrowseClient {
                             output.write(buf, 0, read)
                             downloaded += read
                             if (total > 0) {
-                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
                                 if (pct != lastPct) {
                                     lastPct = pct
                                     onProgress(pct)
@@ -239,18 +383,48 @@ object ModrinthBrowseClient {
                         output.flush()
                     }
                 }
+                if (expectedSizeBytes > 0L && tempFile.length() != expectedSizeBytes) {
+                    tempFile.delete()
+                    error("Ukuran file tidak sesuai (${tempFile.length()} vs $expectedSizeBytes byte)")
+                }
+                if (expectedSha512.isNotBlank()) {
+                    val actual512 = fileDigestHex(tempFile, "SHA-512")
+                    if (!actual512.equals(expectedSha512.trim(), ignoreCase = true)) {
+                        tempFile.delete()
+                        error("Verifikasi SHA-512 gagal; file ditolak.")
+                    }
+                } else if (expectedSha1.isNotBlank()) {
+                    val actual1 = fileDigestHex(tempFile, "SHA-1")
+                    if (!actual1.equals(expectedSha1.trim(), ignoreCase = true)) {
+                        tempFile.delete()
+                        error("Verifikasi SHA-1 gagal; file ditolak.")
+                    }
+                }
                 if (finalFile.exists()) finalFile.delete()
                 check(tempFile.renameTo(finalFile)) { "Gagal menyimpan file ke ${finalFile.name}" }
                 onProgress(100)
                 return finalFile
             } catch (t: Throwable) {
-                if (tempFile.exists()) tempFile.delete()
+                if (tempFile.exists() && t.message?.contains("Verifikasi") == true) tempFile.delete()
                 throw t
             } finally {
                 conn.disconnect()
             }
         }
         error("Terlalu banyak redirect saat mengunduh")
+    }
+
+    private fun fileDigestHex(file: File, algorithm: String): String {
+        val md = java.security.MessageDigest.getInstance(algorithm)
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val r = input.read(buf)
+                if (r <= 0) break
+                md.update(buf, 0, r)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun loadIconBitmap(iconUrl: String): Bitmap? {

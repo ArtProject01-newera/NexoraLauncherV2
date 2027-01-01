@@ -931,47 +931,182 @@ class NexoraWebBridge(
                     .put("curseforge", JSONObject().put("configured", false))
             )
         }
-        if ((rawPath == "/api/mods/search" || rawPath == "/api/packs/search" || rawPath == "/api/modpacks/search") && method == "GET") {
+        if ((rawPath == "/api/mods/search" || rawPath == "/api/packs/search" || rawPath == "/api/shaders/search" || rawPath == "/api/modpacks/search") && method == "GET") {
             val projType = when {
+                rawPath == "/api/shaders/search" -> "shader"
                 rawPath.startsWith("/api/modpacks") -> "modpack"
-                rawPath.startsWith("/api/packs") -> query["type"] ?: "resourcepack"
+                rawPath.startsWith("/api/packs") -> {
+                    val requestedKind = (query["kind"] ?: query["type"] ?: "resourcepack").trim().lowercase(Locale.US)
+                    if (requestedKind != "shader" && requestedKind != "resourcepack") {
+                        return errJson(400, "Kategori '$requestedKind' tidak valid. Gunakan 'shader' atau 'resourcepack'.")
+                    }
+                    requestedKind
+                }
                 else -> "mod"
             }
-            val result = ModrinthBrowseClient.searchProjects(
-                projectType = projType,
-                query = query["q"] ?: query["query"] ?: "",
-                gameVersion = query["mcVersion"] ?: query["version"] ?: "",
-                loader = query["loader"] ?: "",
-                category = query["category"] ?: "",
-                sortBy = query["sort"] ?: "downloads",
-                offset = query["offset"]?.toIntOrNull() ?: 0,
-                limit = query["limit"]?.toIntOrNull() ?: 12
-            )
+            val requestedLoader = (query["loader"] ?: "").trim().lowercase(Locale.US)
+            val result = if (projType == "shader") {
+                ModrinthBrowseClient.searchShaders(
+                    query = query["q"] ?: query["query"] ?: "",
+                    gameVersion = query["mcVersion"] ?: query["version"] ?: "",
+                    loader = requestedLoader,
+                    category = query["category"] ?: "",
+                    sortBy = query["sort"] ?: "downloads",
+                    offset = query["offset"]?.toIntOrNull() ?: 0,
+                    limit = query["limit"]?.toIntOrNull() ?: 12
+                )
+            } else {
+                ModrinthBrowseClient.searchProjects(
+                    projectType = projType,
+                    query = query["q"] ?: query["query"] ?: "",
+                    gameVersion = query["mcVersion"] ?: query["version"] ?: "",
+                    loader = requestedLoader,
+                    category = query["category"] ?: "",
+                    sortBy = query["sort"] ?: "downloads",
+                    offset = query["offset"]?.toIntOrNull() ?: 0,
+                    limit = query["limit"]?.toIntOrNull() ?: 12
+                )
+            }
+            val shaderLoaderTags = setOf("iris", "optifine", "oculus", "canvas", "vanilla")
             val hits = JSONArray()
             for (h in result.hits) {
+                val catsLower = h.categories.map { it.lowercase(Locale.US) }
+                val actualLoaders = if (projType == "shader") catsLower.filter { it in shaderLoaderTags } else listOf("vanilla")
+                val cleanCats = catsLower.filter { it !in shaderLoaderTags }.take(6)
                 hits.put(
                     JSONObject()
                         .put("projectId", h.projectId)
                         .put("slug", h.slug)
+                        .put("kind", projType)
+                        .put("name", h.title)
                         .put("title", h.title)
+                        .put("developer", h.author)
                         .put("author", h.author)
                         .put("description", h.description)
                         .put("downloads", h.downloads)
                         .put("iconUrl", h.iconUrl)
-                        .put("categories", JSONArray(h.categories))
+                        .put("projectUrl", "https://modrinth.com/$projType/${h.slug}")
+                        .put("categories", JSONArray(cleanCats))
+                        .put("loaders", JSONArray(actualLoaders))
+                        .put("gameVersions", JSONArray(h.versions))
                         .put("versions", JSONArray(h.versions))
                         .put("dateModified", h.dateModified)
                         .put("source", "modrinth")
                 )
             }
-            return okJson(
-                JSONObject()
-                    .put("items", hits)
-                    .put("hits", hits)
-                    .put("totalHits", result.totalHits)
-                    .put("offset", result.offset)
-                    .put("limit", result.limit)
-            )
+            val resp = JSONObject()
+                .put("configured", true)
+                .put("source", "modrinth")
+                .put("kind", projType)
+                .put("items", hits)
+                .put("hits", hits)
+                .put("totalHits", result.totalHits)
+                .put("offset", result.offset)
+                .put("limit", result.limit)
+            if (projType == "shader" && requestedLoader == "oculus") {
+                resp.put("effectiveLoaderFilter", "iris")
+                resp.put("loaderFilterNote", "Oculus memakai format shader yang sama dengan Iris; menampilkan shader kompatibel Iris/Oculus dari Modrinth.")
+            }
+            return okJson(resp)
+        }
+        if ((rawPath.startsWith("/api/content/modrinth/") || rawPath.startsWith("/api/shaders/modrinth/")) && method == "GET") {
+            val isShaderOnly = rawPath.startsWith("/api/shaders/modrinth/")
+            val rest = rawPath.removePrefix(if (isShaderOnly) "/api/shaders/modrinth/" else "/api/content/modrinth/")
+            if (rest.endsWith("/versions")) {
+                val pid = decodeSeg(rest.removeSuffix("/versions"))
+                val mcVer = query["mcVersion"] ?: ""
+                val loader = query["loader"] ?: ""
+                val vers = if (isShaderOnly) {
+                    ModrinthBrowseClient.getShaderVersions(pid, mcVer, loader)
+                } else {
+                    ModrinthBrowseClient.getProjectVersions(pid, mcVer, loader)
+                }
+                val arr = JSONArray()
+                for (v in vers) {
+                    arr.put(
+                        JSONObject()
+                            .put("versionId", v.id)
+                            .put("name", v.name)
+                            .put("versionNumber", v.versionNumber)
+                            .put("versionType", v.versionType)
+                            .put("gameVersions", JSONArray(v.gameVersions))
+                            .put("loaders", JSONArray(v.loaders))
+                            .put("fileName", v.fileName)
+                            .put("downloadUrl", v.downloadUrl)
+                            .put("sizeBytes", v.sizeBytes)
+                            .put("sha1", v.sha1.ifBlank { JSONObject.NULL })
+                            .put("sha512", v.sha512.ifBlank { JSONObject.NULL })
+                            .put("datePublished", v.datePublished)
+                            .put("changelog", v.changelog)
+                    )
+                }
+                return okJson(JSONObject().put("versions", arr))
+            } else {
+                val pid = decodeSeg(rest)
+                val d = ModrinthBrowseClient.getProjectDetail(pid, expectedType = if (isShaderOnly) "shader" else null)
+                return okJson(
+                    JSONObject().put(
+                        "detail",
+                        JSONObject()
+                            .put("id", d.id)
+                            .put("slug", d.slug)
+                            .put("projectType", d.projectType)
+                            .put("title", d.title)
+                            .put("description", d.description)
+                            .put("body", d.body)
+                            .put("categories", JSONArray(d.categories))
+                            .put("loaders", JSONArray(d.loaders))
+                            .put("gameVersions", JSONArray(d.gameVersions))
+                            .put("downloads", d.downloads)
+                            .put("followers", d.followers)
+                            .put("updated", d.updated)
+                            .put("published", d.published)
+                            .put("license", d.license.ifBlank { JSONObject.NULL })
+                            .put("iconUrl", d.iconUrl.ifBlank { JSONObject.NULL })
+                            .put("sourceUrl", d.sourceUrl.ifBlank { JSONObject.NULL })
+                            .put("issuesUrl", d.issuesUrl.ifBlank { JSONObject.NULL })
+                            .put("wikiUrl", d.wikiUrl.ifBlank { JSONObject.NULL })
+                            .put("clientSide", d.clientSide.ifBlank { JSONObject.NULL })
+                            .put("serverSide", d.serverSide.ifBlank { JSONObject.NULL })
+                            .put("projectUrl", d.projectUrl)
+                            .put("gallery", d.gallery)
+                    )
+                )
+            }
+        }
+        if (rawPath.startsWith("/api/packs/modrinth/") && rawPath.endsWith("/versions") && method == "GET") {
+            val pid = decodeSeg(rawPath.removePrefix("/api/packs/modrinth/").removeSuffix("/versions"))
+            val vers = ModrinthBrowseClient.getProjectVersions(pid, query["mcVersion"] ?: "", query["loader"] ?: "")
+            val arr = JSONArray()
+            for (v in vers) {
+                arr.put(
+                    JSONObject()
+                        .put("versionId", v.id)
+                        .put("name", v.name)
+                        .put("versionNumber", v.versionNumber)
+                        .put("gameVersions", JSONArray(v.gameVersions))
+                        .put("loaders", JSONArray(v.loaders))
+                        .put("fileName", v.fileName)
+                        .put("downloadUrl", v.downloadUrl)
+                        .put("sizeBytes", v.sizeBytes)
+                        .put("sha1", v.sha1.ifBlank { JSONObject.NULL })
+                        .put("sha512", v.sha512.ifBlank { JSONObject.NULL })
+                        .put("datePublished", v.datePublished)
+                        .put("changelog", v.changelog)
+                )
+            }
+            return okJson(JSONObject().put("versions", arr))
+        }
+        if (rawPath == "/api/shaders/sources" && method == "GET") {
+            val sources = JSONArray()
+                .put(JSONObject().put("id", "complementary").put("name", "Complementary Shaders").put("author", "EminGT").put("url", "https://www.complementary.dev/shaders/").put("host", "www.complementary.dev").put("note", "Tersedia juga di Modrinth resmi."))
+                .put(JSONObject().put("id", "bsl").put("name", "BSL Shaders").put("author", "Capt Tatsu").put("url", "https://bitslablab.com/bslshaders/").put("host", "bitslablab.com").put("note", "Shader populer Iris/OptiFine."))
+                .put(JSONObject().put("id", "iris").put("name", "Iris Shaders").put("author", "Iris Team").put("url", "https://www.irisshaders.dev/").put("host", "www.irisshaders.dev").put("note", "Loader shader modern open-source."))
+                .put(JSONObject().put("id", "optifine").put("name", "OptiFine").put("author", "sp614x").put("url", "https://optifine.net/downloads").put("host", "optifine.net").put("note", "Tidak kompatibel dengan Iris/Sodium dalam satu instance."))
+            return okJson(JSONObject().put("sources", sources))
+        }
+        if (rawPath == "/api/shaders/jobs" && method == "GET") {
+            return okJson(JSONObject().put("jobs", JSONArray()))
         }
         if (rawPath.startsWith("/api/mods/instances/") && method == "GET") {
             val id = decodeSeg(rawPath.removePrefix("/api/mods/instances/"))
@@ -983,13 +1118,175 @@ class NexoraWebBridge(
             val id = decodeSeg(rawPath.removePrefix("/api/resourcepacks/instances/"))
             val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
             val packs = JSONObject(JavaContentManager.scanResourcePacks(inst.gameDir.absolutePath))
-            return okJson(JSONObject().put("instance", instanceToJson(inst)).put("packs", packs.optJSONArray("packs") ?: JSONArray()))
+            return okJson(JSONObject().put("instance", instanceToJson(inst)).put("packs", packs.optJSONArray("resourcePacks") ?: packs.optJSONArray("packs") ?: JSONArray()).put("backups", JSONArray()))
+        }
+        if (rawPath.startsWith("/api/resourcepacks/instances/") && rawPath.endsWith("/install-url") && method == "POST") {
+            val id = decodeSeg(rawPath.removePrefix("/api/resourcepacks/instances/").removeSuffix("/install-url"))
+            val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
+            val b = bodyJson()
+            val saved = ModrinthBrowseClient.downloadProjectFile(
+                downloadUrl = b.optString("downloadUrl", ""),
+                targetDir = inst.resourcepacksDir,
+                rawFileName = b.optString("fileName", "resourcepack.zip"),
+                expectedSha1 = b.optString("sha1", ""),
+                expectedSha512 = b.optString("sha512", ""),
+                expectedSizeBytes = b.optLong("sizeBytes", 0L)
+            )
+            return okJson(JSONObject().put("ok", true).put("installed", true).put("fileName", saved.name), status = 201)
         }
         if (rawPath.startsWith("/api/shaders/instances/") && method == "GET") {
             val id = decodeSeg(rawPath.removePrefix("/api/shaders/instances/"))
             val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
-            val shaders = JSONObject(JavaContentManager.scanShaders(inst.gameDir.absolutePath))
-            return okJson(JSONObject().put("instance", instanceToJson(inst)).put("shaders", shaders.optJSONArray("shaders") ?: JSONArray()))
+            val scan = JSONObject(JavaContentManager.scanShaders(inst.gameDir.absolutePath))
+            val loaderDet = JavaContentManager.detectShaderLoaders(inst.gameDir.absolutePath, inst.modLoader)
+            val baseline = JSONObject()
+                .put("status", if (loaderDet.optBoolean("canActivateShaders", false)) "limited" else "unsupported")
+                .put("mcVersion", inst.versionId)
+                .put("detectedLoader", loaderDet.optString("detectedLoader", "none"))
+                .put("exactLoader", loaderDet.optString("exactLoader", "none"))
+                .put("detectedLoaderLabel", loaderDet.optString("detectedLoaderLabel", "Belum ada shader loader"))
+                .put("hasIris", loaderDet.optBoolean("hasIris", false))
+                .put("hasOculus", loaderDet.optBoolean("hasOculus", false))
+                .put("hasSodium", loaderDet.optBoolean("hasSodium", false))
+                .put("hasEmbeddium", loaderDet.optBoolean("hasEmbeddium", false))
+                .put("hasOptiFine", loaderDet.optBoolean("hasOptiFine", false))
+                .put("canActivateShaders", loaderDet.optBoolean("canActivateShaders", false))
+                .put("rendererId", query["renderer"] ?: inst.rendererId)
+                .put("rendererLabel", query["renderer"] ?: inst.rendererId)
+                .put("gpuProfileId", query["profile"] ?: "android")
+                .put("gpuModel", "Android GPU")
+                .put("glesVersion", "GLES 3.2")
+                .put("vulkanSupported", true)
+                .put("notes", JSONArray().apply {
+                    if (!loaderDet.optBoolean("canActivateShaders", false)) {
+                        put("Belum ada shader loader kompatibel (Iris/Oculus/OptiFine) pada instance ini.")
+                    }
+                })
+                .put("disclaimer", "Kompatibilitas shader bergantung pada versi Minecraft, loader, renderer, dan driver GPU perangkat Android.")
+            val shadersArr = scan.optJSONArray("shaders") ?: JSONArray()
+            for (i in 0 until shadersArr.length()) {
+                shadersArr.optJSONObject(i)?.put("compatibility", baseline)
+            }
+            return okJson(
+                JSONObject()
+                    .put("instance", instanceToJson(inst))
+                    .put("shaders", shadersArr)
+                    .put("config", scan.optJSONObject("config") ?: JSONObject())
+                    .put("baselineCompatibility", baseline)
+                    .put("officialSources", JSONArray())
+                    .put("curseForgeConfigured", false)
+            )
+        }
+        if (rawPath.startsWith("/api/shaders/instances/") && (rawPath.endsWith("/install-url") || rawPath.endsWith("/download")) && method == "POST") {
+            val isJobEndpoint = rawPath.endsWith("/download")
+            val id = decodeSeg(rawPath.removePrefix("/api/shaders/instances/").removeSuffix(if (isJobEndpoint) "/download" else "/install-url"))
+            val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
+            val b = bodyJson()
+            val rawName = b.optString("fileName", "shader.zip")
+            if (!rawName.lowercase(Locale.US).endsWith(".zip")) {
+                return errJson(400, "File shader harus berekstensi .zip.")
+            }
+            val saved = ModrinthBrowseClient.downloadProjectFile(
+                downloadUrl = b.optString("downloadUrl", ""),
+                targetDir = inst.shaderpacksDir,
+                rawFileName = rawName,
+                expectedSha1 = b.optString("sha1", ""),
+                expectedSha512 = b.optString("sha512", ""),
+                expectedSizeBytes = b.optLong("sizeBytes", 0L)
+            )
+            val validation = JavaContentManager.validateShaderZip(saved)
+            if (!validation.optBoolean("valid", false)) {
+                saved.delete()
+                return errJson(400, validation.optString("reason", "Struktur arsip shader .zip tidak valid."))
+            }
+            if (isJobEndpoint) {
+                val job = JSONObject()
+                    .put("id", "sh_${System.currentTimeMillis()}")
+                    .put("instanceId", inst.id)
+                    .put("instanceName", inst.name)
+                    .put("fileName", saved.name)
+                    .put("title", b.optString("title", saved.name))
+                    .put("progress", 100)
+                    .put("bytesDone", saved.length())
+                    .put("bytesTotal", saved.length())
+                    .put("speedBytesPerSec", 0)
+                    .put("status", "completed")
+                    .put("supportsResume", true)
+                    .put("checksumVerified", b.optString("sha512", "").isNotBlank() || b.optString("sha1", "").isNotBlank())
+                    .put("savedPath", saved.absolutePath)
+                return okJson(JSONObject().put("job", job), status = 201)
+            }
+            return okJson(JSONObject().put("ok", true).put("installed", true).put("fileName", saved.name), status = 201)
+        }
+        if (rawPath.startsWith("/api/shaders/instances/") && rawPath.endsWith("/import") && method == "POST") {
+            val id = decodeSeg(rawPath.removePrefix("/api/shaders/instances/").removeSuffix("/import"))
+            val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
+            val encoding = headers.optString("x-nexora-body-encoding", "")
+            val fileName = sanitizeSimpleName(decodeSeg(headers.optString("x-file-name", query["name"] ?: "imported-shader.zip")))
+            if (!fileName.endsWith(".zip", ignoreCase = true)) return errJson(400, "File shader harus berekstensi .zip.")
+            val bytes = if (encoding == "base64") Base64.decode(bodyText, Base64.DEFAULT) else bodyText.toByteArray(Charsets.UTF_8)
+            val tmpFile = File(app.storageManager.cacheDir, "tmp_shader_${System.currentTimeMillis()}.zip")
+            return try {
+                tmpFile.writeBytes(bytes)
+                val res = JavaContentManager.importShaderZip(tmpFile.absolutePath, inst.shaderpacksDir, fileName)
+                okRaw(201, res)
+            } catch (e: Throwable) {
+                errJson(400, e.message ?: "File .zip bukan shader pack Minecraft Java yang valid.")
+            } finally {
+                tmpFile.delete()
+            }
+        }
+        if (rawPath.startsWith("/api/shaders/instances/") && rawPath.endsWith("/activate") && method == "POST") {
+            val id = decodeSeg(rawPath.removePrefix("/api/shaders/instances/").removeSuffix("/activate"))
+            val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
+            val b = bodyJson()
+            val fileName = b.optString("fileName", "")
+            val enabled = b.optBoolean("enabled", false)
+            JavaContentManager.applyShaderConfig(
+                inst.gameDir.absolutePath,
+                fileName,
+                enabled,
+                b.optJSONObject("irisOverrides")?.toString() ?: "{}",
+                b.optJSONObject("optifineOverrides")?.toString() ?: "{}"
+            )
+            val scan = JSONObject(JavaContentManager.scanShaders(inst.gameDir.absolutePath))
+            return okJson(scan)
+        }
+        if (rawPath.startsWith("/api/shaders/instances/") && rawPath.endsWith("/install-loader") && method == "POST") {
+            val id = decodeSeg(rawPath.removePrefix("/api/shaders/instances/").removeSuffix("/install-loader"))
+            val inst = instanceManager.getInstance(id) ?: return errJson(404, "Instance tidak ditemukan.")
+            val b = bodyJson()
+            val reqLoader = if (b.optString("loader", "iris").equals("oculus", true)) "oculus" else "iris"
+            val det = JavaContentManager.detectShaderLoaders(inst.gameDir.absolutePath, inst.modLoader)
+            if (det.optBoolean("hasOptiFine", false)) {
+                return errJson(400, "Instance menggunakan OptiFine; tidak dapat memasang $reqLoader bersamaan.")
+            }
+            val projectId = if (reqLoader == "iris") "YL57xq9U" else "GchcoXML"
+            val vers = ModrinthBrowseClient.getProjectVersions(projectId, inst.versionId, inst.modLoader)
+            val first = vers.firstOrNull() ?: return errJson(400, "Tidak ditemukan rilis $reqLoader untuk ${inst.modLoader} MC ${inst.versionId}.")
+            val saved = ModrinthBrowseClient.downloadProjectFile(
+                downloadUrl = first.downloadUrl,
+                targetDir = inst.modsDir,
+                rawFileName = first.fileName,
+                expectedSha1 = first.sha1,
+                expectedSha512 = first.sha512,
+                expectedSizeBytes = first.sizeBytes
+            )
+            return okJson(
+                JSONObject()
+                    .put("ok", true)
+                    .put("installed", JSONObject().put("fileName", saved.name).put("loader", reqLoader).put("versionNumber", first.versionNumber)),
+                status = 201
+            )
+        }
+        if (rawPath.startsWith("/api/shaders/instances/") && method == "DELETE") {
+            val rest = rawPath.removePrefix("/api/shaders/instances/")
+            val parts = rest.split("/", limit = 2)
+            if (parts.size == 2) {
+                val inst = instanceManager.getInstance(decodeSeg(parts[0])) ?: return errJson(404, "Instance tidak ditemukan.")
+                val ok = JavaContentManager.removeFromDir(inst.shaderpacksDir, decodeSeg(parts[1]))
+                return okJson(JSONObject().put("removed", ok))
+            }
         }
         if (rawPath.startsWith("/api/mods/instances/") && rawPath.endsWith("/toggle") && method == "PATCH") {
             val id = decodeSeg(rawPath.removePrefix("/api/mods/instances/").removeSuffix("/toggle"))
@@ -1005,7 +1302,10 @@ class NexoraWebBridge(
             val saved = ModrinthBrowseClient.downloadProjectFile(
                 downloadUrl = b.optString("downloadUrl", ""),
                 targetDir = inst.modsDir,
-                rawFileName = b.optString("fileName", "mod.jar")
+                rawFileName = b.optString("fileName", "mod.jar"),
+                expectedSha1 = b.optString("sha1", ""),
+                expectedSha512 = b.optString("sha512", ""),
+                expectedSizeBytes = b.optLong("sizeBytes", 0L)
             )
             return okJson(JSONObject().put("ok", true).put("fileName", saved.name))
         }

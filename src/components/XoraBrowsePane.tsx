@@ -10,26 +10,27 @@ import {
   Layers,
   Loader2,
   Package,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   ContentProvidersStatus,
   DownloadTaskItem,
   GameInstanceRecord,
-  ModpackDetailView,
-  ModpackSearchItem,
-  ModpackVersionItem,
-  ModrinthProjectDetail,
   MojangManifestResponse,
   NexoraPageId,
-  RemoteContentSearchItem,
-  RemoteContentVersionItem,
-  RemoteModSearchItem,
-  RemoteModVersionItem,
+  ShaderCompatibilityDetail,
+  ShaderDownloadJob,
+  ShaderPackView,
 } from '../types';
+import { modService, modpackService, resourcePackService, shaderService } from '../services/contentServices';
 import type { ToastMessage } from './ui/NexoraDesignSystem';
 
 interface UnifiedBrowseItem {
@@ -65,6 +66,7 @@ interface UnifiedVersionItem {
   fileName: string;
   downloadUrl: string;
   sha1: string | null;
+  sha512?: string | null;
   gameVersions: string[];
   loaders: string[];
   sizeBytes: number;
@@ -108,7 +110,7 @@ const CATEGORY_TITLES: Partial<Record<NexoraPageId, string>> = {
 };
 
 const MOD_LOADERS = ['Semua', 'fabric', 'forge', 'neoforge', 'quilt'];
-const SHADER_LOADERS = ['Semua', 'iris', 'optifine', 'oculus', 'canvas'];
+const SHADER_LOADERS = ['Semua', 'iris', 'optifine', 'oculus'];
 const RESOURCE_RESOLUTIONS = ['Semua', '8x-', '16x', '32x', '64x', '128x', '256x', '512x+'];
 
 const CATEGORY_OPTIONS: Record<'mods' | 'modpacks' | 'resourcepacks' | 'shaders', Array<{ id: string; label: string }>> = {
@@ -213,6 +215,29 @@ function formatDateShort(iso: string | null | undefined): string {
   return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function normalizeMatchToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function isShaderInstalledOnDisk(
+  item: Pick<UnifiedBrowseItem, 'name' | 'projectId' | 'kind'>,
+  installedShaders: ShaderPackView[]
+): boolean {
+  if (item.kind !== 'shaders' || installedShaders.length === 0) return false;
+  const targetName = normalizeMatchToken(item.name);
+  const targetSlug = normalizeMatchToken(item.projectId);
+  return installedShaders.some((sh) => {
+    const fileNorm = normalizeMatchToken(sh.canonicalName);
+    if (!fileNorm) return false;
+    return (
+      fileNorm === targetName ||
+      fileNorm === targetSlug ||
+      (targetName.length >= 5 && fileNorm.includes(targetName)) ||
+      (targetSlug.length >= 5 && fileNorm.includes(targetSlug))
+    );
+  });
+}
+
 function isBrowseKind(page: NexoraPageId): page is 'mods' | 'resourcepacks' | 'shaders' | 'modpacks' {
   return page === 'mods' || page === 'resourcepacks' || page === 'shaders' || page === 'modpacks';
 }
@@ -228,7 +253,8 @@ function getLoaderLabel(value: string): string {
 
 function evaluateItemCompatibility(
   item: UnifiedBrowseItem,
-  inst: GameInstanceRecord | null
+  inst: GameInstanceRecord | null,
+  shaderLoader?: ShaderCompatibilityDetail | null
 ): { status: 'ok' | 'warn' | 'mismatch' | 'neutral'; label: string } {
   if (!inst || item.kind === 'modpacks') {
     return { status: 'neutral', label: '' };
@@ -253,6 +279,30 @@ function evaluateItemCompatibility(
       return { status: 'warn', label: `Cek MC ${inst.versionId}` };
     }
     return { status: 'ok', label: 'Cocok' };
+  }
+
+  if (item.kind === 'shaders') {
+    if (!versionMatches) {
+      return { status: 'warn', label: `Cek MC ${inst.versionId}` };
+    }
+    const itemLoaders = item.loaders.map((l) => l.toLowerCase());
+    const exact = shaderLoader?.exactLoader || shaderLoader?.detectedLoader || 'none';
+    if (exact === 'none') {
+      return { status: 'warn', label: 'Butuh Loader' };
+    }
+    if (exact === 'conflict') {
+      return { status: 'mismatch', label: 'Konflik Loader' };
+    }
+    if (itemLoaders.length > 0) {
+      const supportsExact =
+        (exact === 'iris' && itemLoaders.includes('iris')) ||
+        (exact === 'oculus' && itemLoaders.includes('iris')) ||
+        (exact === 'optifine' && itemLoaders.includes('optifine'));
+      if (!supportsExact) {
+        return { status: 'warn', label: `Untuk ${itemLoaders.join('/')}` };
+      }
+    }
+    return { status: 'ok', label: `Cocok (${exact === 'oculus' ? 'Oculus' : exact === 'iris' ? 'Iris' : 'OptiFine'})` };
   }
 
   if (!versionMatches) {
@@ -295,7 +345,7 @@ export function XoraBrowsePane({
   const [loaderFilter, setLoaderFilter] = useState<string>('Semua');
   const [categoryFilter, setCategoryFilter] = useState<string>('Semua');
   const [resolutionFilter, setResolutionFilter] = useState<string>('Semua');
-  const [sortBy, setSortBy] = useState<'downloads' | 'relevance' | 'newest' | 'updated'>('downloads');
+  const [sortBy, setSortBy] = useState<'follows' | 'downloads' | 'relevance' | 'newest' | 'updated'>('downloads');
   const [onlyCompatible, setOnlyCompatible] = useState(false);
   const [pageIdx, setPageIdx] = useState(0);
 
@@ -307,11 +357,19 @@ export function XoraBrowsePane({
 
   const [items, setItems] = useState<UnifiedBrowseItem[]>([]);
   const [totalHits, setTotalHits] = useState(0);
+  const [loaderFilterNote, setLoaderFilterNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchUnconfigured, setSearchUnconfigured] = useState(false);
   const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
   const [clearingDownloads, setClearingDownloads] = useState(false);
+
+  // Shader instance state (real shaderpacks/ scan + loader detection + tracked jobs)
+  const [installedShaders, setInstalledShaders] = useState<ShaderPackView[]>([]);
+  const [shaderLoaderCompat, setShaderLoaderCompat] = useState<ShaderCompatibilityDetail | null>(null);
+  const [shaderJobs, setShaderJobs] = useState<ShaderDownloadJob[]>([]);
+  const [installingLoader, setInstallingLoader] = useState(false);
+  const [importingShader, setImportingShader] = useState(false);
 
   // Detail view
   const [selectedItem, setSelectedItem] = useState<UnifiedBrowseItem | null>(null);
@@ -327,6 +385,49 @@ export function XoraBrowsePane({
 
   const activeInstance = instances.find((i) => i.id === selectedInstanceId) || instances[0] || null;
   const browseKind = isBrowseKind(activePage) ? activePage : null;
+
+  const refreshShaderInstanceState = useCallback(async (instanceId: string) => {
+    if (!instanceId) {
+      setInstalledShaders([]);
+      setShaderLoaderCompat(null);
+      return;
+    }
+    try {
+      const [info, jobs] = await Promise.all([
+        shaderService.getInstanceShaders(instanceId),
+        shaderService.listJobs(),
+      ]);
+      setInstalledShaders(info.shaders);
+      setShaderLoaderCompat(info.baselineCompatibility);
+      setShaderJobs(jobs);
+    } catch {
+      // keep previous state on transient failure
+    }
+  }, []);
+
+  useEffect(() => {
+    if (browseKind !== 'shaders' || !activeInstance?.id) return;
+    void refreshShaderInstanceState(activeInstance.id);
+  }, [activeInstance?.id, browseKind, refreshShaderInstanceState]);
+
+  // Poll active shader download jobs so progress, speed, and verification stay live
+  useEffect(() => {
+    const hasActiveShaderJob = shaderJobs.some((j) =>
+      ['queued', 'downloading', 'verifying'].includes(j.status)
+    );
+    if (!hasActiveShaderJob || !activeInstance?.id) return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        const jobs = await shaderService.listJobs();
+        setShaderJobs(jobs);
+        const stillActive = jobs.some((j) => ['queued', 'downloading', 'verifying'].includes(j.status));
+        if (!stillActive) {
+          await Promise.all([refreshShaderInstanceState(activeInstance.id), onRefreshDownloads()]);
+        }
+      })();
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [activeInstance?.id, onRefreshDownloads, refreshShaderInstanceState, shaderJobs]);
 
   // Load official provider status & Mojang release manifest once
   useEffect(() => {
@@ -423,15 +524,10 @@ export function XoraBrowsePane({
       if (effectiveMcVersion) qs.set('mcVersion', effectiveMcVersion);
       if (effectiveCategory) qs.set('category', effectiveCategory);
 
+      setLoaderFilterNote(null);
       if (browseKind === 'mods') {
         if (effectiveLoader && effectiveLoader !== 'vanilla') qs.set('loader', effectiveLoader);
-        const res = await fetch(`/api/mods/search?${qs.toString()}`);
-        const data = (await res.json()) as {
-          configured?: boolean;
-          items?: RemoteModSearchItem[];
-          totalHits?: number;
-          error?: string;
-        };
+        const { res, data } = await modService.search(qs);
         if (res.status === 503 || data.configured === false) {
           setSearchUnconfigured(true);
           throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
@@ -459,13 +555,7 @@ export function XoraBrowsePane({
         );
       } else if (browseKind === 'modpacks') {
         if (effectiveLoader) qs.set('loader', effectiveLoader);
-        const res = await fetch(`/api/modpacks/search?${qs.toString()}`);
-        const data = (await res.json()) as {
-          configured?: boolean;
-          items?: ModpackSearchItem[];
-          totalHits?: number;
-          error?: string;
-        };
+        const { res, data } = await modpackService.search(qs);
         if (res.status === 503 || data.configured === false) {
           setSearchUnconfigured(true);
           throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
@@ -491,17 +581,38 @@ export function XoraBrowsePane({
             kind: 'modpacks',
           }))
         );
+      } else if (browseKind === 'shaders') {
+        if (effectiveLoader) qs.set('loader', effectiveLoader);
+        const { res, data } = await shaderService.search(qs);
+        if (res.status === 503 || data.configured === false) {
+          setSearchUnconfigured(true);
+          throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
+        }
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setLoaderFilterNote(data.loaderFilterNote || null);
+        setTotalHits(Number(data.totalHits ?? (data.items || []).length));
+        setItems(
+          (data.items || []).map((m) => ({
+            key: `shaders-${m.source}-${m.projectId}`,
+            source: m.source,
+            projectId: m.projectId,
+            name: m.name,
+            author: m.developer,
+            description: m.description,
+            downloads: m.downloads,
+            loaders: m.loaders || [],
+            gameVersions: m.gameVersions || [],
+            license: m.license,
+            iconUrl: m.iconUrl,
+            projectUrl: m.projectUrl,
+            categories: m.categories || [],
+            resolutions: [],
+            dateModified: m.dateModified || null,
+            kind: 'shaders',
+          }))
+        );
       } else {
-        const kindParam = browseKind === 'shaders' ? 'shader' : 'resourcepack';
-        qs.set('kind', kindParam);
-        if (browseKind === 'shaders' && effectiveLoader) qs.set('loader', effectiveLoader);
-        const res = await fetch(`/api/packs/search?${qs.toString()}`);
-        const data = (await res.json()) as {
-          configured?: boolean;
-          items?: RemoteContentSearchItem[];
-          totalHits?: number;
-          error?: string;
-        };
+        const { res, data } = await resourcePackService.search(qs);
         if (res.status === 503 || data.configured === false) {
           setSearchUnconfigured(true);
           throw new Error(data.error || 'CurseForge API belum dikonfigurasi di server.');
@@ -510,7 +621,7 @@ export function XoraBrowsePane({
         setTotalHits(Number(data.totalHits ?? (data.items || []).length));
         setItems(
           (data.items || []).map((m) => ({
-            key: `${browseKind}-${m.source}-${m.projectId}`,
+            key: `resourcepacks-${m.source}-${m.projectId}`,
             source: m.source,
             projectId: m.projectId,
             name: m.name,
@@ -525,7 +636,7 @@ export function XoraBrowsePane({
             categories: m.categories || [],
             resolutions: m.resolutions || [],
             dateModified: m.dateModified || null,
-            kind: browseKind,
+            kind: 'resourcepacks',
           }))
         );
       }
@@ -581,13 +692,17 @@ export function XoraBrowsePane({
 
     const mcParam = mcVersion !== 'Semua' ? mcVersion : onlyCompatible ? activeInstance?.versionId || '' : '';
 
-    // Fetch full official detail
+    // Fetch full official detail from dedicated service
     void (async () => {
       try {
         if (item.source === 'modrinth') {
-          const res = await fetch(`/api/content/modrinth/${encodeURIComponent(item.projectId)}`);
-          if (res.ok) {
-            const { detail } = (await res.json()) as { detail: ModrinthProjectDetail };
+          const detail =
+            item.kind === 'shaders'
+              ? await shaderService.getDetail(item.projectId)
+              : item.kind === 'resourcepacks'
+              ? await resourcePackService.getDetail(item.projectId)
+              : await modService.getDetail(item.projectId);
+          if (detail) {
             setDetailInfo({
               body: detail.body || detail.description || item.description,
               gallery: (detail.gallery || []).map((g) => ({
@@ -610,9 +725,8 @@ export function XoraBrowsePane({
             });
           }
         } else if (item.kind === 'modpacks') {
-          const res = await fetch(`/api/modpacks/curseforge/${encodeURIComponent(item.projectId)}`);
-          if (res.ok) {
-            const { detail } = (await res.json()) as { detail: ModpackDetailView };
+          const detail = await modpackService.getDetail('curseforge', item.projectId);
+          if (detail) {
             setDetailInfo({
               body: detail.body || detail.description || item.description,
               gallery: (detail.screenshots || []).map((s) => ({
@@ -642,7 +756,7 @@ export function XoraBrowsePane({
       }
     })();
 
-    // Fetch real versions & dependencies
+    // Fetch real versions & dependencies from dedicated service
     try {
       if (item.kind === 'mods') {
         const qs = new URLSearchParams();
@@ -654,13 +768,8 @@ export function XoraBrowsePane({
             ? activeInstance.modLoader
             : '';
         if (modLoaderQuery) qs.set('loader', modLoaderQuery);
-        const endpoint =
-          item.source === 'modrinth'
-            ? `/api/mods/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`
-            : `/api/mods/curseforge/${encodeURIComponent(item.projectId)}/files?${qs.toString()}`;
-        const res = await fetch(endpoint);
-        const data = (await res.json()) as { versions?: RemoteModVersionItem[] };
-        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
+        const rawVers = await modService.getVersions(item.source, item.projectId, qs);
+        const mapped: UnifiedVersionItem[] = rawVers.map((v) => ({
           versionId: v.versionId,
           versionNumber: v.versionNumber,
           label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}${v.loaders.length ? ` · ${v.loaders.slice(0, 2).join('/')}` : ''}`,
@@ -679,9 +788,8 @@ export function XoraBrowsePane({
       } else if (item.kind === 'modpacks') {
         const qs = new URLSearchParams();
         if (mcParam) qs.set('mcVersion', mcParam);
-        const res = await fetch(`/api/modpacks/${item.source}/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
-        const data = (await res.json()) as { versions?: ModpackVersionItem[] };
-        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
+        const rawVers = await modpackService.getVersions(item.source, item.projectId, qs);
+        const mapped: UnifiedVersionItem[] = rawVers.map((v) => ({
           versionId: v.versionId,
           versionNumber: v.versionNumber,
           label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}`,
@@ -702,18 +810,40 @@ export function XoraBrowsePane({
         }));
         setVersions(mapped);
         setSelectedVersionId(mapped[0]?.versionId || '');
+      } else if (item.kind === 'shaders') {
+        const qs = new URLSearchParams();
+        if (mcParam) qs.set('mcVersion', mcParam);
+        if (loaderFilter !== 'Semua') qs.set('loader', loaderFilter);
+        const rawVers = await shaderService.getVersions(item.projectId, qs);
+        const mapped: UnifiedVersionItem[] = rawVers.map((v) => ({
+          versionId: v.versionId,
+          versionNumber: v.versionNumber,
+          label: `${v.versionNumber} · MC ${v.gameVersions.slice(-3).join(', ') || '-'}${v.loaders.length ? ` · ${v.loaders.join('/')}` : ''}`,
+          fileName: v.fileName,
+          downloadUrl: v.downloadUrl,
+          sha1: v.sha1,
+          sha512: v.sha512 || null,
+          gameVersions: v.gameVersions || [],
+          loaders: v.loaders || [],
+          sizeBytes: v.sizeBytes,
+          datePublished: v.datePublished || null,
+          changelog: v.changelog || null,
+          dependencies: [],
+        }));
+        setVersions(mapped);
+        setSelectedVersionId(mapped[0]?.versionId || '');
       } else {
         const qs = new URLSearchParams();
         if (mcParam) qs.set('mcVersion', mcParam);
-        const res = await fetch(`/api/packs/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
-        const data = (await res.json()) as { versions?: RemoteContentVersionItem[] };
-        const mapped: UnifiedVersionItem[] = (data.versions || []).map((v) => ({
+        const rawVers = await resourcePackService.getVersions(item.projectId, qs);
+        const mapped: UnifiedVersionItem[] = rawVers.map((v) => ({
           versionId: v.versionId,
           versionNumber: v.versionNumber,
           label: `${v.versionNumber} · MC ${v.gameVersions.slice(0, 2).join(', ') || '-'}`,
           fileName: v.fileName,
           downloadUrl: v.downloadUrl,
           sha1: v.sha1,
+          sha512: v.sha512 || null,
           gameVersions: v.gameVersions || [],
           loaders: v.loaders || [],
           sizeBytes: v.sizeBytes,
@@ -786,48 +916,115 @@ export function XoraBrowsePane({
     setInstalling(true);
     try {
       if (selectedItem.kind === 'modpacks') {
-        const res = await fetch('/api/modpacks/install', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            source: selectedItem.source,
-            projectId: selectedItem.projectId,
-            versionId: selectedVersion.versionId,
-            instanceName: selectedItem.name,
-          }),
+        await modpackService.install({
+          source: selectedItem.source,
+          projectId: selectedItem.projectId,
+          versionId: selectedVersion.versionId,
+          instanceName: selectedItem.name,
         });
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) throw new Error(data.error || 'Gagal memasang modpack.');
+        setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
+        void onRefreshDownloads();
+        onToast('ok', `${selectedItem.name} (${selectedVersion.versionNumber}) berhasil dipasang ke instance baru.`);
+      } else if (selectedItem.kind === 'mods') {
+        if (!activeInstance) throw new Error('Pilih atau buat instance game terlebih dahulu.');
+        await modService.installFromUrl(activeInstance.id, {
+          downloadUrl: selectedVersion.downloadUrl,
+          fileName: selectedVersion.fileName,
+          sha1: selectedVersion.sha1,
+        });
+        setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
+        void onRefreshDownloads();
+        onToast('ok', `${selectedItem.name} (${selectedVersion.versionNumber}) berhasil dipasang ke ${activeInstance.name}.`);
+      } else if (selectedItem.kind === 'shaders') {
+        if (!activeInstance) throw new Error('Pilih atau buat instance game terlebih dahulu.');
+        const job = await shaderService.startDownload(activeInstance.id, {
+          projectId: selectedItem.projectId,
+          versionId: selectedVersion.versionId,
+          title: selectedItem.name,
+          fileName: selectedVersion.fileName,
+          downloadUrl: selectedVersion.downloadUrl,
+          sizeBytes: selectedVersion.sizeBytes,
+          sha1: selectedVersion.sha1,
+          sha512: selectedVersion.sha512 || null,
+        });
+        setShaderJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+        void onRefreshDownloads();
+        if (job.status === 'completed') {
+          setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
+          await refreshShaderInstanceState(activeInstance.id);
+          onToast('ok', `${job.fileName} terverifikasi & tersimpan ke ${activeInstance.name}/shaderpacks/.`);
+        } else {
+          onToast('info', `Mengunduh ${job.fileName} ke ${activeInstance.name}/shaderpacks/ (verifikasi SHA-1/SHA-512 aktif).`);
+        }
       } else {
-        if (!activeInstance) throw new Error('Pilih instance game terlebih dahulu.');
-        const endpoint =
-          selectedItem.kind === 'mods'
-            ? `/api/mods/instances/${encodeURIComponent(activeInstance.id)}/install-url`
-            : selectedItem.kind === 'shaders'
-            ? `/api/shaders/instances/${encodeURIComponent(activeInstance.id)}/install-url`
-            : `/api/resourcepacks/instances/${encodeURIComponent(activeInstance.id)}/install-url`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            downloadUrl: selectedVersion.downloadUrl,
-            fileName: selectedVersion.fileName,
-            sha1: selectedVersion.sha1,
-          }),
+        if (!activeInstance) throw new Error('Pilih atau buat instance game terlebih dahulu.');
+        await resourcePackService.installFromUrl(activeInstance.id, {
+          downloadUrl: selectedVersion.downloadUrl,
+          fileName: selectedVersion.fileName,
+          sha1: selectedVersion.sha1,
+          sha512: selectedVersion.sha512 || null,
         });
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) throw new Error(data.error || 'Instalasi gagal.');
+        setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
+        void onRefreshDownloads();
+        onToast('ok', `${selectedItem.name} (${selectedVersion.versionNumber}) berhasil dipasang ke ${activeInstance.name}.`);
       }
-      setInstalledKeys((prev) => ({ ...prev, [`${selectedItem.key}:${selectedVersion.versionId}`]: true }));
-      void onRefreshDownloads();
-      onToast(
-        'ok',
-        `${selectedItem.name} (${selectedVersion.versionNumber}) berhasil dipasang ke ${selectedItem.kind === 'modpacks' ? 'instance baru' : activeInstance?.name || 'instance'}.`
-      );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Gagal memasang file.');
     } finally {
       setInstalling(false);
+    }
+  };
+
+  const handleShaderFileImport = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (files.length === 0) return;
+    if (!activeInstance) {
+      onToast('error', 'Pilih atau buat instance Minecraft terlebih dahulu sebelum mengimpor shader.');
+      return;
+    }
+    setImportingShader(true);
+    try {
+      for (const file of files) {
+        await shaderService.importShaderZip(activeInstance.id, file);
+      }
+      await refreshShaderInstanceState(activeInstance.id);
+      onToast('ok', `${files.length} shader .zip valid berhasil diimpor ke ${activeInstance.name}/shaderpacks/.`);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Impor shader gagal: struktur .zip tidak valid.');
+    } finally {
+      setImportingShader(false);
+    }
+  };
+
+  const handleInstallRecommendedShaderLoader = async () => {
+    if (!activeInstance || !shaderLoaderCompat?.recommendedLoader) return;
+    const rec = shaderLoaderCompat.recommendedLoader;
+    if (rec.id === 'optifine') {
+      onToast('info', rec.note);
+      return;
+    }
+    setInstallingLoader(true);
+    try {
+      const installed = await shaderService.installCompatibleLoader(activeInstance.id, rec.id);
+      await Promise.all([refreshShaderInstanceState(activeInstance.id), onRefreshDownloads()]);
+      onToast('ok', `${installed.loader === 'iris' ? 'Iris Shaders' : 'Oculus'} (${installed.versionNumber}) dipasang ke ${activeInstance.name}.`);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Gagal memasang shader loader.');
+    } finally {
+      setInstallingLoader(false);
+    }
+  };
+
+  const handleShaderJobAction = async (jobId: string, action: 'pause' | 'resume' | 'retry' | 'cancel') => {
+    try {
+      const updated = await shaderService.jobAction(jobId, action);
+      setShaderJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
+      if (activeInstance?.id && (updated.status === 'completed' || action === 'cancel')) {
+        await Promise.all([refreshShaderInstanceState(activeInstance.id), onRefreshDownloads()]);
+      }
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : `Gagal menjalankan aksi ${action}.`);
     }
   };
 
@@ -874,7 +1071,13 @@ export function XoraBrowsePane({
   const safeIssuesUrl = toSafeHttpsUrl(detailInfo?.issuesUrl);
   const safeWikiUrl = toSafeHttpsUrl(detailInfo?.wikiUrl);
   const isSelectedVersionInstalled = Boolean(
-    selectedItem && selectedVersion && installedKeys[`${selectedItem.key}:${selectedVersion.versionId}`]
+    selectedItem &&
+      selectedVersion &&
+      (installedKeys[`${selectedItem.key}:${selectedVersion.versionId}`] ||
+        (selectedItem.kind === 'shaders' &&
+          installedShaders.some(
+            (s) => s.fileName.toLowerCase() === selectedVersion.fileName.toLowerCase()
+          )))
   );
 
   const singleColumnMode = !browseKind || manageMode || Boolean(selectedItem);
@@ -920,15 +1123,22 @@ export function XoraBrowsePane({
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
 
-        <h2 className="flex-1 font-display text-sm sm:text-base font-bold text-white truncate">
-          {selectedItem
-            ? selectedItem.name
-            : manageMode
-            ? `Kelola · ${CATEGORY_TITLES[activePage] || activePage}`
-            : activePage === 'downloads'
-            ? 'Unduhan'
-            : `Unduh · ${CATEGORY_TITLES[activePage] || activePage}`}
-        </h2>
+        <div className="flex-1 min-w-0">
+          <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
+            {selectedItem
+              ? selectedItem.name
+              : manageMode
+              ? `Kelola · ${CATEGORY_TITLES[activePage] || activePage}`
+              : activePage === 'downloads'
+              ? 'Unduhan'
+              : activePage === 'shaders'
+              ? 'Unduh Shader'
+              : `Unduh · ${CATEGORY_TITLES[activePage] || activePage}`}
+          </h2>
+          {activePage === 'shaders' && !selectedItem && !manageMode && (
+            <p className="text-[10px] text-white/65 truncate">Temukan shader Minecraft Java</p>
+          )}
+        </div>
 
         {browseKind && !selectedItem && !manageMode && (
           <>
@@ -989,15 +1199,23 @@ export function XoraBrowsePane({
           </button>
         )}
 
-        <label className="xora-browse-top-btn is-primary" title="Import file .jar, .zip, atau .mrpack">
-          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-          Import
+        <label
+          className="xora-browse-top-btn is-primary"
+          title={browseKind === 'shaders' ? 'Import file shader .zip lokal ke shaderpacks/' : 'Import file .jar, .zip, atau .mrpack'}
+        >
+          {importingShader ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+          {browseKind === 'shaders' ? 'Import .zip' : 'Import'}
           <input
             type="file"
-            accept=".jar,.zip,.mrpack"
+            accept={browseKind === 'shaders' ? '.zip,application/zip' : '.jar,.zip,.mrpack'}
             multiple
             className="hidden"
-            onChange={onImportLocal}
+            disabled={importingShader}
+            onChange={browseKind === 'shaders' ? handleShaderFileImport : onImportLocal}
           />
         </label>
       </div>
@@ -1107,6 +1325,36 @@ export function XoraBrowsePane({
                 <span>{selectedVersionCompat.warning}</span>
               </div>
             )}
+
+            {selectedItem.kind === 'shaders' &&
+              activeInstance &&
+              shaderLoaderCompat &&
+              !shaderLoaderCompat.canActivateShaders && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px] border bg-amber-500/16 border-amber-400/35 text-amber-100">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Shader dapat diunduh ke <code className="font-mono">shaderpacks/</code>, namun belum bisa aktif: {shaderLoaderCompat.detectedLoaderLabel}.
+                    </span>
+                  </div>
+                  {shaderLoaderCompat.recommendedLoader &&
+                    shaderLoaderCompat.recommendedLoader.id !== 'optifine' && (
+                      <button
+                        type="button"
+                        disabled={installingLoader}
+                        onClick={() => void handleInstallRecommendedShaderLoader()}
+                        className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--nx-accent)] hover:brightness-110 disabled:opacity-60 text-[10px] font-bold text-white cursor-pointer inline-flex items-center gap-1"
+                      >
+                        {installingLoader ? (
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        Pasang {shaderLoaderCompat.recommendedLoader.id === 'iris' ? 'Iris' : 'Oculus'}
+                      </button>
+                    )}
+                </div>
+              )}
 
             <div className="xora-modview-dbar">
               <button
@@ -1419,6 +1667,173 @@ export function XoraBrowsePane({
         <>
           {/* Center Results Column */}
           <div className="xora-browse-res xora-scroll">
+            {/* Shader Instance & Loader Status */}
+            {browseKind === 'shaders' && (
+              <div className="space-y-2 mb-1">
+                {!activeInstance ? (
+                  <div className="rounded-xl bg-amber-500/16 border border-amber-400/35 px-3 py-2 text-[11px] text-amber-100 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Belum ada instance Minecraft aktif. Pilih atau buat instance terlebih dahulu agar shader dapat disimpan ke folder <code className="font-mono">shaderpacks/</code> dan dideteksi di dalam game.
+                    </span>
+                  </div>
+                ) : shaderLoaderCompat ? (
+                  <div
+                    className={`rounded-xl border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                      shaderLoaderCompat.canActivateShaders
+                        ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-100'
+                        : shaderLoaderCompat.exactLoader === 'conflict'
+                        ? 'bg-red-500/18 border-red-400/35 text-red-100'
+                        : 'bg-amber-500/15 border-amber-400/30 text-amber-100'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                        {shaderLoaderCompat.canActivateShaders ? (
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                        )}
+                        <span>
+                          Loader: {shaderLoaderCompat.detectedLoaderLabel}
+                        </span>
+                        <span className="font-normal text-white/70">
+                          · {installedShaders.length} shader terpasang di {activeInstance.name}
+                        </span>
+                      </div>
+                      {!shaderLoaderCompat.canActivateShaders && shaderLoaderCompat.recommendedLoader && (
+                        <p className="text-[10px] text-white/80 leading-snug">
+                          {shaderLoaderCompat.recommendedLoader.note}
+                        </p>
+                      )}
+                    </div>
+                    {!shaderLoaderCompat.canActivateShaders && shaderLoaderCompat.recommendedLoader && (
+                      shaderLoaderCompat.recommendedLoader.id === 'optifine' &&
+                      toSafeHttpsUrl(shaderLoaderCompat.recommendedLoader.installUrl) ? (
+                        <a
+                          href={toSafeHttpsUrl(shaderLoaderCompat.recommendedLoader.installUrl) as string}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 h-7 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white inline-flex items-center gap-1 border border-white/20"
+                        >
+                          Situs OptiFine <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={installingLoader}
+                          onClick={() => void handleInstallRecommendedShaderLoader()}
+                          className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--nx-accent)] hover:brightness-110 disabled:opacity-60 text-[10px] font-bold text-white cursor-pointer inline-flex items-center gap-1"
+                        >
+                          {installingLoader ? (
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          Pasang {shaderLoaderCompat.recommendedLoader.label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                ) : null}
+
+                {loaderFilterNote && (
+                  <div className="rounded-xl bg-sky-500/14 border border-sky-400/30 px-3 py-1.5 text-[10px] text-sky-100 leading-snug">
+                    {loaderFilterNote}
+                  </div>
+                )}
+
+                {shaderJobs.length > 0 && (
+                  <div className="rounded-xl bg-black/30 border border-white/12 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-white/80">
+                      <span>Antrean Unduhan Shader ({shaderJobs.length})</span>
+                    </div>
+                    {shaderJobs.slice(0, 3).map((job) => {
+                      const pct = Math.max(0, Math.min(100, Math.round(job.progress || 0)));
+                      const speedKb = job.speedBytesPerSec > 0 ? `${(job.speedBytesPerSec / 1024).toFixed(0)} KB/s` : '';
+                      const isActive = job.status === 'downloading' || job.status === 'queued' || job.status === 'verifying';
+                      const isPaused = job.status === 'paused';
+                      const isFailed = job.status === 'failed' || job.status === 'cancelled';
+                      const isDone = job.status === 'completed';
+                      return (
+                        <div key={job.id} className="rounded-lg bg-white/6 border border-white/10 px-2.5 py-1.5 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-white truncate">{job.fileName || job.title}</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isActive && (
+                                <button
+                                  type="button"
+                                  title="Jeda"
+                                  aria-label={`Jeda ${job.fileName}`}
+                                  onClick={() => void handleShaderJobAction(job.id, 'pause')}
+                                  className="p-1 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                                >
+                                  <Pause className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                              {isPaused && (
+                                <button
+                                  type="button"
+                                  title="Lanjutkan"
+                                  aria-label={`Lanjutkan ${job.fileName}`}
+                                  onClick={() => void handleShaderJobAction(job.id, 'resume')}
+                                  className="p-1 rounded bg-[var(--nx-accent)]/70 hover:bg-[var(--nx-accent)] text-white cursor-pointer"
+                                >
+                                  <Play className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                              {isFailed && (
+                                <button
+                                  type="button"
+                                  title="Coba lagi"
+                                  aria-label={`Ulangi ${job.fileName}`}
+                                  onClick={() => void handleShaderJobAction(job.id, 'retry')}
+                                  className="p-1 rounded bg-amber-500/40 hover:bg-amber-500/60 text-white cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                              {!isDone && (
+                                <button
+                                  type="button"
+                                  title="Batalkan"
+                                  aria-label={`Batalkan ${job.fileName}`}
+                                  onClick={() => void handleShaderJobAction(job.id, 'cancel')}
+                                  className="p-1 rounded bg-red-500/30 hover:bg-red-500/50 text-white cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div className="w-full h-1 rounded-full bg-white/12 overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-200 ${
+                                isFailed ? 'bg-red-400' : isDone ? 'bg-emerald-400' : 'bg-[var(--nx-accent)]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-white/70 tabular-nums">
+                            <span className="truncate">
+                              {DOWNLOAD_STATUS_LABELS[job.status] || job.status}
+                              {job.checksumVerified ? ' · Checksum OK' : ''}
+                              {job.error ? ` · ${job.error}` : ''}
+                            </span>
+                            <span className="shrink-0">
+                              {formatBytes(job.bytesDone)}
+                              {job.bytesTotal > 0 ? ` / ${formatBytes(job.bytesTotal)}` : ''}
+                              {speedKb ? ` · ${speedKb}` : ''} · {pct}%
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {loading ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-white/80">
                 <Loader2 className="w-4 h-4 animate-spin text-[#ffb000]" aria-hidden="true" />
@@ -1451,7 +1866,11 @@ export function XoraBrowsePane({
               </div>
             ) : items.length === 0 ? (
               <div className="rounded-2xl bg-white/10 border border-white/15 p-6 text-center text-xs text-white/75 space-y-2.5">
-                <p>Tidak ada proyek ditemukan untuk filter saat ini.</p>
+                <p>
+                  {browseKind === 'shaders'
+                    ? 'Tidak ada shader Minecraft Java ditemukan untuk filter saat ini.'
+                    : 'Tidak ada proyek ditemukan untuk filter saat ini.'}
+                </p>
                 {hasActiveFilters && (
                   <button
                     type="button"
@@ -1466,7 +1885,7 @@ export function XoraBrowsePane({
               <>
                 <div className="flex items-center justify-between px-1 text-[10px] text-white/60">
                   <span>
-                    {totalHits.toLocaleString('id-ID')} hasil dari {platform === 'modrinth' ? 'Modrinth API' : 'CurseForge API'}
+                    {totalHits.toLocaleString('id-ID')} {browseKind === 'shaders' ? 'shader' : 'hasil'} dari {platform === 'modrinth' ? 'Modrinth API' : 'CurseForge API'}
                   </span>
                   {activeInstance && browseKind !== 'modpacks' && (
                     <span className="truncate max-w-[55%]">
@@ -1477,7 +1896,14 @@ export function XoraBrowsePane({
                 {items.map((item) => {
                   const safeIcon = toSafeHttpsUrl(item.iconUrl);
                   const showIcon = Boolean(safeIcon) && !brokenIcons[item.key];
-                  const compat = evaluateItemCompatibility(item, activeInstance);
+                  const compat = evaluateItemCompatibility(
+                    item,
+                    activeInstance,
+                    item.kind === 'shaders' ? shaderLoaderCompat : null
+                  );
+                  const itemInstalled =
+                    Object.keys(installedKeys).some((k) => k.startsWith(`${item.key}:`)) ||
+                    isShaderInstalledOnDisk(item, installedShaders);
                   const loaderSummary =
                     item.kind === 'resourcepacks' && item.resolutions?.length
                       ? item.resolutions.slice(0, 2).map(getLoaderLabel).join(', ')
@@ -1520,6 +1946,11 @@ export function XoraBrowsePane({
                       <span className="flex-1 min-w-0">
                         <span className="flex items-center gap-1.5 min-w-0">
                           <b className="text-[13px] font-bold text-white truncate">{item.name}</b>
+                          {itemInstalled && (
+                            <i className="shrink-0 not-italic text-[9px] font-bold px-1.5 py-0.5 rounded-md border bg-emerald-500/25 text-emerald-100 border-emerald-400/45 inline-flex items-center gap-0.5">
+                              <Check className="w-2.5 h-2.5" aria-hidden="true" /> Terpasang
+                            </i>
+                          )}
                           {compat.label && (
                             <i
                               className={`shrink-0 not-italic text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${
@@ -1538,6 +1969,10 @@ export function XoraBrowsePane({
                         <em className="block not-italic text-[10px] font-semibold text-[#ffd27a] mt-0.5 truncate">
                           {meta}
                         </em>
+                      </span>
+                      <span className="shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white/10 border border-white/15 text-[10px] font-bold text-white/90">
+                        <Download className="w-3 h-3" aria-hidden="true" />
+                        <span className="hidden sm:inline">{itemInstalled ? 'Detail' : 'Unduh'}</span>
                       </span>
                     </button>
                   );
@@ -1610,14 +2045,15 @@ export function XoraBrowsePane({
               <select
                 value={sortBy}
                 onChange={(e) => {
-                  setSortBy(e.target.value as 'downloads' | 'relevance' | 'newest' | 'updated');
+                  setSortBy(e.target.value as 'follows' | 'downloads' | 'relevance' | 'newest' | 'updated');
                   setPageIdx(0);
                 }}
               >
-                <option value="downloads">Terpopuler</option>
-                <option value="relevance">Relevan</option>
+                <option value="follows">Terpopuler</option>
+                <option value="downloads">Paling banyak diunduh</option>
                 <option value="newest">Terbaru</option>
                 <option value="updated">Terakhir diperbarui</option>
+                <option value="relevance">Relevan</option>
               </select>
             </label>
 
@@ -1652,7 +2088,7 @@ export function XoraBrowsePane({
                 >
                   {SHADER_LOADERS.map((l) => (
                     <option key={l} value={l}>
-                      {getLoaderLabel(l)}
+                      {l === 'Semua' ? 'Semua Shader' : getLoaderLabel(l)}
                     </option>
                   ))}
                 </select>

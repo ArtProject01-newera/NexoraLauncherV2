@@ -33,6 +33,7 @@ import type {
   ShaderConfigView,
   ShaderPackView,
 } from '../types';
+import { shaderService } from '../services/contentServices';
 
 interface PacksViewProps {
   onOpenFile: (path: string) => void;
@@ -127,6 +128,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
 
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
+  const [installingLoader, setInstallingLoader] = useState<boolean>(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
 
   const rpInputRef = useRef<HTMLInputElement | null>(null);
@@ -463,31 +465,69 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
     }
   };
 
+  const handleInstallRecommendedLoader = async () => {
+    if (!activeInstance || !baselineCompat?.recommendedLoader) return;
+    const rec = baselineCompat.recommendedLoader;
+    if (rec.id === 'optifine') {
+      setBanner({ kind: 'info', text: rec.note });
+      return;
+    }
+    setInstallingLoader(true);
+    setBanner(null);
+    try {
+      const installed = await shaderService.installCompatibleLoader(activeInstance.id, rec.id);
+      await loadShaders(activeInstance.id);
+      setBanner({
+        kind: 'ok',
+        text: `${installed.loader === 'iris' ? 'Iris Shaders' : 'Oculus'} (${installed.versionNumber}) berhasil dipasang ke '${activeInstance.name}'.`,
+      });
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal memasang shader loader.' });
+    } finally {
+      setInstallingLoader(false);
+    }
+  };
+
   const handleSearch = async () => {
     if (!activeInstance) return;
     setSearching(true);
     setSearchError(null);
     setExpandedId(null);
     try {
-      const kind = subTab === 'shaders' ? 'shader' : 'resourcepack';
-      const qs = new URLSearchParams({
-        kind,
-        source,
-        q: query.trim() || (kind === 'shader' ? 'complementary' : 'faithful'),
-        mcVersion: activeInstance.versionId,
-        limit: '10',
-      });
-      const res = await fetch(`/api/packs/search?${qs.toString()}`);
-      const data = (await res.json()) as {
-        items?: RemoteContentSearchItem[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setSearchResults([]);
-        setSearchError(data.error || `HTTP ${res.status}`);
-        return;
+      if (subTab === 'shaders') {
+        const qs = new URLSearchParams({
+          source,
+          q: query.trim() || 'complementary',
+          mcVersion: activeInstance.versionId,
+          limit: '10',
+        });
+        const { res, data } = await shaderService.search(qs);
+        if (!res.ok) {
+          setSearchResults([]);
+          setSearchError(data.error || `HTTP ${res.status}`);
+          return;
+        }
+        setSearchResults(data.items || []);
+      } else {
+        const qs = new URLSearchParams({
+          kind: 'resourcepack',
+          source,
+          q: query.trim() || 'faithful',
+          mcVersion: activeInstance.versionId,
+          limit: '10',
+        });
+        const res = await fetch(`/api/packs/search?${qs.toString()}`);
+        const data = (await res.json()) as {
+          items?: RemoteContentSearchItem[];
+          error?: string;
+        };
+        if (!res.ok) {
+          setSearchResults([]);
+          setSearchError(data.error || `HTTP ${res.status}`);
+          return;
+        }
+        setSearchResults(data.items || []);
       }
-      setSearchResults(data.items || []);
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Gagal mencari di sumber resmi.');
     } finally {
@@ -505,10 +545,15 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
     if (item.source !== 'modrinth' || versionsByProject[item.projectId]) return;
     try {
       const qs = new URLSearchParams({ mcVersion: activeInstance.versionId });
-      const res = await fetch(`/api/packs/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
-      const data = (await res.json()) as { versions?: RemoteContentVersionItem[] };
-      if (res.ok && data.versions) {
-        setVersionsByProject((prev) => ({ ...prev, [item.projectId]: data.versions! }));
+      if (subTab === 'shaders') {
+        const versions = await shaderService.getVersions(item.projectId, qs);
+        setVersionsByProject((prev) => ({ ...prev, [item.projectId]: versions }));
+      } else {
+        const res = await fetch(`/api/packs/modrinth/${encodeURIComponent(item.projectId)}/versions?${qs.toString()}`);
+        const data = (await res.json()) as { versions?: RemoteContentVersionItem[] };
+        if (res.ok && data.versions) {
+          setVersionsByProject((prev) => ({ ...prev, [item.projectId]: data.versions! }));
+        }
       }
     } catch {
       // handled silently in empty version view
@@ -531,6 +576,7 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
           downloadUrl: ver.downloadUrl,
           fileName: ver.fileName,
           sha1: ver.sha1,
+          sha512: ver.sha512 || null,
         }),
       });
       const data = (await res.json()) as { error?: string };
@@ -1038,6 +1084,39 @@ export function PacksView({ onOpenFile, initialSection }: PacksViewProps) {
                   <p className="text-[11px] text-amber-200/90 pt-2 border-t border-white/[0.08] leading-relaxed">
                     {baselineCompat.disclaimer}
                   </p>
+                  {!baselineCompat.canActivateShaders && baselineCompat.recommendedLoader && (
+                    <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-amber-100 leading-snug flex-1 min-w-[180px]">
+                        {baselineCompat.recommendedLoader.note}
+                      </span>
+                      {baselineCompat.recommendedLoader.id === 'optifine' &&
+                      baselineCompat.recommendedLoader.installUrl ? (
+                        <a
+                          href={baselineCompat.recommendedLoader.installUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <span>Situs OptiFine</span>
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={installingLoader || busy}
+                          onClick={() => void handleInstallRecommendedLoader()}
+                          className="xora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          {installingLoader ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>Pasang {baselineCompat.recommendedLoader.label}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </section>

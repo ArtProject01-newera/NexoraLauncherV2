@@ -84,6 +84,14 @@ import {
   writePerShaderConfig,
 } from './server-packs';
 import {
+  ShaderDownloadManager,
+  detectExactShaderLoaders,
+  fetchModrinthShaderDetail,
+  fetchModrinthShaderVersions,
+  installSingleCompatibleShaderLoader,
+  searchModrinthShadersPaged,
+} from './server-shaders';
+import {
   exportInstanceAsMrpack,
   fetchModpackDetail,
   fetchModpackVersions,
@@ -159,6 +167,7 @@ function broadcastSetupSnapshot(snapshot: SetupSnapshot): void {
 const setupManager = new XoraSetupManager(MINECRAFT_DIR, {
   onSnapshot: broadcastSetupSnapshot,
 });
+const shaderDownloadManager = new ShaderDownloadManager(uiStore);
 
 let lastJobUiSync = 0;
 const versionManager = new WebVersionManager(MINECRAFT_DIR, {
@@ -1400,7 +1409,12 @@ async function startServer() {
 
   app.get('/api/packs/search', async (req: Request, res: Response) => {
     try {
-      const kind = req.query.kind === 'shader' ? 'shader' : 'resourcepack';
+      const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim().toLowerCase() : 'resourcepack';
+      if (rawKind !== 'shader' && rawKind !== 'resourcepack') {
+        res.status(400).json({ error: `Kategori '${rawKind}' tidak valid. Gunakan 'shader' atau 'resourcepack'.` });
+        return;
+      }
+      const kind: 'shader' | 'resourcepack' = rawKind;
       const source = req.query.source === 'curseforge' ? 'curseforge' : 'modrinth';
       const q = typeof req.query.q === 'string' ? req.query.q : '';
       const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion.trim() : '';
@@ -1414,10 +1428,142 @@ async function startServer() {
         res.status(result.configured ? 200 : 503).json({ ...result, source, kind });
         return;
       }
-      const paged = await searchModrinthContentPaged({ kind, query: q, mcVersion, loader, category, sort, limit, offset });
-      res.json({ configured: true, source, kind, ...paged });
+      if (kind === 'shader') {
+        const paged = await searchModrinthShadersPaged({ query: q, mcVersion, loader, category, sort, limit, offset });
+        res.json({ configured: true, source, kind: 'shader', ...paged });
+        return;
+      }
+      const paged = await searchModrinthContentPaged({ kind: 'resourcepack', query: q, mcVersion, category, sort, limit, offset });
+      res.json({ configured: true, source, kind: 'resourcepack', ...paged });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Gagal mencari di sumber resmi.' });
+    }
+  });
+
+  // Dedicated Shader Manager Endpoints (strictly project_type:shader)
+  app.get('/api/shaders/search', async (req: Request, res: Response) => {
+    try {
+      const source = req.query.source === 'curseforge' ? 'curseforge' : 'modrinth';
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion.trim() : '';
+      const loader = typeof req.query.loader === 'string' ? req.query.loader.trim().toLowerCase() : '';
+      const category = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+      const sort = typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'downloads';
+      const limit = Math.max(1, Math.min(25, Number(req.query.limit || 12) || 12));
+      const offset = Math.max(0, Math.min(5000, Number(req.query.offset || 0) || 0));
+      if (source === 'curseforge') {
+        const result = await searchCurseForgeContent('shader', q, mcVersion, limit, { sort, offset });
+        res.status(result.configured ? 200 : 503).json({ ...result, source, kind: 'shader' });
+        return;
+      }
+      const paged = await searchModrinthShadersPaged({ query: q, mcVersion, loader, category, sort, limit, offset });
+      res.json({ configured: true, source: 'modrinth', kind: 'shader', ...paged });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Gagal mencari shader di Modrinth.' });
+    }
+  });
+
+  app.get('/api/shaders/modrinth/:projectId', async (req: Request, res: Response) => {
+    try {
+      const detail = await fetchModrinthShaderDetail(req.params.projectId);
+      res.json({ detail });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memuat detail shader Modrinth.' });
+    }
+  });
+
+  app.get('/api/shaders/modrinth/:projectId/versions', async (req: Request, res: Response) => {
+    try {
+      const mcVersion = typeof req.query.mcVersion === 'string' ? req.query.mcVersion : '';
+      const loader = typeof req.query.loader === 'string' ? req.query.loader : '';
+      const versions = await fetchModrinthShaderVersions(req.params.projectId, { mcVersion, loader });
+      res.json({ versions });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Gagal memuat versi shader Modrinth.' });
+    }
+  });
+
+  app.get('/api/shaders/jobs', (_req: Request, res: Response) => {
+    res.json({ jobs: shaderDownloadManager.listJobs() });
+  });
+
+  app.post('/api/shaders/instances/:id/download', (req: Request, res: Response) => {
+    try {
+      const inst = resolveInstanceOrThrow(instanceStore, req.params.id);
+      const job = shaderDownloadManager.startDownload(inst, {
+        projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : null,
+        versionId: typeof req.body?.versionId === 'string' ? req.body.versionId : null,
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        fileName: typeof req.body?.fileName === 'string' ? req.body.fileName : '',
+        downloadUrl: typeof req.body?.downloadUrl === 'string' ? req.body.downloadUrl : '',
+        expectedSizeBytes: Number(req.body?.sizeBytes || 0) || 0,
+        sha1: typeof req.body?.sha1 === 'string' ? req.body.sha1 : null,
+        sha512: typeof req.body?.sha512 === 'string' ? req.body.sha512 : null,
+      });
+      res.status(202).json({ job });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memulai unduhan shader.' });
+    }
+  });
+
+  app.post('/api/shaders/jobs/:jobId/pause', (req: Request, res: Response) => {
+    try {
+      const job = shaderDownloadManager.pauseJob(req.params.jobId);
+      res.json({ job });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menjeda unduhan shader.' });
+    }
+  });
+
+  app.post('/api/shaders/jobs/:jobId/resume', (req: Request, res: Response) => {
+    try {
+      const job = shaderDownloadManager.resumeJob(req.params.jobId);
+      res.json({ job });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal melanjutkan unduhan shader.' });
+    }
+  });
+
+  app.post('/api/shaders/jobs/:jobId/retry', (req: Request, res: Response) => {
+    try {
+      const job = shaderDownloadManager.retryJob(req.params.jobId);
+      res.json({ job });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengulangi unduhan shader.' });
+    }
+  });
+
+  app.post('/api/shaders/jobs/:jobId/cancel', (req: Request, res: Response) => {
+    try {
+      const job = shaderDownloadManager.cancelJob(req.params.jobId);
+      res.json({ job });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membatalkan unduhan shader.' });
+    }
+  });
+
+  app.post('/api/shaders/instances/:id/install-loader', async (req: Request, res: Response) => {
+    try {
+      const inst = resolveInstanceOrThrow(instanceStore, req.params.id);
+      const loader = req.body?.loader === 'oculus' ? 'oculus' : 'iris';
+      const mods = await scanInstanceMods(inst);
+      const installed = await installSingleCompatibleShaderLoader(inst, mods, loader);
+      uiStore.recordDownload({
+        title: installed.fileName,
+        source: 'modrinth',
+        kind: 'mod',
+        progress: 100,
+        bytesDone: installed.sizeBytes,
+        bytesTotal: installed.sizeBytes,
+        status: 'completed',
+        detail: `Shader loader ${installed.loader} (${installed.versionNumber}) dipasang ke ${inst.name}`,
+      });
+      const updatedMods = await scanInstanceMods(inst);
+      const detection = detectExactShaderLoaders(inst, updatedMods);
+      const shaderData = await scanInstanceShaders(inst, updatedMods);
+      res.status(201).json({ installed, loaderDetection: detection, ...shaderData });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memasang shader loader.' });
     }
   });
 
@@ -1589,7 +1735,8 @@ async function startServer() {
       const downloadUrl = typeof req.body?.downloadUrl === 'string' ? req.body.downloadUrl : '';
       const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName : '';
       const sha1 = typeof req.body?.sha1 === 'string' ? req.body.sha1 : null;
-      const buf = await downloadOfficialZip(downloadUrl, sha1);
+      const sha512 = typeof req.body?.sha512 === 'string' ? req.body.sha512 : null;
+      const buf = await downloadOfficialZip(downloadUrl, sha1, sha512);
       await importShaderBuffer(inst, fileName, buf);
       const mods = await scanInstanceMods(inst);
       const data = await scanInstanceShaders(inst, mods);
@@ -1601,7 +1748,7 @@ async function startServer() {
         bytesDone: buf.length,
         bytesTotal: buf.length,
         status: 'completed',
-        detail: `Installed to ${inst.name} (${inst.versionId}) · shaderpacks`,
+        detail: `Verified · Installed to ${inst.name} (${inst.versionId}) · shaderpacks/`,
       });
       res.status(201).json({ installed: true, fileName, ...data });
     } catch (err) {
