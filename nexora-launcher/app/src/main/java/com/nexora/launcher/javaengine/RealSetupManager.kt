@@ -1168,7 +1168,9 @@ class RealSetupManager(
     /**
      * Queue order used by "Instal semua": checks & installs ALL Java versions
      * (Java 8 -> Java 17 -> Java 21 -> Java 25, skipping already valid and cleanly
-     * marking incompatible ones) followed by all other required launcher/game components.
+     * marking incompatible ones), followed by all required launcher/game components
+     * and any remaining compatible catalog components (such as caciocavallo for Java 8
+     * and caciocavallo17 for Java 17+) so nothing in Siapkan Xora is skipped.
      */
     fun getInstallAllQueueOrder(mcVersion: String): List<String> {
         val catalog = resolveCatalog(mcVersion, false)
@@ -1180,6 +1182,8 @@ class RealSetupManager(
         }
         catalog.entries.values
             .filter { it.required }
+            .forEach { ordered.add(it.id) }
+        catalog.entries.values
             .forEach { ordered.add(it.id) }
         return ordered.toList()
     }

@@ -3708,7 +3708,7 @@ class MainActivity : AppCompatActivity() {
                     badge = if (active) "AKTIF" else if (abiOk) "KOMPATIBEL" else "TIDAK COCOK",
                     badgeActive = active,
                     actions = listOf(
-                        (if (active) "Dipilih" else "Pilih") to (!active && abiOk to {
+                        (if (active) "Dipilih" else "Pilih") to ((!active && abiOk) to {
                             prefs.edit().putString(KEY_RENDERER_ID, id).apply()
                             runCatching { JavaCoreEngine.updateConfig(JSONObject().put("defaultRendererId", id).toString()) }
                             showToast("Renderer aktif: $name")
