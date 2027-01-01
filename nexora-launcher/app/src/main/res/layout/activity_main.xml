@@ -15,15 +15,21 @@
         android:clipChildren="true"
         android:clipToPadding="true">
 
-        <!-- 0. Blurred Backdrop Layer -->
+        <!-- 0. Blurred Backdrop Layer (cross-API real blur applied in MainActivity + darkening scrim) -->
         <ImageView
             android:id="@+id/xoraBlurBg"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:alpha="0.48"
+            android:alpha="0.92"
             android:contentDescription="@null"
             android:scaleType="centerCrop"
             android:src="@drawable/xora_banner" />
+
+        <View
+            android:id="@+id/xoraBlurScrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_xora_blur_scrim" />
 
         <!-- 1. Banner Layer (Real Xora artwork + top gradient + logo wordmark) -->
         <FrameLayout
@@ -331,7 +337,7 @@
                     android:paddingEnd="14dp"
                     android:paddingBottom="14dp">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/tabBtnDashboard"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
@@ -346,7 +352,7 @@
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/tabBtnGameOptions"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
@@ -361,7 +367,7 @@
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/tabBtnAccounts"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
@@ -376,7 +382,7 @@
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/tabBtnContent"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"
@@ -391,7 +397,7 @@
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/tabBtnDisplay"
                         style="@style/Widget.Nexora.GlassAction"
                         android:layout_width="match_parent"

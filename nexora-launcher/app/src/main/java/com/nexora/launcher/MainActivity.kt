@@ -36,6 +36,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -105,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     private var stageState: StageState = StageState.HOME
     private var accSubView: AccSubView = AccSubView.MENU
     private var activeTab: DashTab = DashTab.DASHBOARD
+    private var activeGoptTab: String = "renderer"
     private var activeManagerMode: ManagerMode = ManagerMode.MODS
     private var previousTabBeforeManager: DashTab = DashTab.CONTENT
     private var pendingSafTarget: ContentTarget = ContentTarget.MOD
@@ -359,12 +361,113 @@ class MainActivity : AppCompatActivity() {
         }
         binding.mcBanner.clipToOutline = true
 
+        setupSidebarIcons()
+
+        // Cross-API blurred frosted backdrop (works on Android 8–15, including Android 10 API 29 where RenderEffect is absent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             binding.xoraBlurBg.setRenderEffect(
-                RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP)
+                RenderEffect.createBlurEffect(32f, 32f, Shader.TileMode.CLAMP)
             )
+        } else {
+            lifecycleScope.launch {
+                val blurred = withContext(Dispatchers.IO) {
+                    runCatching { createBlurredBannerBitmap(R.drawable.xora_banner, radius = 14) }.getOrNull()
+                }
+                if (blurred != null && !isDestroyed && !isFinishing) {
+                    binding.xoraBlurBg.setImageBitmap(blurred)
+                }
+            }
         }
     }
+
+    private fun setupSidebarIcons() {
+        val sizePx = (19f * resources.displayMetrics.density).toInt()
+        val items = listOf(
+            binding.tabBtnDashboard to R.drawable.ic_tab_dashboard,
+            binding.tabBtnGameOptions to R.drawable.ic_tab_game,
+            binding.tabBtnAccounts to R.drawable.ic_tab_account,
+            binding.tabBtnContent to R.drawable.ic_tab_mods,
+            binding.tabBtnDisplay to R.drawable.ic_tab_display
+        )
+        items.forEach { (btn, resId) ->
+            val icon = ContextCompat.getDrawable(this, resId)?.mutate()
+            icon?.setBounds(0, 0, sizePx, sizePx)
+            btn.setCompoundDrawablesRelative(icon, null, null, null)
+            btn.compoundDrawablePadding = (10f * resources.displayMetrics.density).toInt()
+        }
+    }
+
+    private fun createBlurredBannerBitmap(resId: Int, radius: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val src = BitmapFactory.decodeResource(resources, resId, opts) ?: return null
+        val targetW = 192
+        val targetH = ((src.height.toFloat() / src.width.coerceAtLeast(1)) * targetW).toInt().coerceAtLeast(64)
+        val scaled = Bitmap.createScaledBitmap(src, targetW, targetH, true)
+        if (scaled != src) src.recycle()
+        return fastBoxBlur(scaled, radius.coerceIn(4, 24), passes = 3)
+    }
+
+    private fun fastBoxBlur(source: Bitmap, radius: Int, passes: Int): Bitmap {
+        val w = source.width
+        val h = source.height
+        val pix = IntArray(w * h)
+        source.getPixels(pix, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        val div = radius * 2 + 1
+        repeat(passes) {
+            // Horizontal pass
+            for (y in 0 until h) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                val rowOff = y * w
+                for (dx in -radius..radius) {
+                    val c = pix[rowOff + dx.coerceIn(0, w - 1)]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[rowOff + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                    val outIdx = (x - radius).coerceIn(0, w - 1)
+                    val inIdx = (x + radius + 1).coerceIn(0, w - 1)
+                    val cOut = pix[rowOff + outIdx]
+                    val cIn = pix[rowOff + inIdx]
+                    rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+            // Vertical pass
+            for (x in 0 until w) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (dy in -radius..radius) {
+                    val c = tmp[dy.coerceIn(0, h - 1) * w + x]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (cOutChannel(c, 8))
+                    bSum += c and 0xFF
+                }
+                for (y in 0 until h) {
+                    pix[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                    val outY = (y - radius).coerceIn(0, h - 1)
+                    val inY = (y + radius + 1).coerceIn(0, h - 1)
+                    val cOut = tmp[outY * w + x]
+                    val cIn = tmp[inY * w + x]
+                    rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pix, 0, w, 0, 0, w, h)
+        if (out != source) source.recycle()
+        return out
+    }
+
+    private fun cOutChannel(color: Int, shift: Int): Int = (color ushr shift) and 0xFF
 
     private fun formatBytesCompact(bytes: Long): String {
         if (bytes <= 0L) return "0 B"
@@ -1468,7 +1571,15 @@ class MainActivity : AppCompatActivity() {
             setStageState(StageState.VER)
         }
 
-        // Game Options Tab
+        // Game Options Tab (HTML .gopt rail + cards)
+        binding.dashContent.goptRailRenderer.setOnClickListener { selectGameOptSection("renderer") }
+        binding.dashContent.goptRailGame.setOnClickListener { selectGameOptSection("game") }
+        binding.dashContent.goptRailJava.setOnClickListener { selectGameOptSection("java") }
+        binding.dashContent.goptRailControls.setOnClickListener { selectDashTab(DashTab.DISPLAY) }
+        binding.dashContent.goptRailAll.setOnClickListener { selectGameOptSection("all") }
+        binding.dashContent.btnGoptNoteClose.setOnClickListener {
+            binding.dashContent.goptNoteBanner.visibility = View.GONE
+        }
         binding.dashContent.btnRes720.setOnClickListener { setResolution(1280, 720) }
         binding.dashContent.btnRes900.setOnClickListener { setResolution(1600, 900) }
         binding.dashContent.btnRes1080.setOnClickListener { setResolution(1920, 1080) }
@@ -1483,6 +1594,7 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.btnOpenRenderersDetail.setOnClickListener {
             openManager(ManagerMode.RENDERERS, DashTab.GAME_OPTIONS)
         }
+        selectGameOptSection("renderer")
 
         // Accounts Tab
         binding.dashContent.btnLoginMicrosoft.setOnClickListener {
@@ -1890,7 +2002,36 @@ class MainActivity : AppCompatActivity() {
         binding.dashContent.tabWorkbench.visibility = if (tab == DashTab.WORKBENCH) View.VISIBLE else View.GONE
         binding.dashContent.tabManager.visibility = if (tab == DashTab.MANAGER) View.VISIBLE else View.GONE
         if (tab == DashTab.DASHBOARD) updateDashboardMetrics()
+        if (tab == DashTab.GAME_OPTIONS) selectGameOptSection(activeGoptTab)
         if (tab == DashTab.CONTENT) updateContentTabCounts()
+    }
+
+    private fun selectGameOptSection(section: String) {
+        activeGoptTab = section
+        val showAll = section == "all"
+        binding.dashContent.goptSecRenderer.visibility = if (showAll || section == "renderer") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecGame.visibility = if (showAll || section == "game") View.VISIBLE else View.GONE
+        binding.dashContent.goptSecJava.visibility = if (showAll || section == "java") View.VISIBLE else View.GONE
+
+        val rails = listOf(
+            binding.dashContent.goptRailRenderer to "renderer",
+            binding.dashContent.goptRailGame to "game",
+            binding.dashContent.goptRailJava to "java",
+            binding.dashContent.goptRailAll to "all"
+        )
+        rails.forEach { (view, key) ->
+            view.setBackgroundResource(if (key == section) R.drawable.bg_xora_rail_btn_active else android.R.color.transparent)
+        }
+        binding.dashContent.goptRailControls.setBackgroundResource(android.R.color.transparent)
+
+        val (title, sub) = when (section) {
+            "game" -> "Game & Memori" to "Alokasi RAM JVM dan argumen tambahan."
+            "java" -> "Java Runtime" to "Pilih slot OpenJDK terisolasi untuk Minecraft."
+            "all" -> "Semua Pengaturan" to "Ringkasan lengkap perender, RAM, dan Java Runtime."
+            else -> "Perender & Tampilan" to "Backend grafis, resolusi landscape, dan layar penuh."
+        }
+        binding.dashContent.tvGoptSectionTitle.text = title
+        binding.dashContent.tvGoptSectionSub.text = sub
     }
 
     private fun updateMenuTabStyles() {
