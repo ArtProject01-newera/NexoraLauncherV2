@@ -74,12 +74,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore shared CI debug keystore
+      - name: Restore shared CI debug keystore (fallback when NEXORA_DEBUG_KEYSTORE_BASE64 is unset)
+        id: restore-debug-ks-cache
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: nexora-ci-debug-keystore-v1
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -232,7 +234,7 @@ jobs:
           if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-          for script_file in ./gradlew scripts/verify-abi.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
+          for script_file in ./gradlew scripts/verify-abi.sh scripts/compare-apks.sh scripts/diagnose-install.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
             if [ -f "$script_file" ]; then
               chmod +x "$script_file"
             fi
@@ -298,6 +300,40 @@ jobs:
             echo "::warning::NEXORA_KEYSTORE_BASE64 is not configured; release APK for ${{ matrix.abi }} will be signed with the debug keystore fallback for testing."
           fi
 
+      - name: Decode and validate persistent debug keystore from GitHub Secrets (prevents INSTALL_FAILED_UPDATE_INCOMPATIBLE)
+        env:
+          NEXORA_DEBUG_KEYSTORE_BASE64: ${{ secrets.NEXORA_DEBUG_KEYSTORE_BASE64 }}
+          NEXORA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEYSTORE_PASSWORD }}
+          NEXORA_DEBUG_KEY_ALIAS: ${{ secrets.NEXORA_DEBUG_KEY_ALIAS }}
+          NEXORA_DEBUG_KEY_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEY_PASSWORD }}
+        run: |
+          if [ -n "${NEXORA_DEBUG_KEYSTORE_BASE64:-}" ]; then
+            DBG_KS="$RUNNER_TEMP/nexora-debug.jks"
+            printf '%s' "$NEXORA_DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$DBG_KS"
+            if [ ! -s "$DBG_KS" ]; then
+              echo "ERROR: Decoded debug keystore file is empty." >&2
+              exit 1
+            fi
+            if [ -z "${NEXORA_DEBUG_KEYSTORE_PASSWORD:-}" ] || [ -z "${NEXORA_DEBUG_KEY_ALIAS:-}" ] || [ -z "${NEXORA_DEBUG_KEY_PASSWORD:-}" ]; then
+              echo "ERROR: NEXORA_DEBUG_KEYSTORE_BASE64 is set, but NEXORA_DEBUG_KEYSTORE_PASSWORD, NEXORA_DEBUG_KEY_ALIAS, or NEXORA_DEBUG_KEY_PASSWORD is missing." >&2
+              exit 1
+            fi
+            keytool -list -keystore "$DBG_KS" -storepass:env NEXORA_DEBUG_KEYSTORE_PASSWORD -alias "$NEXORA_DEBUG_KEY_ALIAS" > /dev/null 2>&1 || {
+              echo "ERROR: Persistent debug keystore validation failed (format, password, or alias)." >&2
+              exit 1
+            }
+            echo "NEXORA_DEBUG_KEYSTORE_PATH=$DBG_KS" >> "$GITHUB_ENV"
+            echo "NEXORA_HAS_PERSISTENT_DEBUG_KEY=true" >> "$GITHUB_ENV"
+            echo "Persistent debug keystore decoded and validated from GitHub Secrets."
+          else
+            echo "NEXORA_HAS_PERSISTENT_DEBUG_KEY=false" >> "$GITHUB_ENV"
+            if [ "${{ steps.restore-debug-ks-cache.outputs.cache-hit }}" != "true" ] && [ ! -f "$HOME/.android/debug.keystore" ]; then
+              echo "::warning::No NEXORA_DEBUG_KEYSTORE_BASE64 secret AND debug keystore cache missed! A new debug certificate will break in-place updates (INSTALL_FAILED_UPDATE_INCOMPATIBLE)."
+            else
+              echo "::warning::NEXORA_DEBUG_KEYSTORE_BASE64 secret is not configured; relying on cached ~/.android/debug.keystore (which expires after 7 days of inactivity)."
+            fi
+          fi
+
       - name: Bundle offline core pack (Java 8/17/21/25, LWJGL, JNA, authlib, launcher-core) for ${{ matrix.abi }}
         run: |
           mkdir -p release-artifacts/logs
@@ -357,8 +393,20 @@ jobs:
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
+          NEXORA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEYSTORE_PASSWORD }}
+          NEXORA_DEBUG_KEY_ALIAS: ${{ secrets.NEXORA_DEBUG_KEY_ALIAS }}
+          NEXORA_DEBUG_KEY_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEY_PASSWORD }}
         run: |
           rm -rf release-artifacts app/build/outputs/apk
+          # Monotonic versionCode above legacy 100 (ARMv7=1100+, ARM64=2100+) so updates never trigger INSTALL_FAILED_VERSION_DOWNGRADE
+          COMPUTED_VC=$((100 + ${{ github.run_number }}))
+          if [ "$COMPUTED_VC" -ge 1000 ]; then
+            echo "ERROR: COMPUTED_VC=$COMPUTED_VC reached >= 1000; bump abiVersionCodes offsets in app/build.gradle.kts." >&2
+            exit 1
+          fi
+          echo "NEXORA_VERSION_CODE=${COMPUTED_VC}" >> "$GITHUB_ENV"
+          echo "Using monotonic base versionCode=${COMPUTED_VC} (ARMv7=$((1000 + COMPUTED_VC)), ARM64=$((2000 + COMPUTED_VC)))"
+
           REQ_SIGNED_FLAG="false"
           SIGN_RELEASE_DEBUG_FLAG="false"
           if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
@@ -371,19 +419,27 @@ jobs:
             SIGN_RELEASE_DEBUG_FLAG="true"
             echo "::warning::NEXORA_KEYSTORE_BASE64 not configured; signing release APK for ${{ matrix.abi }} with debug keystore so it can be installed for testing."
           fi
-          ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} --no-daemon --stacktrace
+          PERSIST_DBG_FLAG="${NEXORA_HAS_PERSISTENT_DEBUG_KEY:-false}"
+          ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} -PnexoraVersionCode="${COMPUTED_VC}" --no-daemon --stacktrace
           ./gradlew :app:compileDebugKotlin :app:compileReleaseKotlin :app:assembleDebug :app:assembleRelease \
             -PnexoraTargetAbis=${{ matrix.abi }} \
+            -PnexoraVersionCode="${COMPUTED_VC}" \
             -PnexoraRequireSignedRelease="${REQ_SIGNED_FLAG}" \
             -PnexoraSignReleaseWithDebugKey="${SIGN_RELEASE_DEBUG_FLAG}" \
+            -PnexoraRequirePersistentDebugKey="${PERSIST_DBG_FLAG}" \
             --no-daemon --stacktrace
-          if [ -f "$HOME/.android/debug.keystore" ]; then
-            echo "Debug keystore verified at ~/.android/debug.keystore"
+          if [ "${PERSIST_DBG_FLAG}" = "true" ]; then
+            echo "Debug APK signed with persistent GitHub Secret keystore."
+          elif [ -f "$HOME/.android/debug.keystore" ]; then
+            echo "Debug APK signed with cached ~/.android/debug.keystore."
           else
             echo "WARNING: ~/.android/debug.keystore not found at default path after build"
           fi
 
       - name: Verify APKs (CRC32, zipalign, ELF/ABI, aapt2, apksigner v1+v2)
+        env:
+          NEXORA_EXPECTED_DEBUG_CERT_SHA256: ${{ secrets.NEXORA_EXPECTED_DEBUG_CERT_SHA256 }}
+          NEXORA_EXPECTED_RELEASE_CERT_SHA256: ${{ secrets.NEXORA_EXPECTED_RELEASE_CERT_SHA256 }}
         run: |
           SHORT="${{ matrix.short }}"
           TARGET_ABI="${{ matrix.abi }}"
@@ -451,6 +507,10 @@ jobs:
 
           mkdir -p release-artifacts
 
+          DBG_PIN_ARGS=()
+          if [ -n "${NEXORA_EXPECTED_DEBUG_CERT_SHA256:-}" ]; then
+            DBG_PIN_ARGS=(--expect-cert-sha256 "${NEXORA_EXPECTED_DEBUG_CERT_SHA256}")
+          fi
           # Debug APK must ALWAYS pass full Android build-tools checks AND valid cryptographic v1+v2 signatures
           bash scripts/verify-abi.sh \
             app/build/outputs/apk/debug \
@@ -458,8 +518,13 @@ jobs:
             "release-artifacts/APK-AUDIT-debug.txt" \
             --expect-abi "$TARGET_ABI" \
             --require-signed \
-            --require-tools
+            --require-tools \
+            "${DBG_PIN_ARGS[@]}"
 
+          REL_PIN_ARGS=()
+          if [ -n "${NEXORA_EXPECTED_RELEASE_CERT_SHA256:-}" ]; then
+            REL_PIN_ARGS=(--expect-cert-sha256 "${NEXORA_EXPECTED_RELEASE_CERT_SHA256}")
+          fi
           # Release APK must ALWAYS pass full checks AND valid cryptographic v1+v2 signatures
           # (official release keystore when configured, otherwise debug-keystore fallback for testing)
           if [ "${NEXORA_HAS_RELEASE_KEY:-false}" = "true" ]; then
@@ -473,7 +538,8 @@ jobs:
             "release-artifacts/APK-AUDIT-release.txt" \
             --expect-abi "$TARGET_ABI" \
             --require-signed \
-            --require-tools
+            --require-tools \
+            "${REL_PIN_ARGS[@]}"
 
           cp "$DEBUG_APK" "release-artifacts/Xora-Launcher-${SHORT}-debug.apk"
           cp "$RELEASE_APK" "release-artifacts/Xora-Launcher-${SHORT}-release.apk"
@@ -507,7 +573,7 @@ jobs:
             nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-debug.apk
             nexora-launcher/release-artifacts/SHA256SUMS-debug.txt
             nexora-launcher/release-artifacts/APK-AUDIT-debug.txt
-          compression-level: 6
+          compression-level: 0
           if-no-files-found: error
 
       - name: Upload ${{ matrix.short }} Release APK artifact
@@ -518,12 +584,12 @@ jobs:
             nexora-launcher/release-artifacts/Xora-Launcher-${{ matrix.short }}-release.apk
             nexora-launcher/release-artifacts/SHA256SUMS-release.txt
             nexora-launcher/release-artifacts/APK-AUDIT-release.txt
-          compression-level: 6
+          compression-level: 0
           if-no-files-found: error
 
-      - name: Clean up temporary release keystore
+      - name: Clean up temporary keystores
         if: always()
-        run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP"/nexora-keycheck-*.p12
+        run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP/nexora-debug.jks" "$RUNNER_TEMP"/nexora-keycheck-*.p12
 
   github-release:
     name: Publish GitHub Release (Direct APK Download)
@@ -601,9 +667,10 @@ jobs:
             Pastikan ukuran & SHA-256 sesuai `SHA256SUMS.txt`.
 
             **Panduan Instalasi:**
-            - Pilih **`arm64`** (`versionCode 2100`) untuk HP Android 64-bit / modern (Android 14/15 64-bit-only tidak bisa memasang APK `armv7`).
-            - Pilih **`armv7`** (`versionCode 1100`) hanya untuk HP 32-bit atau yang mendukung 32-bit (`armeabi-v7a`).
-            - Jika muncul **"Aplikasi tidak terinstal."**, **hapus dulu Xora Launcher lama** (berbeda ABI menyebabkan downgrade `2100 -> 1100`, atau berbeda signature keystore debug CI).
+            - Pilih **`arm64`** (`versionCode 2100+`) untuk HP Android 64-bit / modern (Android 14/15 64-bit-only tidak bisa memasang APK `armv7`).
+            - Pilih **`armv7`** (`versionCode 1100+`) hanya untuk HP 32-bit atau yang mendukung 32-bit (`armeabi-v7a`).
+            - Update langsung di atas instalasi lama berjalan mulus selama **ABI sama**, **`versionCode` meningkat**, dan **signing keystore tetap sama** (konfigurasikan `NEXORA_DEBUG_KEYSTORE_BASE64` / `NEXORA_KEYSTORE_BASE64` di GitHub Secrets).
+            - Jika muncul **"Aplikasi tidak terinstal."**, periksa kode error lewat `bash nexora-launcher/scripts/diagnose-install.sh <apk>` atau bandingkan dua APK lewat `bash nexora-launcher/scripts/compare-apks.sh <old.apk> <new.apk>`.
           files: |
             dist-release/publish/*.apk
             dist-release/publish/SHA256SUMS.txt

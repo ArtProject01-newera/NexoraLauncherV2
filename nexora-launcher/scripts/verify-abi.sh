@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verifies APK ZIP integrity (CRC32), standalone manifest metadata (aapt2),
-# strict ABI isolation & ELF headers for EVERY .so, cryptographic signature (apksigner),
-# SHA-256 checksums, and writes a complete APK-AUDIT report.
+# Verifies APK ZIP integrity (CRC32), standalone manifest metadata (aapt2 + apkanalyzer),
+# strict ABI isolation, ELF headers + readelf DT_NEEDED + file checks for EVERY .so,
+# verbose zipalign (-c -v 4), cryptographic signature (apksigner v1/v2/v3) + optional
+# certificate SHA-256 fingerprint pinning, SHA-256 checksums, and writes an APK-AUDIT report.
 #
 # Usage:
-#   bash scripts/verify-abi.sh <apk_dir> [sha256_file] [audit_report_file] [--require-signed] [--require-tools] [--expect-abi <abi>]
+#   bash scripts/verify-abi.sh <apk_dir> [sha256_file] [audit_report_file] \
+#     [--require-signed] [--require-tools] [--expect-abi <abi>] [--expect-cert-sha256 <hex>]
 
 APK_DIR=""
 SUMS_FILE=""
@@ -14,6 +16,7 @@ REPORT_FILE=""
 REQUIRE_SIGNED=0
 REQUIRE_TOOLS=0
 EXPECTED_ABI_OVERRIDE=""
+EXPECTED_CERT_SHA256=""
 
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
@@ -32,6 +35,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --expect-abi=*)
             EXPECTED_ABI_OVERRIDE="${1#*=}"
+            shift
+            ;;
+        --expect-cert-sha256)
+            EXPECTED_CERT_SHA256="${2:-}"
+            shift 2
+            ;;
+        --expect-cert-sha256=*)
+            EXPECTED_CERT_SHA256="${1#*=}"
             shift
             ;;
         *)
@@ -59,18 +70,28 @@ if [[ -n "$REPORT_FILE" ]]; then
     : > "$REPORT_FILE"
 fi
 
-# Locate Android build-tools (apksigner, aapt2, zipalign) if ANDROID_HOME / ANDROID_SDK_ROOT is set.
+# Locate Android build-tools (apksigner, aapt2, aapt, zipalign) and cmdline-tools (apkanalyzer)
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 APKSIGNER_BIN="$(command -v apksigner || true)"
 AAPT2_BIN="$(command -v aapt2 || true)"
+AAPT_BIN="$(command -v aapt || true)"
 ZIPALIGN_BIN="$(command -v zipalign || true)"
+APKANALYZER_BIN="$(command -v apkanalyzer || true)"
+READELF_BIN="$(command -v readelf || true)"
+FILE_BIN="$(command -v file || true)"
+
 if [[ -n "$SDK_DIR" && -d "$SDK_DIR/build-tools" ]]; then
     LATEST_BT="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
     if [[ -n "$LATEST_BT" ]]; then
         [[ -z "$APKSIGNER_BIN" && -x "$LATEST_BT/apksigner" ]] && APKSIGNER_BIN="$LATEST_BT/apksigner"
         [[ -z "$AAPT2_BIN" && -x "$LATEST_BT/aapt2" ]] && AAPT2_BIN="$LATEST_BT/aapt2"
+        [[ -z "$AAPT_BIN" && -x "$LATEST_BT/aapt" ]] && AAPT_BIN="$LATEST_BT/aapt"
         [[ -z "$ZIPALIGN_BIN" && -x "$LATEST_BT/zipalign" ]] && ZIPALIGN_BIN="$LATEST_BT/zipalign"
     fi
+fi
+if [[ -z "$APKANALYZER_BIN" && -n "$SDK_DIR" && -d "$SDK_DIR/cmdline-tools" ]]; then
+    FOUND_AA="$(find "$SDK_DIR/cmdline-tools" -maxdepth 4 -type f -name apkanalyzer 2>/dev/null | sort -V | tail -n 1 || true)"
+    [[ -n "$FOUND_AA" && -x "$FOUND_AA" ]] && APKANALYZER_BIN="$FOUND_AA"
 fi
 
 if [[ "$REQUIRE_TOOLS" -eq 1 ]]; then
@@ -84,30 +105,66 @@ if [[ "$REQUIRE_TOOLS" -eq 1 ]]; then
     fi
 fi
 
-python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" "$APKSIGNER_BIN" "$AAPT2_BIN" "$ZIPALIGN_BIN" "$REQUIRE_SIGNED" "$EXPECTED_ABI_OVERRIDE" <<'PY'
+python3 - "$APK_DIR" "$SUMS_FILE" "$REPORT_FILE" "$MIN_APK_BYTES" \
+    "$APKSIGNER_BIN" "$AAPT2_BIN" "$AAPT_BIN" "$ZIPALIGN_BIN" "$APKANALYZER_BIN" "$READELF_BIN" "$FILE_BIN" \
+    "$REQUIRE_SIGNED" "$EXPECTED_ABI_OVERRIDE" "$EXPECTED_CERT_SHA256" <<'PY'
 import hashlib
 import os
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
-apk_dir, sums_file, report_file, min_bytes, apksigner_bin, aapt2_bin, zipalign_bin, req_signed, expected_abi_override = (
-    sys.argv[1],
-    sys.argv[2],
-    sys.argv[3],
-    int(sys.argv[4]),
-    sys.argv[5],
-    sys.argv[6],
-    sys.argv[7],
-    sys.argv[8] == "1",
-    sys.argv[9].strip(),
-)
+(
+    apk_dir,
+    sums_file,
+    report_file,
+    min_bytes_s,
+    apksigner_bin,
+    aapt2_bin,
+    aapt_bin,
+    zipalign_bin,
+    apkanalyzer_bin,
+    readelf_bin,
+    file_bin,
+    req_signed_s,
+    expected_abi_override,
+    expected_cert_sha_raw,
+) = sys.argv[1:]
+
+min_bytes = int(min_bytes_s)
+req_signed = req_signed_s == "1"
+expected_abi_override = expected_abi_override.strip()
+expected_cert_sha = re.sub(r"[^0-9a-fA-F]", "", expected_cert_sha_raw).lower()
 
 ELF_MACHINES = {
     "armeabi-v7a": (40, 1),  # EM_ARM, ELFCLASS32
     "arm64-v8a": (183, 2),   # EM_AARCH64, ELFCLASS64
+}
+
+# Standard Android NDK/bionic system libraries guaranteed present on API 26+
+ANDROID_SYSTEM_LIBS = {
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "liblog.so",
+    "libandroid.so",
+    "libEGL.so",
+    "libGLESv1_CM.so",
+    "libGLESv2.so",
+    "libGLESv3.so",
+    "libvulkan.so",
+    "libz.so",
+    "libOpenSLES.so",
+    "libOpenMAXAL.so",
+    "libaaudio.so",
+    "libjnigraphics.so",
+    "libnativewindow.so",
+    "libmediandk.so",
+    "libstdc++.so",
+    "libatomic.so",
 }
 
 def fmt_size(num: int) -> str:
@@ -155,7 +212,7 @@ for name in apks:
     emit(f"APK File Size        : {fmt_size(apk_size)}", report_lines)
     emit(f"Expected ABI         : {expected_abi}", report_lines)
 
-    # 1. ZIP container & CRC32 integrity check on the APK itself
+    # 1. ZIP container & CRC32 integrity check + native ELF inspection
     try:
         with zipfile.ZipFile(path, "r") as zf:
             bad_entry = zf.testzip()
@@ -172,6 +229,7 @@ for name in apks:
             core_assets_raw = 0
             runtime_assets_raw = 0
             native_entries: list[tuple[str, int, int, str]] = []
+            native_blobs: dict[str, bytes] = {}
             forbidden_hits: list[str] = []
 
             for info in infos:
@@ -231,6 +289,7 @@ for name in apks:
                             emit(f"WARNING              : {name}:{fn} PT_LOAD align={min_align} (not 4KB multiple)", report_lines)
                     elf_note = f"ELF{32 if elf_class == 1 else 64} OK (machine={e_machine}, {elf_p_align})"
                     native_entries.append((fn, info.file_size, info.compress_size, elf_note))
+                    native_blobs[os.path.basename(fn)] = data
 
             has_manifest = "AndroidManifest.xml" in names_list
             has_resources = "resources.arsc" in names_list
@@ -256,31 +315,66 @@ for name in apks:
             file=sys.stderr,
         )
         sys.exit(1)
-    else:
-        emit("resources.arsc align : ZIP_STORED (uncompressed)", report_lines)
+    emit("resources.arsc align : ZIP_STORED (uncompressed)", report_lines)
 
+    # 2. Verbose zipalign check
     if zipalign_bin:
-        za = subprocess.run([zipalign_bin, "-c", "4", path], capture_output=True, text=True)
+        za = subprocess.run([zipalign_bin, "-c", "-v", "4", path], capture_output=True, text=True)
         if za.returncode != 0:
-            print(f"ERROR: zipalign -c 4 failed on {name}:\n{za.stdout}\n{za.stderr}", file=sys.stderr)
+            print(f"ERROR: zipalign -c -v 4 failed on {name}:\n{za.stdout}\n{za.stderr}", file=sys.stderr)
             sys.exit(1)
-        emit("zipalign -c 4        : PASS", report_lines)
+        emit("zipalign -c -v 4     : PASS", report_lines)
     else:
-        emit("zipalign -c 4        : SKIPPED (zipalign not installed)", report_lines)
+        emit("zipalign -c -v 4     : SKIPPED (zipalign not installed)", report_lines)
+
     if forbidden_hits:
         print(f"ERROR: ABI contamination detected in {name}: {forbidden_hits}", file=sys.stderr)
         sys.exit(1)
 
-    native_names = {os.path.basename(n[0]) for n in native_entries}
+    native_names = set(native_blobs.keys())
     for req_so in ("libnexora_renderer.so", "libc++_shared.so"):
         if req_so not in native_names:
             print(f"ERROR: Missing required lib/{expected_abi}/{req_so} in {name}", file=sys.stderr)
             sys.exit(1)
 
+    # 3. readelf DT_NEEDED + file inspection on every packaged .so
+    if readelf_bin or file_bin:
+        with tempfile.TemporaryDirectory(prefix="nx-so-audit-") as tmp_dir:
+            missing_needed: list[str] = []
+            for so_name, blob in sorted(native_blobs.items()):
+                so_path = os.path.join(tmp_dir, so_name)
+                with open(so_path, "wb") as sf:
+                    sf.write(blob)
+                if file_bin:
+                    f_res = subprocess.run([file_bin, "-b", so_path], capture_output=True, text=True)
+                    desc = (f_res.stdout or "").strip()
+                    if expected_abi == "armeabi-v7a" and ("64-bit" in desc or "aarch64" in desc.lower() or "arm" not in desc.lower()):
+                        print(f"ERROR: file check mismatch for {name}:{so_name}: {desc}", file=sys.stderr)
+                        sys.exit(1)
+                    if expected_abi == "arm64-v8a" and ("32-bit" in desc or "aarch64" not in desc.lower()):
+                        print(f"ERROR: file check mismatch for {name}:{so_name}: {desc}", file=sys.stderr)
+                        sys.exit(1)
+                    emit(f"file ({so_name})   : {desc}", report_lines)
+                if readelf_bin:
+                    d_res = subprocess.run([readelf_bin, "-d", so_path], capture_output=True, text=True)
+                    needed = re.findall(r"Shared library: \[([^\]]+)\]", d_res.stdout or "")
+                    emit(f"DT_NEEDED ({so_name}): {', '.join(needed) if needed else 'none'}", report_lines)
+                    for dep in needed:
+                        if dep not in ANDROID_SYSTEM_LIBS and dep not in native_names:
+                            missing_needed.append(f"{so_name} -> {dep}")
+            if missing_needed:
+                print(
+                    f"ERROR: Unsatisfied native DT_NEEDED dependencies in {name}: {missing_needed}",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+    else:
+        emit("readelf/file check   : SKIPPED (tools not installed)", report_lines)
+
     native_raw = sum(n[1] for n in native_entries)
     native_comp = sum(n[2] for n in native_entries)
 
-    emit(f"AndroidManifest.xml  : OK", report_lines)
+    emit("AndroidManifest.xml  : OK", report_lines)
     emit(f"APK Completeness     : STANDALONE (dex={dex_count}, resources.arsc=OK)", report_lines)
     emit(f"DEX ({dex_count} files)       : raw {fmt_size(dex_raw)} | compressed {fmt_size(dex_comp)}", report_lines)
     emit(f"Resources (res+arsc) : raw {fmt_size(res_raw)} | compressed {fmt_size(res_comp)}", report_lines)
@@ -292,7 +386,7 @@ for name in apks:
     for fn, r_sz, c_sz, elf_note in sorted(native_entries):
         emit(f"  - {fn}: raw {fmt_size(r_sz)} | comp {fmt_size(c_sz)} | {elf_note}", report_lines)
 
-    # 2. Manifest badging inspection via aapt2 (package, versionCode, versionName, minSdk, targetSdk, native-code, splits)
+    # 4. Manifest badging & xmltree inspection via aapt2 / aapt / apkanalyzer
     if aapt2_bin:
         res = subprocess.run([aapt2_bin, "dump", "badging", path], capture_output=True, text=True)
         if res.returncode != 0:
@@ -300,10 +394,19 @@ for name in apks:
             sys.exit(1)
         out = res.stdout
         vc_match = re.search(r"versionCode='(\d+)'", out)
+        pkg_match = re.search(r"package: name='([^']+)'", out)
         expected_offset = 1000 if expected_abi == "armeabi-v7a" else 2000
         for line in out.splitlines():
-            if line.startswith(("package:", "sdkVersion:", "targetSdkVersion:", "native-code:", "uses-gl-es:")):
+            if line.startswith(("package:", "sdkVersion:", "targetSdkVersion:", "native-code:", "uses-gl-es:", "supports-screens:")):
                 emit(f"aapt2                : {line}", report_lines)
+        if pkg_match:
+            pkg_name = pkg_match.group(1)
+            if pkg_name not in ("com.nexora.launcher", "com.nexora.launcher.debug"):
+                print(
+                    f"ERROR: Unexpected package ID '{pkg_name}' in {name} (expected com.nexora.launcher or com.nexora.launcher.debug).",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
         if vc_match:
             vc_val = int(vc_match.group(1))
             if vc_val < expected_offset or vc_val >= expected_offset + 1000:
@@ -334,17 +437,27 @@ for name in apks:
                     sys.exit(1)
             else:
                 emit("extractNativeLibs    : NOT EXPLICIT (defaults to AGP packaging)", report_lines)
+            if "MainActivity" in xml_res.stdout and "exported" in xml_res.stdout:
+                emit("MainActivity exported: PRESENT", report_lines)
+    elif aapt_bin:
+        res = subprocess.run([aapt_bin, "dump", "badging", path], capture_output=True, text=True)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                if line.startswith(("package:", "sdkVersion:", "targetSdkVersion:", "native-code:")):
+                    emit(f"aapt                 : {line}", report_lines)
     else:
         emit("aapt2                : SKIPPED (aapt2 not installed in environment)", report_lines)
 
-    # 3. Cryptographic signature verification via apksigner.
-    # IMPORTANT: For APKs with minSdkVersion >= 24 (Nexora uses minSdk=26), `apksigner verify`
-    # without --min-sdk-version skips v1 (JAR) verification when v2/v3 is present and prints
-    # "Verified using v1 scheme (JAR signing): false" even when a valid v1 signature exists!
-    # Therefore we verify:
-    #   (a) Default Android 8.0-15 target range (manifest minSdk=26) -> verifies runtime validity & v3
-    #   (b) Explicit v1 range (--min-sdk-version 21 --max-sdk-version 23) -> cryptographically verifies JAR v1
-    #   (c) Explicit v2 range (--min-sdk-version 24 --max-sdk-version 27) -> cryptographically verifies APK Sig v2
+    if apkanalyzer_bin:
+        aa = subprocess.run([apkanalyzer_bin, "apk", "summary", path], capture_output=True, text=True)
+        if aa.returncode != 0:
+            print(f"ERROR: apkanalyzer apk summary failed on {name}:\n{aa.stderr}", file=sys.stderr)
+            sys.exit(1)
+        emit(f"apkanalyzer summary  : {aa.stdout.strip()}", report_lines)
+    else:
+        emit("apkanalyzer summary  : SKIPPED (apkanalyzer not installed)", report_lines)
+
+    # 5. Cryptographic signature verification via apksigner + optional cert SHA-256 pinning
     v1_entries_desc = (
         f"PRESENT ({', '.join(sorted(meta_mf + meta_sf + meta_sig))})"
         if has_v1_sig
@@ -356,6 +469,8 @@ for name in apks:
     v1_ok = False
     v2_ok = False
     v3_ok = False
+    signer_sha256 = ""
+
     if apksigner_bin:
         res_default = subprocess.run(
             [apksigner_bin, "verify", "--verbose", "--print-certs", path],
@@ -384,6 +499,10 @@ for name in apks:
         )
         v3_ok = "Verified using v3 scheme (APK Signature Scheme v3): true" in res_default.stdout
 
+        m_cert = re.search(r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", res_default.stdout)
+        if m_cert:
+            signer_sha256 = re.sub(r"[^0-9a-fA-F]", "", m_cert.group(1)).lower()
+
         if res_default.returncode == 0:
             is_signed = True
             emit("apksigner verify     : PASS (Android 8.0+ / manifest minSdk)", report_lines)
@@ -400,16 +519,10 @@ for name in apks:
             f"v1 (JAR) scheme      : {'PASS (verified API 21-23)' if v1_ok else 'FAIL (missing or invalid JAR signature)'}",
             report_lines,
         )
-        if not v1_ok:
-            for line in (res_v1.stderr or res_v1.stdout).strip().splitlines()[:3]:
-                emit(f"  v1 detail: {line}", report_lines)
         emit(
             f"v2 (APK Sig v2)      : {'PASS (verified API 24-27)' if v2_ok else 'FAIL (missing or invalid v2 signature)'}",
             report_lines,
         )
-        if not v2_ok:
-            for line in (res_v2.stderr or res_v2.stdout).strip().splitlines()[:3]:
-                emit(f"  v2 detail: {line}", report_lines)
         emit(f"v3 (APK Sig v3)      : {'PASS' if v3_ok else 'ABSENT (optional)'}", report_lines)
 
         if req_signed:
@@ -422,6 +535,21 @@ for name in apks:
                     file=sys.stderr,
                 )
                 sys.exit(1)
+
+        if expected_cert_sha:
+            if not signer_sha256:
+                print(f"ERROR: Could not extract Signer #1 SHA-256 digest from {name}.", file=sys.stderr)
+                sys.exit(1)
+            if signer_sha256 != expected_cert_sha:
+                print(
+                    f"ERROR: SIGNING CERTIFICATE MISMATCH in {name}!\n"
+                    f"  Expected SHA-256: {expected_cert_sha}\n"
+                    f"  Actual   SHA-256: {signer_sha256}\n"
+                    f"  Installing this APK over an existing install WILL FAIL with INSTALL_FAILED_UPDATE_INCOMPATIBLE.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            emit(f"Cert Pin Check       : PASS (matches expected SHA-256)", report_lines)
     else:
         with open(path, "rb") as fh:
             has_v2_v3_sig = b"APK Sig Block 42" in fh.read()

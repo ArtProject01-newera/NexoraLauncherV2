@@ -20,11 +20,24 @@ if (invalidAbis.isNotEmpty()) {
 
 // Pure Java Engine (Kotlin/Java + Android APIs + JNI libnexora_renderer.so for OpenGL ES & JVM host).
 
-val nexoraVersionCode = 100
-val nexoraVersionName = "1.0.0"
+val rawVersionCode = (project.findProperty("nexoraVersionCode") as String?)?.trim()
+    ?: System.getenv("NEXORA_VERSION_CODE")?.trim()
+val nexoraVersionCode = rawVersionCode?.toIntOrNull()?.coerceAtLeast(100) ?: 100
+if (nexoraVersionCode >= 1000) {
+    throw GradleException(
+        "nexoraVersionCode ($nexoraVersionCode) must be < 1000 to prevent ARMv7/ARM64 versionCode overlap " +
+            "(offsets: armeabi-v7a=+1000, arm64-v8a=+2000). Update abiVersionCodes offsets together if >999 builds are needed."
+    )
+}
+val nexoraVersionName = ((project.findProperty("nexoraVersionName") as String?)?.trim()
+    ?.takeIf { it.isNotEmpty() }) ?: "1.0.0"
+val useDebugAppIdSuffix = (project.findProperty("nexoraUseDebugSuffix") as String?)
+    ?.toBooleanStrictOrNull() ?: true
 val signReleaseWithDebugKey = (project.findProperty("nexoraSignReleaseWithDebugKey") as String?)
     ?.toBooleanStrictOrNull() == true
 val requireSignedRelease = (project.findProperty("nexoraRequireSignedRelease") as String?)
+    ?.toBooleanStrictOrNull() == true
+val requirePersistentDebugKey = (project.findProperty("nexoraRequirePersistentDebugKey") as String?)
     ?.toBooleanStrictOrNull() == true
 
 val abiVersionCodes = mapOf(
@@ -90,6 +103,30 @@ android {
 
     signingConfigs {
         getByName("debug") {
+            val dbgKsPath = System.getenv("NEXORA_DEBUG_KEYSTORE_PATH")
+            val dbgKsPass = System.getenv("NEXORA_DEBUG_KEYSTORE_PASSWORD")
+            val dbgKeyAlias = System.getenv("NEXORA_DEBUG_KEY_ALIAS")
+            val dbgKeyPass = System.getenv("NEXORA_DEBUG_KEY_PASSWORD")
+            val dbgKsFile = if (!dbgKsPath.isNullOrBlank()) file(dbgKsPath) else null
+            if (dbgKsFile != null && dbgKsFile.isFile &&
+                !dbgKsPass.isNullOrBlank() && !dbgKeyAlias.isNullOrBlank() && !dbgKeyPass.isNullOrBlank()
+            ) {
+                storeFile = dbgKsFile
+                storePassword = dbgKsPass
+                keyAlias = dbgKeyAlias
+                keyPassword = dbgKeyPass
+                logger.lifecycle("NEXORA: Using persistent debug keystore from NEXORA_DEBUG_KEYSTORE_PATH.")
+            } else if (requirePersistentDebugKey) {
+                throw GradleException(
+                    "Persistent debug keystore is required (-PnexoraRequirePersistentDebugKey=true) but " +
+                        "NEXORA_DEBUG_KEYSTORE_PATH / PASSWORD / ALIAS / KEY_PASSWORD are missing or invalid."
+                )
+            } else {
+                logger.warn(
+                    "NEXORA: NEXORA_DEBUG_KEYSTORE_PATH is not configured; using default debug.keystore. " +
+                        "If CI cache expires, Android updates will fail with INSTALL_FAILED_UPDATE_INCOMPATIBLE."
+                )
+            }
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -132,7 +169,11 @@ android {
         debug {
             isDebuggable = true
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
+            if (useDebugAppIdSuffix) {
+                // Preserved by default so existing com.nexora.launcher.debug installs can update in-place.
+                // Pass -PnexoraUseDebugSuffix=false to build debug with exact package ID com.nexora.launcher.
+                applicationIdSuffix = ".debug"
+            }
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "NEXORA_DEBUG", "true")
             buildConfigField("boolean", "NEXORA_FULL_FEATURE", "true")
