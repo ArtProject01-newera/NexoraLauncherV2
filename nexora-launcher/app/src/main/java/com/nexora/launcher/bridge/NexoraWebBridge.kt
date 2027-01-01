@@ -20,7 +20,10 @@ import com.nexora.launcher.javaengine.JavaRuntimeManager
 import com.nexora.launcher.javaengine.LoaderCatalogClient
 import com.nexora.launcher.javaengine.MinecraftDownloadEngine
 import com.nexora.launcher.javaengine.ModrinthBrowseClient
+import com.nexora.launcher.javaengine.RealSetupManager
 import com.nexora.launcher.javaengine.RealSetupSnapshot
+import com.nexora.launcher.javaengine.RealSetupStatus
+import com.nexora.launcher.javaengine.RuntimeHealthStatus
 import com.nexora.launcher.javaengine.SetupDownloadService
 import com.nexora.launcher.permissions.LauncherPermissions
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Secure Android WebView <-> Kotlin Backend bridge for the unified React UI.
  *
  * Exposes `window.NexoraAndroid` strictly inside `https://appassets.nexora.local/`
- * and routes every `/api/*` request and `/api/.../stream` subscription to the real
+ * and routes every `/api/...` request and `/api/.../stream` subscription to the real
  * Kotlin/Java Minecraft Engine, DownloadFirstQueueManager, JavaRuntimeManager,
  * JavaInstanceManager, JavaContentManager, ModrinthBrowseClient, LoaderCatalogClient,
  * ControlLayoutManager, StorageManager, NativeBridge (JNI libnexora_renderer.so),
@@ -604,7 +607,7 @@ class NexoraWebBridge(
             val mcVersion = bodyJson().optString("mcVersion", query["mcVersion"] ?: "1.21.4")
             val testRes = runCatching {
                 app.queueManager.setupManager.testRuntime(compId, mcVersion) { snap ->
-                    pushSetupSnapshot(snap)
+                    broadcastSetupSnapshot(snap)
                 }
             }.getOrElse { err ->
                 JSONObject()
