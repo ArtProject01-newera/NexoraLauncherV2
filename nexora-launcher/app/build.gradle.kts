@@ -108,9 +108,16 @@ android {
             val dbgKeyAlias = System.getenv("NEXORA_DEBUG_KEY_ALIAS")
             val dbgKeyPass = System.getenv("NEXORA_DEBUG_KEY_PASSWORD")
             val dbgKsFile = if (!dbgKsPath.isNullOrBlank()) file(dbgKsPath) else null
-            if (dbgKsFile != null && dbgKsFile.isFile &&
-                !dbgKsPass.isNullOrBlank() && !dbgKeyAlias.isNullOrBlank() && !dbgKeyPass.isNullOrBlank()
-            ) {
+            val missingDebugEnv = buildList {
+                if (dbgKsPath.isNullOrBlank()) add("NEXORA_DEBUG_KEYSTORE_PATH")
+                else if (dbgKsFile != null && !dbgKsFile.isFile) add("NEXORA_DEBUG_KEYSTORE_PATH (file not found)")
+                if (dbgKsPass.isNullOrBlank()) add("NEXORA_DEBUG_KEYSTORE_PASSWORD")
+                if (dbgKeyAlias.isNullOrBlank()) add("NEXORA_DEBUG_KEY_ALIAS")
+                if (dbgKeyPass.isNullOrBlank()) add("NEXORA_DEBUG_KEY_PASSWORD")
+            }
+            val anyDebugEnvSet = !dbgKsPath.isNullOrBlank() || !dbgKsPass.isNullOrBlank() ||
+                !dbgKeyAlias.isNullOrBlank() || !dbgKeyPass.isNullOrBlank()
+            if (dbgKsFile != null && dbgKsFile.isFile && missingDebugEnv.isEmpty()) {
                 storeFile = dbgKsFile
                 storePassword = dbgKsPass
                 keyAlias = dbgKeyAlias
@@ -118,13 +125,17 @@ android {
                 logger.lifecycle("NEXORA: Using persistent debug keystore from NEXORA_DEBUG_KEYSTORE_PATH.")
             } else if (requirePersistentDebugKey) {
                 throw GradleException(
-                    "Persistent debug keystore is required (-PnexoraRequirePersistentDebugKey=true) but " +
-                        "NEXORA_DEBUG_KEYSTORE_PATH / PASSWORD / ALIAS / KEY_PASSWORD are missing or invalid."
+                    "Persistent debug keystore is required (-PnexoraRequirePersistentDebugKey=true). " +
+                        "Missing/invalid: ${missingDebugEnv.joinToString(", ")}."
+                )
+            } else if (anyDebugEnvSet) {
+                logger.warn(
+                    "NEXORA: Incomplete persistent debug keystore config (missing/invalid: ${missingDebugEnv.joinToString(", ")}). " +
+                        "Falling back to standard Android debug.keystore."
                 )
             } else {
                 logger.warn(
-                    "NEXORA: NEXORA_DEBUG_KEYSTORE_PATH is not configured; using default debug.keystore. " +
-                        "If CI cache expires, Android updates will fail with INSTALL_FAILED_UPDATE_INCOMPATIBLE."
+                    "NEXORA: Persistent debug keystore not configured; using standard Android debug.keystore."
                 )
             }
             enableV1Signing = true
@@ -139,11 +150,13 @@ android {
         val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
         val missingSigningEnv = buildList {
             if (ksPath.isNullOrBlank()) add("NEXORA_KEYSTORE_PATH")
-            else if (ksFile != null && !ksFile.isFile) add("NEXORA_KEYSTORE_PATH (file not found: $ksPath)")
+            else if (ksFile != null && !ksFile.isFile) add("NEXORA_KEYSTORE_PATH (file not found)")
             if (ksPass.isNullOrBlank()) add("NEXORA_KEYSTORE_PASSWORD")
             if (keyAliasEnv.isNullOrBlank()) add("NEXORA_KEY_ALIAS")
             if (keyPass.isNullOrBlank()) add("NEXORA_KEY_PASSWORD")
         }
+        val anyReleaseEnvSet = !ksPath.isNullOrBlank() || !ksPass.isNullOrBlank() ||
+            !keyAliasEnv.isNullOrBlank() || !keyPass.isNullOrBlank()
         if (ksFile != null && ksFile.isFile && missingSigningEnv.isEmpty()) {
             create("release") {
                 storeFile = ksFile
@@ -155,7 +168,7 @@ android {
                 enableV3Signing = true
                 enableV4Signing = false
             }
-        } else if (!ksPath.isNullOrBlank()) {
+        } else if (anyReleaseEnvSet) {
             val detail = "Incomplete/invalid release signing configuration. Missing/invalid: ${missingSigningEnv.joinToString(", ")}."
             if (requireSignedRelease) {
                 throw GradleException(detail)
@@ -191,8 +204,8 @@ android {
             val releaseSigning = signingConfigs.findByName("release")
             if (releaseSigning != null) {
                 signingConfig = releaseSigning
-            } else if (signReleaseWithDebugKey) {
-                logger.warn("NEXORA: Signing release APK with debug keystore (-PnexoraSignReleaseWithDebugKey=true). Use only for local testing!")
+            } else if (signReleaseWithDebugKey && !requireSignedRelease) {
+                logger.warn("NEXORA: Signing release APK with debug keystore (-PnexoraSignReleaseWithDebugKey=true). Local testing ONLY — NOT a production release!")
                 signingConfig = signingConfigs.getByName("debug")
             } else if (requireSignedRelease) {
                 throw GradleException(
@@ -200,7 +213,7 @@ android {
                         "NEXORA_KEYSTORE_PATH / NEXORA_KEYSTORE_PASSWORD / NEXORA_KEY_ALIAS / NEXORA_KEY_PASSWORD are missing."
                 )
             } else {
-                logger.warn("NEXORA: Release APK will be UNSIGNED (Android will reject installation until signed with a valid keystore).")
+                logger.warn("NEXORA: Release APK will be UNSIGNED (production release signing not configured).")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

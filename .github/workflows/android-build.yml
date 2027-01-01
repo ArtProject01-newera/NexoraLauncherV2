@@ -13,13 +13,8 @@ on:
         required: false
         default: false
         type: boolean
-      allow_debug_signed_release:
-        description: "Opt-in: sign Release APK with debug key when NO release secrets are configured (test only)"
-        required: false
-        default: false
-        type: boolean
       require_persistent_debug_keystore:
-        description: "Fail debug job if NEXORA_DEBUG_KEYSTORE_BASE64 secret is not configured"
+        description: "Fail debug job if persistent NEXORA_DEBUG_KEYSTORE_* secrets are missing or invalid (disables standard debug keystore fallback)"
         required: false
         default: false
         type: boolean
@@ -39,15 +34,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       has_persistent_secret: ${{ steps.check-dbg.outputs.has_persistent_secret }}
+      debug_mode: ${{ steps.check-dbg.outputs.debug_mode }}
       cache_hit: ${{ steps.cache-debug-ks.outputs.cache-hit }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Validate persistent debug keystore secrets (if configured)
+      - name: Validate persistent debug keystore secrets (auto-fallback if empty/partial/invalid)
         id: check-dbg
         env:
           NEXORA_DEBUG_KEYSTORE_BASE64: ${{ secrets.NEXORA_DEBUG_KEYSTORE_BASE64 }}
@@ -55,59 +54,56 @@ jobs:
           NEXORA_DEBUG_KEY_ALIAS: ${{ secrets.NEXORA_DEBUG_KEY_ALIAS }}
           NEXORA_DEBUG_KEY_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEY_PASSWORD }}
         run: |
-          MISSING=()
-          ANY_SET=false
-          [ -n "${NEXORA_DEBUG_KEYSTORE_BASE64:-}" ] && ANY_SET=true || MISSING+=("NEXORA_DEBUG_KEYSTORE_BASE64")
-          [ -n "${NEXORA_DEBUG_KEYSTORE_PASSWORD:-}" ] && ANY_SET=true || MISSING+=("NEXORA_DEBUG_KEYSTORE_PASSWORD")
-          [ -n "${NEXORA_DEBUG_KEY_ALIAS:-}" ] && ANY_SET=true || MISSING+=("NEXORA_DEBUG_KEY_ALIAS")
-          [ -n "${NEXORA_DEBUG_KEY_PASSWORD:-}" ] && ANY_SET=true || MISSING+=("NEXORA_DEBUG_KEY_PASSWORD")
+          chmod +x nexora-launcher/scripts/validate-keystore.sh
+          set +e
+          VAL_OUT="$(bash nexora-launcher/scripts/validate-keystore.sh --mode debug 2>&1)"
+          VAL_RC=$?
+          set -e
+          printf '%s\n' "$VAL_OUT"
 
-          if [ "$ANY_SET" = "true" ] && [ "${#MISSING[@]}" -gt 0 ]; then
-            echo "::error::Incomplete persistent debug keystore configuration. Missing GitHub Secret(s): ${MISSING[*]}"
-            exit 1
-          fi
+          REQUIRE_PERSIST="${{ inputs.require_persistent_debug_keystore || false }}"
 
-          if [ "$ANY_SET" = "true" ]; then
-            DBG_KS="$RUNNER_TEMP/nexora-debug-check.jks"
-            TMP_P12="$RUNNER_TEMP/nexora-debug-check-$$.p12"
-            trap 'rm -f "$DBG_KS" "$TMP_P12"' EXIT
-            printf '%s' "$NEXORA_DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$DBG_KS"
-            if [ ! -s "$DBG_KS" ]; then
-              echo "::error::Decoded NEXORA_DEBUG_KEYSTORE_BASE64 file is empty."
-              exit 1
-            fi
-            ALIAS_INFO="$(keytool -list -v -keystore "$DBG_KS" -storepass:env NEXORA_DEBUG_KEYSTORE_PASSWORD -alias "$NEXORA_DEBUG_KEY_ALIAS" 2>&1)" || {
-              echo "::error::Persistent debug keystore validation failed (invalid format, store password, or alias)."
-              exit 1
-            }
-            if ! printf '%s\n' "$ALIAS_INFO" | grep -q "PrivateKeyEntry"; then
-              echo "::error::Configured NEXORA_DEBUG_KEY_ALIAS is not a PrivateKeyEntry."
-              exit 1
-            fi
-            keytool -importkeystore -noprompt \
-              -srckeystore "$DBG_KS" \
-              -srcstorepass:env NEXORA_DEBUG_KEYSTORE_PASSWORD \
-              -srcalias "$NEXORA_DEBUG_KEY_ALIAS" \
-              -srckeypass:env NEXORA_DEBUG_KEY_PASSWORD \
-              -destkeystore "$TMP_P12" \
-              -deststoretype PKCS12 \
-              -deststorepass:env NEXORA_DEBUG_KEY_PASSWORD \
-              -destkeypass:env NEXORA_DEBUG_KEY_PASSWORD > /dev/null 2>&1 || {
-              echo "::error::NEXORA_DEBUG_KEY_PASSWORD validation failed for configured debug alias."
-              exit 1
-            }
+          if [ "$VAL_RC" -eq 0 ]; then
             echo "has_persistent_secret=true" >> "$GITHUB_OUTPUT"
-            echo "Persistent debug keystore secrets validated (format, store password, alias, PrivateKeyEntry, key password OK)."
-          else
-            echo "has_persistent_secret=false" >> "$GITHUB_OUTPUT"
-            if [ "${{ inputs.require_persistent_debug_keystore || false }}" = "true" ]; then
-              echo "::error::require_persistent_debug_keystore=true, but NEXORA_DEBUG_KEYSTORE_BASE64 (and companion secrets) are not configured."
-              exit 1
-            fi
-            echo "::warning::NEXORA_DEBUG_KEYSTORE_BASE64 is not configured; falling back to cached ~/.android/debug.keystore (expires after 7 days of inactivity — configure GitHub Secrets for permanent update compatibility)."
+            echo "debug_mode=persistent_secret" >> "$GITHUB_OUTPUT"
+            echo "### ✅ Debug Signing: Persistent Keystore Validated" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
-      - name: Restore cached CI debug keystore (fallback only when secret is unset)
+          if [ "$VAL_RC" -eq 10 ]; then
+            if [ "$REQUIRE_PERSIST" = "true" ]; then
+              echo "::error::require_persistent_debug_keystore=true, but persistent debug keystore secrets are not configured."
+              exit 1
+            fi
+            echo "has_persistent_secret=false" >> "$GITHUB_OUTPUT"
+            echo "debug_mode=standard_fallback" >> "$GITHUB_OUTPUT"
+            echo "::warning::Persistent debug keystore secrets are not configured; automatically falling back to standard cached ~/.android/debug.keystore."
+            {
+              echo "### ℹ️ Debug Signing: Standard Android Debug Keystore (Fallback)"
+              echo "No persistent debug keystore secrets configured. Using cached standard Android \`debug.keystore\` so Debug builds succeed without blocking."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Partial (exit 20) or invalid (exit 30..37): never block Debug builds unless explicitly required.
+          if [ "$REQUIRE_PERSIST" = "true" ]; then
+            echo "::error::Persistent debug keystore validation failed (exit=${VAL_RC}) and require_persistent_debug_keystore=true."
+            exit "$VAL_RC"
+          fi
+
+          echo "has_persistent_secret=false" >> "$GITHUB_OUTPUT"
+          echo "debug_mode=standard_fallback_after_invalid" >> "$GITHUB_OUTPUT"
+          echo "::warning::Persistent debug keystore configuration is incomplete or invalid (exit=${VAL_RC}). Falling back to standard cached ~/.android/debug.keystore so Debug builds are NOT blocked."
+          {
+            echo "### ⚠️ Debug Signing: Standard Fallback (Persistent Debug Secrets Incomplete/Invalid)"
+            echo "Validation exited with code \`${VAL_RC}\`:"
+            echo '```'
+            printf '%s\n' "$VAL_OUT"
+            echo '```'
+            echo "Debug builds continue automatically using the standard cached Android \`debug.keystore\`. Configure all 4 \`NEXORA_DEBUG_KEYSTORE_*\` secrets (or clear unused partial secrets) to switch to persistent debug signing."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore cached CI debug keystore (fallback when persistent secret unavailable)
         id: cache-debug-ks
         if: steps.check-dbg.outputs.has_persistent_secret != 'true'
         uses: actions/cache@v4
@@ -115,15 +111,15 @@ jobs:
           path: ~/.android/debug.keystore
           key: nexora-ci-debug-keystore-v1
 
-      - name: Generate fallback debug keystore only on cache miss
+      - name: Generate standard Android debug keystore only on cache miss
         if: steps.check-dbg.outputs.has_persistent_secret != 'true' && steps.cache-debug-ks.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.android
-          if [ -f ~/.android/debug.keystore ]; then
+          if [ -s ~/.android/debug.keystore ]; then
             echo "Existing ~/.android/debug.keystore found; preserving it."
             exit 0
           fi
-          echo "::warning::Debug keystore cache missed and no secret is configured — generating a fallback ~/.android/debug.keystore. Future updates over older CI builds may hit INSTALL_FAILED_UPDATE_INCOMPATIBLE until NEXORA_DEBUG_KEYSTORE_BASE64 is configured."
+          echo "::warning::Debug keystore cache missed and no valid persistent secret is active — generating standard ~/.android/debug.keystore. Future updates over older CI builds may hit INSTALL_FAILED_UPDATE_INCOMPATIBLE until all 4 NEXORA_DEBUG_KEYSTORE_* secrets are configured."
           keytool -genkeypair -noprompt \
             -keystore ~/.android/debug.keystore \
             -storepass android \
@@ -141,6 +137,9 @@ jobs:
       mode: ${{ steps.check-rel.outputs.mode }}
       has_release_key: ${{ steps.check-rel.outputs.has_release_key }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -155,88 +154,38 @@ jobs:
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
         run: |
-          MISSING=()
-          PRESENT=()
-          [ -n "${NEXORA_KEYSTORE_BASE64:-}" ] && PRESENT+=("NEXORA_KEYSTORE_BASE64") || MISSING+=("NEXORA_KEYSTORE_BASE64")
-          [ -n "${NEXORA_KEYSTORE_PASSWORD:-}" ] && PRESENT+=("NEXORA_KEYSTORE_PASSWORD") || MISSING+=("NEXORA_KEYSTORE_PASSWORD")
-          [ -n "${NEXORA_KEY_ALIAS:-}" ] && PRESENT+=("NEXORA_KEY_ALIAS") || MISSING+=("NEXORA_KEY_ALIAS")
-          [ -n "${NEXORA_KEY_PASSWORD:-}" ] && PRESENT+=("NEXORA_KEY_PASSWORD") || MISSING+=("NEXORA_KEY_PASSWORD")
+          chmod +x nexora-launcher/scripts/validate-keystore.sh
+          set +e
+          VAL_OUT="$(bash nexora-launcher/scripts/validate-keystore.sh --mode release 2>&1)"
+          VAL_RC=$?
+          set -e
+          printf '%s\n' "$VAL_OUT"
 
           IS_TAG=false
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             IS_TAG=true
           fi
 
-          # Case 1: Partial configuration (e.g. NEXORA_KEYSTORE_BASE64 set, password/alias missing) -> ALWAYS fail loudly.
-          if [ "${#PRESENT[@]}" -gt 0 ] && [ "${#MISSING[@]}" -gt 0 ]; then
-            echo "::error::Incomplete release signing configuration. Configured: ${PRESENT[*]}. Missing GitHub Secret(s): ${MISSING[*]}"
-            {
-              echo "### ❌ Release Signing Validation Failed"
-              echo "Partial release keystore secrets detected. Configure **all four** GitHub Secrets:"
-              for s in "${MISSING[@]}"; do
-                echo "- Missing: \`${s}\`"
-              done
-              echo ""
-              echo "Debug builds continue independently."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-
-          # Case 2: All 4 secrets configured -> strictly decode and verify keystore + PrivateKeyEntry + key password.
-          if [ "${#PRESENT[@]}" -eq 4 ]; then
-            KS_FILE="$RUNNER_TEMP/nexora-release-check.jks"
-            TMP_P12="$RUNNER_TEMP/nexora-release-check-$$.p12"
-            trap 'rm -f "$KS_FILE" "$TMP_P12"' EXIT
-            printf '%s' "$NEXORA_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
-            if [ ! -s "$KS_FILE" ]; then
-              echo "::error::Decoded NEXORA_KEYSTORE_BASE64 file is empty."
-              exit 1
-            fi
-            ALIAS_INFO="$(keytool -list -v -keystore "$KS_FILE" -storepass:env NEXORA_KEYSTORE_PASSWORD -alias "$NEXORA_KEY_ALIAS" 2>&1)" || {
-              echo "::error::Release keystore validation failed (invalid keystore format, NEXORA_KEYSTORE_PASSWORD, or NEXORA_KEY_ALIAS)."
-              exit 1
-            }
-            if ! printf '%s\n' "$ALIAS_INFO" | grep -q "PrivateKeyEntry"; then
-              echo "::error::Release alias NEXORA_KEY_ALIAS is not a PrivateKeyEntry."
-              exit 1
-            fi
-            keytool -importkeystore -noprompt \
-              -srckeystore "$KS_FILE" \
-              -srcstorepass:env NEXORA_KEYSTORE_PASSWORD \
-              -srcalias "$NEXORA_KEY_ALIAS" \
-              -srckeypass:env NEXORA_KEY_PASSWORD \
-              -destkeystore "$TMP_P12" \
-              -deststoretype PKCS12 \
-              -deststorepass:env NEXORA_KEY_PASSWORD \
-              -destkeypass:env NEXORA_KEY_PASSWORD > /dev/null 2>&1 || {
-              echo "::error::NEXORA_KEY_PASSWORD validation failed for configured NEXORA_KEY_ALIAS."
-              exit 1
-            }
+          # Case 1: All 4 secrets configured & cryptographically verified.
+          if [ "$VAL_RC" -eq 0 ]; then
             echo "mode=release_signed" >> "$GITHUB_OUTPUT"
             echo "has_release_key=true" >> "$GITHUB_OUTPUT"
-            echo "Release keystore validated (format, store password, alias, PrivateKeyEntry, and key password OK)."
             echo "### ✅ Release Signing Ready (GitHub Secrets validated)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
-          # Case 3: No release secrets configured at all.
-          if [ "$IS_TAG" = "true" ] || [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
-            echo "::error::Release signing is required (tag or require_signed_release=true), but missing GitHub Secret(s): ${MISSING[*]}"
-            exit 1
-          fi
-
-          if [ "${{ inputs.allow_debug_signed_release || false }}" = "true" ]; then
-            echo "mode=debug_fallback" >> "$GITHUB_OUTPUT"
-            echo "has_release_key=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No release keystore secrets configured; allow_debug_signed_release=true requested. Release APK will be signed with DEBUG keystore for TEST INSTALL ONLY (not production release)."
-            echo "### ⚠️ Release Signing: Debug Fallback (TEST ONLY — not production release)" >> "$GITHUB_STEP_SUMMARY"
-          else
+          # Case 2: All 4 secrets empty -> SKIPPED (not error) unless tag or require_signed_release=true.
+          if [ "$VAL_RC" -eq 10 ]; then
+            if [ "$IS_TAG" = "true" ] || [ "${{ inputs.require_signed_release || false }}" = "true" ]; then
+              echo "::error::Release signing is required (tag or require_signed_release=true), but no Release Keystore secrets are configured."
+              exit 1
+            fi
             echo "mode=skipped" >> "$GITHUB_OUTPUT"
             echo "has_release_key=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Release keystore secrets are not configured (missing: ${MISSING[*]}). Skipping Release build while Debug builds run independently."
+            echo "::warning::Release keystore secrets are not configured. Release build status: SKIPPED (Debug builds run independently)."
             {
-              echo "### ⏭️ Release Build Skipped (Release Keystore Not Configured)"
-              echo "Configure all 4 GitHub Secrets to enable signed Release APKs:"
+              echo "### ⏭️ Release Build SKIPPED (Release Keystore Not Configured)"
+              echo "Configure **all 4** GitHub Secrets to enable signed Release APKs:"
               echo "- \`NEXORA_KEYSTORE_BASE64\`"
               echo "- \`NEXORA_KEYSTORE_PASSWORD\`"
               echo "- \`NEXORA_KEY_ALIAS\`"
@@ -244,7 +193,22 @@ jobs:
               echo ""
               echo "Debug APK builds (\`arm64-v8a\` & \`armeabi-v7a\`) run independently."
             } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          # Case 3: Partial (exit 20) or invalid keystore/password/alias/PrivateKeyEntry/key password (exit 30..37).
+          # Fail Release validation with exact secret-safe diagnostic; Debug builds are NOT blocked.
+          echo "mode=invalid" >> "$GITHUB_OUTPUT"
+          echo "has_release_key=false" >> "$GITHUB_OUTPUT"
+          echo "::error::Release keystore validation failed (exit=${VAL_RC}). Debug builds continue independently."
+          {
+            echo "### ❌ Release Signing Validation Failed (exit \`${VAL_RC}\`)"
+            echo '```'
+            printf '%s\n' "$VAL_OUT"
+            echo '```'
+            echo "Debug APK builds (\`arm64-v8a\` & \`armeabi-v7a\`) run independently and are **not** blocked."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$VAL_RC"
 
   build-debug:
     name: Build Debug APK (${{ matrix.abi }})
@@ -389,20 +353,20 @@ jobs:
           if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-          for sf in ./gradlew scripts/verify-abi.sh scripts/compare-apks.sh scripts/diagnose-install.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
+          for sf in ./gradlew scripts/validate-keystore.sh scripts/verify-abi.sh scripts/compare-apks.sh scripts/diagnose-install.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
             [ -f "$sf" ] && chmod +x "$sf"
           done
           ./gradlew --version --no-daemon
 
-      - name: Restore fallback debug keystore cache (only when secret is unset)
+      - name: Restore fallback debug keystore cache (when persistent secret unavailable)
         if: needs.prepare-debug-keystore.outputs.has_persistent_secret != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: nexora-ci-debug-keystore-v1
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
 
-      - name: Decode persistent debug keystore (when configured)
+      - name: Prepare validated signing keystore for Debug
         env:
           NEXORA_DEBUG_KEYSTORE_BASE64: ${{ secrets.NEXORA_DEBUG_KEYSTORE_BASE64 }}
           NEXORA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEYSTORE_PASSWORD }}
@@ -411,15 +375,27 @@ jobs:
         run: |
           if [ "${{ needs.prepare-debug-keystore.outputs.has_persistent_secret }}" = "true" ]; then
             DBG_KS="$RUNNER_TEMP/nexora-debug.jks"
-            printf '%s' "$NEXORA_DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$DBG_KS"
-            test -s "$DBG_KS" || { echo "ERROR: Decoded debug keystore is empty." >&2; exit 1; }
+            bash scripts/validate-keystore.sh --mode debug --out "$DBG_KS"
+            test -s "$DBG_KS" || { echo "ERROR: Decoded persistent debug keystore is empty." >&2; exit 1; }
             echo "NEXORA_DEBUG_KEYSTORE_PATH=$DBG_KS" >> "$GITHUB_ENV"
             echo "NEXORA_HAS_PERSISTENT_DEBUG_KEY=true" >> "$GITHUB_ENV"
-            echo "Using persistent debug keystore from GitHub Secrets."
+            echo "Using validated persistent debug keystore from GitHub Secrets."
           else
             echo "NEXORA_HAS_PERSISTENT_DEBUG_KEY=false" >> "$GITHUB_ENV"
-            test -s "$HOME/.android/debug.keystore" || { echo "ERROR: Cached ~/.android/debug.keystore missing." >&2; exit 1; }
-            echo "Using cached fallback ~/.android/debug.keystore."
+            mkdir -p ~/.android
+            if [ ! -s "$HOME/.android/debug.keystore" ]; then
+              echo "::warning::Generating standard Android ~/.android/debug.keystore for this Debug build."
+              keytool -genkeypair -noprompt \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "Using standard Android debug keystore (~/.android/debug.keystore)."
           fi
 
       - name: Bundle offline core pack for ${{ matrix.abi }} (Debug)
@@ -501,6 +477,10 @@ jobs:
           fi
           echo "NEXORA_VERSION_CODE=${COMPUTED_VC}" >> "$GITHUB_ENV"
           PERSIST_DBG="${NEXORA_HAS_PERSISTENT_DEBUG_KEY:-false}"
+          if [ "$PERSIST_DBG" != "true" ]; then
+            # Ensure partial/invalid persistent secrets never leak into Gradle fallback debug signing.
+            unset NEXORA_DEBUG_KEYSTORE_PATH NEXORA_DEBUG_KEYSTORE_PASSWORD NEXORA_DEBUG_KEY_ALIAS NEXORA_DEBUG_KEY_PASSWORD
+          fi
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} -PnexoraVersionCode="${COMPUTED_VC}" --no-daemon --stacktrace
           ./gradlew :app:compileDebugKotlin :app:assembleDebug \
             -PnexoraTargetAbis=${{ matrix.abi }} \
@@ -620,8 +600,8 @@ jobs:
 
   build-release:
     name: Build Release APK (${{ matrix.abi }})
-    needs: [ check-release-signing, prepare-debug-keystore ]
-    if: needs.check-release-signing.outputs.mode == 'release_signed' || needs.check-release-signing.outputs.mode == 'debug_fallback'
+    needs: [ check-release-signing ]
+    if: needs.check-release-signing.outputs.mode == 'release_signed'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -734,45 +714,23 @@ jobs:
           if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.11.1
           fi
-          for sf in ./gradlew scripts/verify-abi.sh scripts/compare-apks.sh scripts/diagnose-install.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
+          for sf in ./gradlew scripts/validate-keystore.sh scripts/verify-abi.sh scripts/compare-apks.sh scripts/diagnose-install.sh scripts/build-openjdk-android.sh scripts/bundle-offline-pack.sh scripts/package-verified-zip.py; do
             [ -f "$sf" ] && chmod +x "$sf"
           done
           ./gradlew --version --no-daemon
 
-      - name: Restore fallback debug keystore cache (debug_fallback mode only)
-        if: needs.check-release-signing.outputs.mode == 'debug_fallback' && needs.prepare-debug-keystore.outputs.has_persistent_secret != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: nexora-ci-debug-keystore-v1
-          fail-on-cache-miss: true
-
-      - name: Decode validated signing keystore for Release
+      - name: Decode validated Release keystore
         env:
           NEXORA_KEYSTORE_BASE64: ${{ secrets.NEXORA_KEYSTORE_BASE64 }}
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
-          NEXORA_DEBUG_KEYSTORE_BASE64: ${{ secrets.NEXORA_DEBUG_KEYSTORE_BASE64 }}
-          NEXORA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEYSTORE_PASSWORD }}
-          NEXORA_DEBUG_KEY_ALIAS: ${{ secrets.NEXORA_DEBUG_KEY_ALIAS }}
-          NEXORA_DEBUG_KEY_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEY_PASSWORD }}
         run: |
-          if [ "${{ needs.check-release-signing.outputs.mode }}" = "release_signed" ]; then
-            KS_FILE="$RUNNER_TEMP/nexora-release.jks"
-            printf '%s' "$NEXORA_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
-            test -s "$KS_FILE" || { echo "ERROR: Decoded release keystore is empty." >&2; exit 1; }
-            echo "NEXORA_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
-            echo "NEXORA_HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
-          else
-            echo "NEXORA_HAS_RELEASE_KEY=false" >> "$GITHUB_ENV"
-            if [ "${{ needs.prepare-debug-keystore.outputs.has_persistent_secret }}" = "true" ]; then
-              DBG_KS="$RUNNER_TEMP/nexora-debug.jks"
-              printf '%s' "$NEXORA_DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$DBG_KS"
-              test -s "$DBG_KS" || { echo "ERROR: Decoded debug keystore is empty." >&2; exit 1; }
-              echo "NEXORA_DEBUG_KEYSTORE_PATH=$DBG_KS" >> "$GITHUB_ENV"
-            fi
-          fi
+          KS_FILE="$RUNNER_TEMP/nexora-release.jks"
+          bash scripts/validate-keystore.sh --mode release --out "$KS_FILE"
+          test -s "$KS_FILE" || { echo "ERROR: Decoded release keystore is empty." >&2; exit 1; }
+          echo "NEXORA_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+          echo "NEXORA_HAS_RELEASE_KEY=true" >> "$GITHUB_ENV"
 
       - name: Bundle offline core pack for ${{ matrix.abi }} (Release)
         run: |
@@ -844,9 +802,6 @@ jobs:
           NEXORA_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_KEYSTORE_PASSWORD }}
           NEXORA_KEY_ALIAS: ${{ secrets.NEXORA_KEY_ALIAS }}
           NEXORA_KEY_PASSWORD: ${{ secrets.NEXORA_KEY_PASSWORD }}
-          NEXORA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEYSTORE_PASSWORD }}
-          NEXORA_DEBUG_KEY_ALIAS: ${{ secrets.NEXORA_DEBUG_KEY_ALIAS }}
-          NEXORA_DEBUG_KEY_PASSWORD: ${{ secrets.NEXORA_DEBUG_KEY_PASSWORD }}
         run: |
           rm -rf release-artifacts app/build/outputs/apk/release
           COMPUTED_VC=$((100 + ${{ github.run_number }}))
@@ -855,19 +810,12 @@ jobs:
             exit 1
           fi
           echo "NEXORA_VERSION_CODE=${COMPUTED_VC}" >> "$GITHUB_ENV"
-          REQ_SIGNED="false"
-          SIGN_DBG="false"
-          if [ "${{ needs.check-release-signing.outputs.mode }}" = "release_signed" ]; then
-            REQ_SIGNED="true"
-          else
-            SIGN_DBG="true"
-          fi
           ./gradlew clean -PnexoraTargetAbis=${{ matrix.abi }} -PnexoraVersionCode="${COMPUTED_VC}" --no-daemon --stacktrace
           ./gradlew :app:compileReleaseKotlin :app:assembleRelease \
             -PnexoraTargetAbis=${{ matrix.abi }} \
             -PnexoraVersionCode="${COMPUTED_VC}" \
-            -PnexoraRequireSignedRelease="${REQ_SIGNED}" \
-            -PnexoraSignReleaseWithDebugKey="${SIGN_DBG}" \
+            -PnexoraRequireSignedRelease=true \
+            -PnexoraSignReleaseWithDebugKey=false \
             --no-daemon --stacktrace
 
       - name: Audit merged release AndroidManifest.xml (${{ matrix.abi }})
@@ -940,7 +888,7 @@ jobs:
 
           mkdir -p release-artifacts
           PIN_ARGS=()
-          if [ "${{ needs.check-release-signing.outputs.mode }}" = "release_signed" ] && [ -n "${NEXORA_EXPECTED_RELEASE_CERT_SHA256:-}" ]; then
+          if [ -n "${NEXORA_EXPECTED_RELEASE_CERT_SHA256:-}" ]; then
             PIN_ARGS=(--expect-cert-sha256 "${NEXORA_EXPECTED_RELEASE_CERT_SHA256}")
           fi
           bash scripts/verify-abi.sh \
@@ -954,11 +902,7 @@ jobs:
           cp "$RELEASE_APK" "release-artifacts/Xora-Launcher-${SHORT}-release.apk"
           {
             echo "### Xora Launcher ${{ matrix.short }} (${{ matrix.abi }}) — Release APK"
-            if [ "${{ needs.check-release-signing.outputs.mode }}" = "release_signed" ]; then
-              echo "- **Release Signing:** ✅ Signed with validated Release Keystore (\`NEXORA_KEYSTORE_BASE64\`)"
-            else
-              echo "- **Release Signing:** ⚠️ Debug keystore fallback (TEST ONLY — not a production release)"
-            fi
+            echo "- **Release Signing:** ✅ Signed with validated Release Keystore (\`NEXORA_KEYSTORE_BASE64\`)"
             echo "- **Base versionCode:** \`${NEXORA_VERSION_CODE}\`"
             echo '```'
             cat "release-artifacts/APK-AUDIT-release.txt"
@@ -976,9 +920,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Clean up temporary keystores
+      - name: Clean up temporary release keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/nexora-release.jks" "$RUNNER_TEMP/nexora-debug.jks"
+        run: rm -f "$RUNNER_TEMP/nexora-release.jks"
 
   github-release:
     name: Publish GitHub Release (Direct APK Download)
@@ -986,6 +930,7 @@ jobs:
     if: >-
       always() &&
       needs.build-debug.result == 'success' &&
+      needs.check-release-signing.result == 'success' &&
       (needs.build-release.result == 'success' || (!startsWith(github.ref, 'refs/tags/v') && needs.build-release.result == 'skipped')) &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
